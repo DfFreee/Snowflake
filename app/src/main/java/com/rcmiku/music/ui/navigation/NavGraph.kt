@@ -24,6 +24,7 @@ import com.rcmiku.music.ui.screen.LocalMusicScreen
 import com.rcmiku.music.ui.screen.LoginScreen
 import com.rcmiku.music.ui.screen.PlaylistScreen
 import com.rcmiku.music.ui.screen.ProgramRadioScreen
+import com.rcmiku.music.ui.screen.RecognizeScreen
 import com.rcmiku.music.ui.screen.RecordScreen
 import com.rcmiku.music.ui.screen.SearchScreen
 import com.rcmiku.music.ui.screen.SettingsScreen
@@ -66,6 +67,7 @@ fun NavGraph(
             composable(Screen.Login.route) { LoginScreen(navController = navController) }
             composable(Screen.Search.route) { SearchScreen(navController = navController) }
             composable(Screen.LocalMusic.route) { LocalMusicScreen(navController = navController) }
+            composable(Screen.Recognize.route) { RecognizeScreen(navController = navController) }
             composable<PlaylistNav> {
                 PlaylistScreen(
                     navController = navController,

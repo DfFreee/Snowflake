@@ -139,4 +139,11 @@
     <string name="duration_60s">大于 60 秒</string>
     <string name="local_track_tag">本地</string>
     <string name="local_search_hint">搜索歌名 / 歌手 / 专辑</string>
+    <string name="song_recognize">听歌识曲</string>
+    <string name="recognize_mic_mode">麦克风识曲</string>
+    <string name="recognize_internal_mode">手机内录识曲</string>
+    <string name="recognize_internal_hint">支持识别 B 站、短视频等其他 App 内正在播放的音乐，单次临时授权、识完自动释放</string>
+    <string name="continue_recognize">继续识别</string>
+    <string name="recognize_history">识别历史</string>
+    <string name="recognize_history_empty">暂无识别记录</string>
 </resources>

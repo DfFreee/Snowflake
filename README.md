@@ -16,6 +16,7 @@
 特别致谢上游项目及依赖库：
 
 - [Mooic](https://github.com/kid-depress/Mooic) — 上游基础工程与 `:ncmapi` 直连实现（上游提交 `e548964`）
+- [NeteaseCloudMusic-Audio-Recognize-Reverse](https://github.com/XiaoMengXinX/NeteaseCloudMusic-Audio-Recognize-Reverse) — `shazam_v2` / AFP 纯算法音频指纹与匹配协议参考（GPLv3，纯 Kotlin 移植）
 - [JetMelo](https://github.com/rcmiku/JetMelo)
 - [api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced)
 - [InnerTune](https://github.com/z-huang/InnerTune)

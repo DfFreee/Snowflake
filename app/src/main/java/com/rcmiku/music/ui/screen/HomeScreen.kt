@@ -82,6 +82,7 @@ import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
 import com.rcmiku.music.ui.components.TopBar
 import com.rcmiku.music.ui.icons.FavoriteFill
+import com.rcmiku.music.ui.icons.GraphicEq
 import com.rcmiku.music.ui.navigation.PlaylistNav
 import com.rcmiku.music.ui.navigation.Screen
 import com.rcmiku.music.utils.rememberPreference
@@ -151,40 +152,51 @@ fun HomeScreen(
             ) {
                 LazyColumn {
                     item {
-                        IntelligenceQuickCard(
-                            isLoading = loadingIntelligence,
-                            onClick = {
-                                if (loadingIntelligence) return@IntelligenceQuickCard
-                                if (!CookieProvider.isLoggedIn() && ncmCookie.isBlank()) {
-                                    DislikeFeedbackBus.showMessage(
-                                        message = context.getString(R.string.intelligence_login_required),
-                                        actionLabel = context.getString(R.string.go_login),
-                                        onAction = { navController.navigate(Screen.Login.route) }
-                                    )
-                                    return@IntelligenceQuickCard
-                                }
-                                loadingIntelligence = true
-                                coroutineScope.launch {
-                                    homeScreenViewModel.loadIntelligenceQueue(currentMediaId)
-                                        .onSuccess { launch ->
-                                            mediaController?.setIntelligencePlaylist(
-                                                songs = launch.songs,
-                                                sourceId = launch.playlistId
-                                            )
-                                            mediaController?.playMediaAt(0)
-                                        }
-                                        .onFailure { err ->
-                                            DislikeFeedbackBus.showMessage(
-                                                err.message ?: "开启心动模式失败"
-                                            )
-                                        }
-                                    loadingIntelligence = false
-                                }
-                            },
+                        Row(
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .animateItem()
-                        )
+                                .animateItem(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            IntelligenceQuickCard(
+                                isLoading = loadingIntelligence,
+                                onClick = {
+                                    if (loadingIntelligence) return@IntelligenceQuickCard
+                                    if (!CookieProvider.isLoggedIn() && ncmCookie.isBlank()) {
+                                        DislikeFeedbackBus.showMessage(
+                                            message = context.getString(R.string.intelligence_login_required),
+                                            actionLabel = context.getString(R.string.go_login),
+                                            onAction = { navController.navigate(Screen.Login.route) }
+                                        )
+                                        return@IntelligenceQuickCard
+                                    }
+                                    loadingIntelligence = true
+                                    coroutineScope.launch {
+                                        homeScreenViewModel.loadIntelligenceQueue(currentMediaId)
+                                            .onSuccess { launch ->
+                                                mediaController?.setIntelligencePlaylist(
+                                                    songs = launch.songs,
+                                                    sourceId = launch.playlistId
+                                                )
+                                                mediaController?.playMediaAt(0)
+                                            }
+                                            .onFailure { err ->
+                                                DislikeFeedbackBus.showMessage(
+                                                    err.message ?: "开启心动模式失败"
+                                                )
+                                            }
+                                        loadingIntelligence = false
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            RecognizeQuickCard(
+                                onClick = { navController.navigate(Screen.Recognize.route) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
 
                     item {
@@ -335,7 +347,7 @@ private fun IntelligenceQuickCard(
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                modifier = Modifier.size(48.dp)
+                modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     if (isLoading) {
@@ -349,7 +361,7 @@ private fun IntelligenceQuickCard(
                             imageVector = FavoriteFill,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
@@ -359,26 +371,75 @@ private fun IntelligenceQuickCard(
                     text = stringResource(R.string.intelligence_mode),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = stringResource(R.string.intelligence_mode_subtitle),
+                    text = "相似好歌推荐",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                    maxLines = 1
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun RecognizeQuickCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val gradient = Brush.horizontalGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+        )
+    )
+    Card(
+        modifier = modifier
+            .clip(MaterialTheme.shapes.extraLarge)
+            .clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(gradient)
+                .padding(horizontal = 14.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
+                modifier = Modifier.size(44.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier
-                        .padding(8.dp)
-                        .size(20.dp)
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = GraphicEq,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.song_recognize),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "外放 / 内录",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
+                    maxLines = 1
                 )
             }
         }

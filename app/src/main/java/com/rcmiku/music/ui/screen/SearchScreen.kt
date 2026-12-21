@@ -64,6 +64,7 @@ import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
 import com.rcmiku.music.ui.components.VoiceListItem
 import com.rcmiku.music.ui.icons.ArrowInsert
+import com.rcmiku.music.ui.icons.GraphicEq
 import com.rcmiku.music.ui.icons.History
 import com.rcmiku.music.ui.icons.Remove
 import com.rcmiku.music.ui.icons.Search
@@ -71,6 +72,7 @@ import com.rcmiku.music.ui.navigation.AlbumNav
 import com.rcmiku.music.ui.navigation.ArtistNav
 import com.rcmiku.music.ui.navigation.PlaylistNav
 import com.rcmiku.music.ui.navigation.RadioNav
+import com.rcmiku.music.ui.navigation.Screen
 import com.rcmiku.music.viewModel.SearchViewModel
 import com.rcmiku.ncmapi.api.search.SearchType
 import com.rcmiku.ncmapi.model.Song
@@ -147,6 +149,14 @@ fun SearchScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = null
+                            )
+                        }
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { navController.navigate(Screen.Recognize.route) }) {
+                            Icon(
+                                imageVector = GraphicEq,
+                                contentDescription = stringResource(R.string.song_recognize)
                             )
                         }
                     }
