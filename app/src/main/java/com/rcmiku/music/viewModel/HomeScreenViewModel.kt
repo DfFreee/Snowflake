@@ -1,25 +1,40 @@
 package com.rcmiku.music.viewModel
 
 import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rcmiku.music.data.DislikedTrackFilter
+import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.utils.FavoriteSongIdsUtil
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.ncmapi.api.account.AccountApi
+import com.rcmiku.ncmapi.api.account.UserPlaylistType
+import com.rcmiku.ncmapi.api.playlist.PlaylistApi
 import com.rcmiku.ncmapi.api.recommend.RecommendApi
+import com.rcmiku.ncmapi.model.DailySongsData
 import com.rcmiku.ncmapi.model.DailySongsResponse
 import com.rcmiku.ncmapi.model.RecommendPlaylistResponse
+import com.rcmiku.ncmapi.model.Song
+import com.rcmiku.ncmapi.utils.CookieProvider
 import com.rcmiku.ncmapi.utils.json
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+data class IntelligenceLaunchResult(
+    val playlistId: Long,
+    val songs: List<Song>
+)
 
 @HiltViewModel
 class HomeScreenViewModel @Inject constructor(@ApplicationContext private val context: Context) :
@@ -28,10 +43,27 @@ class HomeScreenViewModel @Inject constructor(@ApplicationContext private val co
     private val cachedRecommendSongsKey = stringPreferencesKey("cachedRecommendSongs")
     private val cachedRecommendPlaylistKey = stringPreferencesKey("cachedRecommendPlaylist")
 
-    private val _recommendSongs =
+    private val _rawRecommendSongs =
         MutableStateFlow<Result<DailySongsResponse>?>(null)
+
+    val dislikedIds: StateFlow<Set<Long>> =
+        DislikedTrackRepository.observeIds(context)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
     val recommendSongs: StateFlow<Result<DailySongsResponse>?> =
-        _recommendSongs.asStateFlow()
+        combine(_rawRecommendSongs, dislikedIds) { rawResult, blockedIds ->
+            rawResult?.map { response ->
+                response.copy(
+                    data = DailySongsData(
+                        dailySongs = DislikedTrackFilter.filterSongs(
+                            response.data.dailySongs,
+                            blockedIds
+                        )
+                    )
+                )
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     private val _recommendPlaylist =
         MutableStateFlow<Result<RecommendPlaylistResponse>?>(null)
     val recommendPlaylist: StateFlow<Result<RecommendPlaylistResponse>?> =
@@ -41,13 +73,13 @@ class HomeScreenViewModel @Inject constructor(@ApplicationContext private val co
         viewModelScope.launch {
             val result = RecommendApi.recommendSongs()
             result.onSuccess { response ->
-                _recommendSongs.value = result
+                _rawRecommendSongs.value = result
                 context.dataStore.edit { preferences ->
                     preferences[cachedRecommendSongsKey] = json.encodeToString(response)
                 }
             }
-            if (result.isFailure && _recommendSongs.value == null) {
-                _recommendSongs.value = result
+            if (result.isFailure && _rawRecommendSongs.value == null) {
+                _rawRecommendSongs.value = result
             }
         }
     }
@@ -79,7 +111,7 @@ class HomeScreenViewModel @Inject constructor(@ApplicationContext private val co
         context.dataStore.data.first().let { preferences ->
             preferences[cachedRecommendSongsKey]?.let { cached ->
                 runCatching { json.decodeFromString<DailySongsResponse>(cached) }
-                    .onSuccess { _recommendSongs.value = Result.success(it) }
+                    .onSuccess { _rawRecommendSongs.value = Result.success(it) }
             }
             preferences[cachedRecommendPlaylistKey]?.let { cached ->
                 runCatching { json.decodeFromString<RecommendPlaylistResponse>(cached) }
@@ -87,6 +119,42 @@ class HomeScreenViewModel @Inject constructor(@ApplicationContext private val co
             }
         }
     }
+
+    suspend fun loadIntelligenceQueue(currentOnlineSongId: Long?): Result<IntelligenceLaunchResult> =
+        runCatching {
+            if (!CookieProvider.isLoggedIn()) {
+                error("请先登录网易云账号")
+            }
+            val account = AccountApi.accountInfo().getOrThrow()
+            val uid = account.profile.userId.takeIf { it > 0L } ?: account.account.id
+            if (uid <= 0L) error("未获取到用户信息")
+
+            val playlists = AccountApi.userPlaylist(uid, UserPlaylistType.CREATE)
+                .getOrThrow().data.playlist
+            val likedPlaylist = playlists.firstOrNull { it.specialType == 5 }
+                ?: playlists.firstOrNull()
+                ?: error("未找到「我喜欢的音乐」歌单")
+
+            val tracks = PlaylistApi.playlistV6Detail(likedPlaylist.id)
+                .getOrThrow().playlist.getAllTracks()
+            if (tracks.isEmpty()) error("「我喜欢的音乐」中还没有歌曲")
+
+            val blocked = DislikedTrackRepository.observeIds(context).first()
+            val seedSong = tracks.firstOrNull { it.id == currentOnlineSongId }
+                ?: tracks.filterNot { it.id in blocked }.randomOrNull()
+                ?: tracks.first()
+
+            val intelligenceSongs = RecommendApi.intelligenceList(
+                songId = seedSong.id,
+                playlistId = likedPlaylist.id,
+                startMusicId = seedSong.id,
+                count = 50
+            ).getOrThrow()
+
+            val filtered = DislikedTrackFilter.filterSongs(intelligenceSongs, blocked)
+            val finalSongs = if (filtered.isNotEmpty()) filtered else listOf(seedSong)
+            IntelligenceLaunchResult(playlistId = likedPlaylist.id, songs = finalSongs)
+        }
 
     init {
         viewModelScope.launch {
@@ -102,5 +170,4 @@ class HomeScreenViewModel @Inject constructor(@ApplicationContext private val co
         fetchRecommendPlaylist()
         fetchFavoriteSongIds()
     }
-
 }

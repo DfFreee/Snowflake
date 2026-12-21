@@ -4,11 +4,15 @@ import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rcmiku.music.data.DislikedTrackFilter
+import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.api.playlist.PlaylistApi
+import com.rcmiku.ncmapi.api.recommend.RecommendApi
 import com.rcmiku.ncmapi.model.PlaylistDetailResponse
 import com.rcmiku.ncmapi.model.PlaylistInfoResponse
+import com.rcmiku.ncmapi.model.Song
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -37,6 +42,8 @@ class PlaylistScreenViewModel @Inject constructor(
         MutableStateFlow<PlaylistInfoResponse?>(null)
     val playlistInfo: StateFlow<PlaylistInfoResponse?> =
         _playlistInfo.asStateFlow()
+
+    val isLikedPlaylist: Boolean get() = noCache
 
     init {
         viewModelScope.launch {
@@ -85,6 +92,23 @@ class PlaylistScreenViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    suspend fun loadIntelligenceSongs(seedSongId: Long?): Result<List<Song>> = runCatching {
+        val pid = playlistId ?: error("歌单 ID 无效")
+        val tracks = _playlistDetail.value?.playlist?.getAllTracks().orEmpty()
+        if (tracks.isEmpty()) error("歌单暂无歌曲")
+        val blocked = DislikedTrackRepository.observeIds(context).first()
+        val seed = tracks.firstOrNull { it.id == seedSongId }
+            ?: tracks.filterNot { it.id in blocked }.randomOrNull()
+            ?: tracks.first()
+        val list = RecommendApi.intelligenceList(
+            songId = seed.id,
+            playlistId = pid,
+            startMusicId = seed.id,
+            count = 50
+        ).getOrThrow()
+        DislikedTrackFilter.filterSongs(list, blocked).ifEmpty { listOf(seed) }
     }
 
 }

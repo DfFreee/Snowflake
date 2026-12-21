@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,7 +58,9 @@ import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.extensions.currentMediaItems
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.removeSong
+import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.ui.icons.DragHandle
+import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.Repeat
 import com.rcmiku.music.ui.icons.RepeatOne
 import com.rcmiku.music.ui.icons.Shuffle
@@ -78,6 +82,7 @@ fun PlayerQueue(
     val currentMediaItems = playerState?.player?.currentMediaItems
     val currentMediaId = playerState?.player?.currentMediaItem?.mediaId
     val currentIndex = playerState?.player?.currentMediaItemIndex
+    val isIntelligenceMode by IntelligenceModeState.active.collectAsState()
     var cacheMediaItems by remember { mutableStateOf(currentMediaItems) }
 
     val repeatIcon = when (repeatMode) {
@@ -144,10 +149,39 @@ fun PlayerQueue(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column {
-                    Text(
-                        text = stringResource(R.string.playing_list),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.playing_list),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        if (isIntelligenceMode) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = FavoriteFill,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.intelligence_mode),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
                     currentMediaItems?.size?.let { size ->
                         Text(
                             text = stringResource(R.string.song_size, size),

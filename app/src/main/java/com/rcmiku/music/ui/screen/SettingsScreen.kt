@@ -17,18 +17,23 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +64,7 @@ import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.constants.themeSeedColorKey
 import com.rcmiku.music.constants.unblockBaseUrlKey
 import com.rcmiku.music.constants.use40DpIconKey
+import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.ui.components.Dialog
 import com.rcmiku.music.ui.components.CacheManagementDialog
 import com.rcmiku.music.ui.components.SongQualityDialog
@@ -112,7 +118,10 @@ fun SettingsScreen(navController: NavHostController) {
     var showThemeSeedDialog by remember { mutableStateOf(false) }
     var showUnblockUrlDialog by remember { mutableStateOf(false) }
     var showCacheDialog by remember { mutableStateOf(false) }
+    var showDislikeDialog by remember { mutableStateOf(false) }
     var logout by rememberSaveable { mutableStateOf(false) }
+    val dislikedTracks by remember { DislikedTrackRepository.observeTracks(context) }
+        .collectAsState(initial = emptyList())
 
     val dynamicColorAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val appearanceTitle = "\u5916\u89c2\u8bbe\u7f6e"
@@ -199,6 +208,16 @@ fun SettingsScreen(navController: NavHostController) {
                 Spacer(Modifier.width(12.dp))
             },
             onClick = { autoSkipNextOnError = !autoSkipNextOnError }
+        ),
+        SettingItemData(
+            title = stringResource(R.string.dislike_blacklist),
+            subtitle = if (dislikedTracks.isEmpty()) {
+                stringResource(R.string.dislike_blacklist_empty)
+            } else {
+                stringResource(R.string.dislike_blacklist_count, dislikedTracks.size)
+            },
+            imageVector = Icons.Outlined.Close,
+            onClick = { showDislikeDialog = true }
         ),
         SettingItemData(
             title = stringResource(R.string.unblock_server),
@@ -378,6 +397,79 @@ fun SettingsScreen(navController: NavHostController) {
             defaultUrl = "https://unm-server.focalors.ltd",
             onDismiss = { showUnblockUrlDialog = false },
             onConfirm = { unblockBaseUrl = it }
+        )
+    }
+
+    if (showDislikeDialog) {
+        AlertDialog(
+            onDismissRequest = { showDislikeDialog = false },
+            title = { Text(stringResource(R.string.dislike_blacklist)) },
+            text = {
+                if (dislikedTracks.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.dislike_blacklist_empty),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        itemsIndexed(dislikedTracks) { index, track ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = track.title,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = track.artist,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                TextButton(onClick = {
+                                    coroutineScope.launch {
+                                        DislikedTrackRepository.remove(context, track.songId)
+                                    }
+                                }) {
+                                    Text(stringResource(R.string.remove))
+                                }
+                            }
+                            if (index != dislikedTracks.lastIndex) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                if (dislikedTracks.isNotEmpty()) {
+                    TextButton(onClick = {
+                        coroutineScope.launch {
+                            DislikedTrackRepository.clear(context)
+                        }
+                    }) {
+                        Text(stringResource(R.string.clear_all))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDislikeDialog = false }) {
+                    Text(stringResource(R.string.done))
+                }
+            }
         )
     }
 }

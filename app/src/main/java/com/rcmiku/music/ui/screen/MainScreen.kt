@@ -18,16 +18,22 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -44,6 +50,8 @@ import com.rcmiku.music.constants.MiniPlayerHeight
 import com.rcmiku.music.constants.currentPlayMediaIdKey
 import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.constants.userIdKye
+import com.rcmiku.music.data.DislikeFeedbackBus
+import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.ui.components.tabs
 import com.rcmiku.music.ui.navigation.NavGraph
 import com.rcmiku.music.utils.rememberPreference
@@ -52,6 +60,7 @@ import com.rcmiku.ncmapi.utils.CookieProvider
 import com.rcmiku.ncmapi.utils.json
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 @Composable
 fun MainScreen() {
@@ -62,6 +71,40 @@ fun MainScreen() {
         currentDestination?.hierarchy?.any { tabs.any { tab -> it.route == tab.route } } == true
     val ncmCookie by rememberPreference(ncmCookieKey, "")
     var userId by rememberPreference(userIdKye, 0)
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarScope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        launch {
+            DislikeFeedbackBus.events.collect { event ->
+                snackbarHostState.currentSnackbarData?.dismiss()
+                val result = snackbarHostState.showSnackbar(
+                    message = "已标记「${event.title}」不感兴趣",
+                    actionLabel = "撤销",
+                    duration = SnackbarDuration.Short
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    snackbarScope.launch {
+                        DislikedTrackRepository.remove(context, event.songId)
+                    }
+                }
+            }
+        }
+        launch {
+            DislikeFeedbackBus.snackbarEvents.collect { event ->
+                snackbarHostState.currentSnackbarData?.dismiss()
+                val result = snackbarHostState.showSnackbar(
+                    message = event.message,
+                    actionLabel = event.actionLabel,
+                    duration = SnackbarDuration.Short
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    event.onAction?.invoke()
+                }
+            }
+        }
+    }
     val playerState = LocalPlayerState.current
     var position by rememberSaveable(playerState) {
         mutableLongStateOf(playerState?.player?.currentPosition ?: 0)
@@ -109,6 +152,9 @@ fun MainScreen() {
     }
 
     Scaffold(
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState)
+        },
         bottomBar = {
             Column {
                 AnimatedVisibility(

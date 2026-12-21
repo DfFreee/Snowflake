@@ -22,6 +22,7 @@ pagingCompose = "3.3.6"
 reorderable = "2.4.3"
 protobufKotlinLite = "4.29.1"
 protobuf = "0.9.4"
+zxingCore = "3.5.3"
 
 
 [libraries]
@@ -62,6 +63,7 @@ ktor-client-encoding = { group = "io.ktor", name = "ktor-client-encoding", versi
 ktor-serialization-json = { group = "io.ktor", name = "ktor-serialization-kotlinx-json", version.ref = "ktor" }
 reorderable = { module = "sh.calvin.reorderable:reorderable", version.ref = "reorderable" }
 protobuf-kotlin-lite = { module = "com.google.protobuf:protobuf-kotlin-lite", version.ref = "protobufKotlinLite" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxingCore" }
 
 
 [plugins]

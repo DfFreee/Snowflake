@@ -6,10 +6,12 @@ import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.rcmiku.music.constants.MediaSessionConstants
-import com.rcmiku.ncmapi.api.player.PlayerApi
-import com.rcmiku.ncmapi.api.player.SongLevel
+import com.rcmiku.music.local.LocalAudioTrack
+import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.utils.CoverImageSize
 import com.rcmiku.music.utils.toCoverImageUrl
+import com.rcmiku.ncmapi.api.player.PlayerApi
+import com.rcmiku.ncmapi.api.player.SongLevel
 import com.rcmiku.ncmapi.model.CloudSong
 import com.rcmiku.ncmapi.model.Radio
 import com.rcmiku.ncmapi.model.Song
@@ -33,51 +35,61 @@ private fun Song.encodeUri(): String {
     }
 }
 
-fun Song.toMediaItem(sourceId: Long = 0L, sourceName: String = "list") =
-    MediaItem.Builder()
-        .setUri(this.encodeUri())
-        .setMediaId(this.id.toString())
-        .setMediaMetadata(
-            MediaMetadata.Builder()
-                .setArtist(this.ar.joinToString("/") { it.name })
-                .setTitle(this.name)
-                .setArtworkUri(this.al.picUrl.toCoverImageUrl(CoverImageSize.DETAIL)?.toUri())
-                .setExtras(Bundle().apply {
-                    putString(
-                        "song",
-                        json.encodeToString(this@toMediaItem)
-                    )
-                    putLong(MediaSessionConstants.EXTRA_SOURCE_ID, sourceId)
-                    putString(MediaSessionConstants.EXTRA_SOURCE_NAME, sourceName)
-                    putLong(MediaSessionConstants.EXTRA_DURATION_MS, dt)
-                })
-                .build()
-        )
-        .build()
-
-
-fun List<Song>.toMediaItemList(sourceId: Long = 0L, sourceName: String = "list") =
-    this.map { song ->
-        val extras = Bundle().apply {
-            putString("song", json.encodeToString(song))
-            putLong(MediaSessionConstants.EXTRA_SOURCE_ID, sourceId)
-            putString(MediaSessionConstants.EXTRA_SOURCE_NAME, sourceName)
-            putLong(MediaSessionConstants.EXTRA_DURATION_MS, song.dt)
-        }
-        MediaItem.Builder()
-            .setUri(song.encodeUri())
-            .setMediaId(song.id.toString())
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setArtist(song.ar.joinToString("/") { artist -> artist.name })
-                    .setTitle(song.name)
-                    .setArtworkUri(song.al.picUrl.toCoverImageUrl(CoverImageSize.DETAIL)?.toUri())
-                    .setExtras(extras)
-                    .build()
-            )
+fun Song.toMediaItem(
+    sourceId: Long = 0L,
+    sourceName: String = MediaSessionConstants.SOURCE_LIST
+) = MediaItem.Builder()
+    .setUri(this.encodeUri())
+    .setMediaId(this.id.toString())
+    .setMediaMetadata(
+        MediaMetadata.Builder()
+            .setArtist(this.ar.joinToString("/") { it.name })
+            .setTitle(this.name)
+            .setArtworkUri(this.al.picUrl.toCoverImageUrl(CoverImageSize.DETAIL)?.toUri())
+            .setExtras(Bundle().apply {
+                putString(
+                    "song",
+                    json.encodeToString(this@toMediaItem)
+                )
+                putLong(MediaSessionConstants.EXTRA_SOURCE_ID, sourceId)
+                putString(MediaSessionConstants.EXTRA_SOURCE_NAME, sourceName)
+                putLong(MediaSessionConstants.EXTRA_DURATION_MS, dt)
+                putBoolean(MediaSessionConstants.EXTRA_IS_LOCAL, false)
+            })
             .build()
-    }
+    )
+    .build()
 
+fun List<Song>.toMediaItemList(
+    sourceId: Long = 0L,
+    sourceName: String = MediaSessionConstants.SOURCE_LIST
+) = this.map { song -> song.toMediaItem(sourceId = sourceId, sourceName = sourceName) }
+
+fun LocalAudioTrack.toMediaItem(
+    sourceName: String = MediaSessionConstants.SOURCE_LOCAL
+) = MediaItem.Builder()
+    .setUri(contentUri)
+    .setMediaId(LocalMediaId.fromMediaStoreId(mediaStoreId))
+    .setMediaMetadata(
+        MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(artist)
+            .setAlbumTitle(album)
+            .setArtworkUri(albumArtUri?.toUri())
+            .setExtras(Bundle().apply {
+                putBoolean(MediaSessionConstants.EXTRA_IS_LOCAL, true)
+                putString(MediaSessionConstants.EXTRA_SOURCE_NAME, sourceName)
+                putString(MediaSessionConstants.EXTRA_LOCAL_URI, contentUri)
+                putString(MediaSessionConstants.EXTRA_LOCAL_PATH, filePath)
+                putString(MediaSessionConstants.EXTRA_LOCAL_FORMAT, format)
+                putLong(MediaSessionConstants.EXTRA_DURATION_MS, durationMs)
+            })
+            .build()
+    )
+    .build()
+
+fun List<LocalAudioTrack>.toLocalMediaItemList() =
+    this.map { it.toMediaItem() }
 
 fun List<CloudSong>.toCloudSongMediaItemList(uid: Long) =
     this.map { cloudSong ->
@@ -92,8 +104,9 @@ fun List<CloudSong>.toCloudSongMediaItemList(uid: Long) =
                         cloudSong.simpleSong.al?.picUrl.toCoverImageUrl(CoverImageSize.DETAIL)?.toUri()
                     )
                     .setExtras(Bundle().apply {
-                        putString(MediaSessionConstants.EXTRA_SOURCE_NAME, "cloud")
+                        putString(MediaSessionConstants.EXTRA_SOURCE_NAME, MediaSessionConstants.SOURCE_CLOUD)
                         putLong(MediaSessionConstants.EXTRA_DURATION_MS, cloudSong.simpleSong.dt)
+                        putBoolean(MediaSessionConstants.EXTRA_IS_LOCAL, false)
                     })
                     .build()
             )
@@ -112,8 +125,9 @@ fun List<Radio>.toRadioMediaItemList() =
                     .setArtworkUri(radio.coverUrl.toCoverImageUrl(CoverImageSize.DETAIL)?.toUri())
                     .setExtras(Bundle().apply {
                         putLong(MediaSessionConstants.EXTRA_SOURCE_ID, radio.id)
-                        putString(MediaSessionConstants.EXTRA_SOURCE_NAME, "radio")
+                        putString(MediaSessionConstants.EXTRA_SOURCE_NAME, MediaSessionConstants.SOURCE_RADIO)
                         putLong(MediaSessionConstants.EXTRA_DURATION_MS, radio.mainSong.duration)
+                        putBoolean(MediaSessionConstants.EXTRA_IS_LOCAL, false)
                     })
                     .build()
             )

@@ -1,0 +1,154 @@
+package com.rcmiku.music.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import com.rcmiku.music.constants.dislikedTracksKey
+import com.rcmiku.music.utils.dataStore
+import com.rcmiku.ncmapi.api.recommend.RecommendApi
+import com.rcmiku.ncmapi.model.Song
+import com.rcmiku.ncmapi.utils.CookieProvider
+import com.rcmiku.ncmapi.utils.DebugLog
+import com.rcmiku.ncmapi.utils.json
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class DislikedTrack(
+    val songId: Long,
+    val title: String,
+    val artist: String,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+object DislikedTrackFilter {
+    fun filterSongs(songs: List<Song>, dislikedIds: Set<Long>): List<Song> {
+        if (dislikedIds.isEmpty()) return songs
+        return songs.filterNot { it.id in dislikedIds }
+    }
+
+    fun addTrack(current: List<DislikedTrack>, track: DislikedTrack): List<DislikedTrack> {
+        if (track.songId <= 0L) return current
+        val filtered = current.filterNot { it.songId == track.songId }
+        return listOf(track) + filtered
+    }
+
+    fun removeTrack(current: List<DislikedTrack>, songId: Long): List<DislikedTrack> =
+        current.filterNot { it.songId == songId }
+}
+
+data class DislikeUndoEvent(
+    val songId: Long,
+    val title: String
+)
+
+data class AppSnackbarEvent(
+    val message: String,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null
+)
+
+object DislikeFeedbackBus {
+    private val _events = MutableSharedFlow<DislikeUndoEvent>(extraBufferCapacity = 8)
+    val events: SharedFlow<DislikeUndoEvent> = _events.asSharedFlow()
+
+    private val _snackbarEvents = MutableSharedFlow<AppSnackbarEvent>(extraBufferCapacity = 8)
+    val snackbarEvents: SharedFlow<AppSnackbarEvent> = _snackbarEvents.asSharedFlow()
+
+    fun emitDisliked(songId: Long, title: String) {
+        _events.tryEmit(DislikeUndoEvent(songId = songId, title = title))
+    }
+
+    fun showMessage(message: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+        _snackbarEvents.tryEmit(
+            AppSnackbarEvent(
+                message = message,
+                actionLabel = actionLabel,
+                onAction = onAction
+            )
+        )
+    }
+}
+
+object DislikedTrackRepository {
+    private val reportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun observeTracks(context: Context): Flow<List<DislikedTrack>> =
+        context.dataStore.data
+            .map { prefs -> decodeTracks(prefs[dislikedTracksKey]) }
+            .distinctUntilChanged()
+
+    fun observeIds(context: Context): Flow<Set<Long>> =
+        observeTracks(context)
+            .map { list -> list.mapTo(LinkedHashSet()) { it.songId } }
+            .distinctUntilChanged()
+
+    suspend fun add(context: Context, track: DislikedTrack) {
+        context.dataStore.edit { prefs ->
+            val current = decodeTracks(prefs[dislikedTracksKey])
+            val updated = DislikedTrackFilter.addTrack(current, track)
+            prefs[dislikedTracksKey] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun remove(context: Context, songId: Long) {
+        context.dataStore.edit { prefs ->
+            val current = decodeTracks(prefs[dislikedTracksKey])
+            val updated = DislikedTrackFilter.removeTrack(current, songId)
+            prefs[dislikedTracksKey] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun clear(context: Context) {
+        context.dataStore.edit { prefs ->
+            prefs[dislikedTracksKey] = "[]"
+        }
+    }
+
+    suspend fun dislikeSong(
+        context: Context,
+        song: Song,
+        isIntelligenceOrFm: Boolean
+    ) {
+        if (song.id <= 0L) return
+        val artistText = song.ar.joinToString("/") { it.name }.ifBlank { "未知歌手" }
+        add(
+            context,
+            DislikedTrack(
+                songId = song.id,
+                title = song.name.ifBlank { "未知歌曲" },
+                artist = artistText,
+                timestamp = System.currentTimeMillis()
+            )
+        )
+        DislikeFeedbackBus.emitDisliked(song.id, song.name)
+
+        if (CookieProvider.isLoggedIn()) {
+            reportScope.launch {
+                runCatching {
+                    RecommendApi.recommendDislike(song.id)
+                    if (isIntelligenceOrFm) {
+                        RecommendApi.fmTrash(song.id)
+                    }
+                }.onFailure { err ->
+                    DebugLog.append("dislike report failed song=${song.id}: ${err.message}")
+                }
+            }
+        }
+    }
+
+    private fun decodeTracks(raw: String?): List<DislikedTrack> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            json.decodeFromString<List<DislikedTrack>>(raw)
+        }.getOrDefault(emptyList())
+    }
+}

@@ -61,7 +61,42 @@ private fun route(path: String, p: Map<String, Any>): Route {
         "/dj/detail" -> weapi("/api/djradio/v2/get", mapOf("id" to required("rid")))
         "/dj/program" -> weapi("/api/dj/program/byradio", mapOf("radioId" to required("rid"), "limit" to (p["limit"] ?: 30), "offset" to (p["offset"] ?: 0), "asc" to false))
         "/likelist" -> eapi("/api/song/like/get", p.filterKeys { it == "uid" })
+        "/login/qr/key" -> eapi("/api/login/qrcode/unikey", mapOf("type" to (p["type"] ?: 1)))
+        "/login/qr/check" -> eapi("/api/login/qrcode/client/login", mapOf("key" to required("key"), "type" to (p["type"] ?: 1)))
         "/lyric" -> eapi("/api/song/lyric", mapOf("id" to required("id"), "tv" to -1, "lv" to -1, "rv" to -1, "kv" to -1, "_nmclfl" to 1))
+        "/lyric/new" -> eapi(
+            "/api/song/lyric/v1",
+            mapOf(
+                "id" to required("id"),
+                "cp" to false,
+                "tv" to 0,
+                "lv" to 0,
+                "rv" to 0,
+                "kv" to 0,
+                "yv" to 0,
+                "ytv" to 0,
+                "yrv" to 0
+            )
+        )
+        "/fm_trash" -> weapi("/api/radio/trash/add", mapOf("songId" to required("songId")))
+        "/playmode/intelligence/list" -> eapi(
+            "/api/playmode/intelligence/list",
+            mapOf(
+                "songId" to required("songId"),
+                "playlistId" to required("playlistId"),
+                "startMusicId" to (p["startMusicId"] ?: required("songId")),
+                "type" to "fromPlayOne",
+                "count" to (p["count"] ?: 50)
+            )
+        )
+        "/recommend/dislike" -> eapi(
+            "/api/v2/discovery/recommend/dislike",
+            mapOf(
+                "resId" to required("songId"),
+                "resType" to 4,
+                "sceneType" to 1
+            )
+        )
         "/personalized" -> weapi("/api/personalized/playlist", mapOf("limit" to (p["limit"] ?: 30), "total" to true, "n" to 1000))
         "/playlist/detail" -> eapi("/api/v6/playlist/detail", mapOf("id" to required("id"), "n" to 100000, "s" to 8))
         "/playlist/detail/dynamic" -> eapi("/api/playlist/detail/dynamic", mapOf("id" to required("id")))
@@ -101,7 +136,12 @@ private fun cookieMap(os: String? = null): Map<String, String> = buildMap {
     if (os != null) put(CookieKeys.OS, os)
 }
 
-private suspend fun send(route: Route, os: String? = null, domain: String? = null): String {
+data class NeteaseRawResponse(
+    val body: String,
+    val setCookies: List<String> = emptyList()
+)
+
+private suspend fun sendWithHeaders(route: Route, os: String? = null, domain: String? = null): NeteaseRawResponse {
     val cookie = cookieMap(os)
     val csrf = cookie[CookieKeys.CSRF].orEmpty()
     val header = buildMap<String, Any> {
@@ -138,7 +178,17 @@ private suspend fun send(route: Route, os: String? = null, domain: String? = nul
     }
     val body = response.bodyAsText()
     response.requireSuccess(body)
-    return body
+    return NeteaseRawResponse(
+        body = body,
+        setCookies = response.headers.getAll("Set-Cookie").orEmpty()
+    )
+}
+
+private suspend fun send(route: Route, os: String? = null, domain: String? = null): String =
+    sendWithHeaders(route, os, domain).body
+
+suspend fun requestNeteaseWithCookies(path: String, params: Map<String, Any> = emptyMap()): NeteaseRawResponse {
+    return sendWithHeaders(route(path, params))
 }
 
 private suspend fun scrobble(p: Map<String, Any>): String {

@@ -149,6 +149,7 @@ dependencies {
     implementation(libs.androidx.paging.compose)
     implementation(libs.kotlinx.datetime)
     implementation(libs.reorderable)
+    implementation(libs.zxing.core)
     implementation(project(":ncmapi"))
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

@@ -1,10 +1,12 @@
 package com.rcmiku.music.ui.components
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.EaseInOutBack
 import androidx.compose.animation.core.EaseInOutCubic
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -14,7 +16,10 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -26,6 +31,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,18 +40,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -56,8 +68,17 @@ import androidx.media3.common.MediaMetadata
 import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
+import com.rcmiku.music.R
 import com.rcmiku.music.constants.MediaItemHeight
-import com.rcmiku.music.utils.parseLrc
+import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.music.constants.showLyricRomajiKey
+import com.rcmiku.music.constants.showLyricTranslationKey
+import com.rcmiku.music.local.LocalMediaId
+import com.rcmiku.music.utils.LrcLineEx
+import com.rcmiku.music.utils.ParsedLyrics
+import com.rcmiku.music.utils.YrcLine
+import com.rcmiku.music.utils.YrcParser
+import com.rcmiku.music.utils.rememberPreference
 import com.rcmiku.music.viewModel.LyricViewModel
 import kotlinx.coroutines.launch
 
@@ -72,19 +93,90 @@ fun Lyric(
 ) {
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
-    val currentMediaId = playerState?.currentMediaItem?.mediaId
+    val currentMediaItem = playerState?.currentMediaItem
+    val currentMediaId = currentMediaItem?.mediaId
+    val isPlaying = playerState?.isPlaying == true
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val lyric by lyricViewModel.lyric.collectAsState()
-    val lrcLine = lyric?.lrc?.lyric?.parseLrc()
+    var showTranslation by rememberPreference(showLyricTranslationKey, true)
+    var showRomaji by rememberPreference(showLyricRomajiKey, false)
+
+    val parsedLyrics = remember(lyric) {
+        if (lyric == null) {
+            ParsedLyrics.Empty
+        } else {
+            YrcParser.parse(
+                yrc = lyric?.yrc?.lyric,
+                ytlrc = lyric?.ytlrc?.lyric,
+                yromalrc = lyric?.yromalrc?.lyric,
+                lrc = lyric?.lrc?.lyric,
+                tlyric = lyric?.tlyric?.lyric,
+                romalrc = lyric?.romalrc?.lyric
+            )
+        }
+    }
+
     var currentIndex by remember { mutableIntStateOf(0) }
     var autoScrollEnabled by remember { mutableStateOf(true) }
 
+    // Frame-rate smooth interpolated clock anchored to Media3 + elapsedRealtime
+    var smoothPositionMs by remember(currentMediaId) { mutableLongStateOf(position) }
+
+    LaunchedEffect(playerState, isPlaying, currentMediaId) {
+        val player = playerState?.player
+        val basePos = player?.currentPosition ?: position
+        val baseElapsed = SystemClock.elapsedRealtime()
+        smoothPositionMs = basePos
+
+        if (!isPlaying) return@LaunchedEffect
+
+        var anchorPos = basePos
+        var anchorElapsed = baseElapsed
+        var lastSyncElapsed = baseElapsed
+
+        while (true) {
+            withFrameNanos {
+                val now = SystemClock.elapsedRealtime()
+                // Periodically re-anchor against Media3 to eliminate drift after seeks/buffers
+                if (player != null && now - lastSyncElapsed >= 600L) {
+                    val livePos = player.currentPosition
+                    val predicted = anchorPos + (now - anchorElapsed)
+                    if (kotlin.math.abs(livePos - predicted) > 120L) {
+                        anchorPos = livePos
+                        anchorElapsed = now
+                    }
+                    lastSyncElapsed = now
+                }
+                smoothPositionMs = anchorPos + (now - anchorElapsed)
+            }
+        }
+    }
+
+    // Immediate snap when external slider/position jumps significantly while paused
+    LaunchedEffect(position, isPlaying) {
+        if (!isPlaying) {
+            smoothPositionMs = position
+        }
+    }
+
     LaunchedEffect(currentMediaId) {
         currentIndex = 0
-        coroutineScope.launch {
-            currentMediaId?.let {
-                lyricViewModel.fetchLyric(it.toLong())
+        if (currentMediaId.isNullOrBlank()) {
+            lyricViewModel.clear()
+        } else if (LocalMediaId.isLocal(currentMediaId)) {
+            val extras = currentMediaItem.mediaMetadata.extras
+            lyricViewModel.fetchLocalLyric(
+                filePath = extras?.getString(MediaSessionConstants.EXTRA_LOCAL_PATH),
+                contentUri = extras?.getString(MediaSessionConstants.EXTRA_LOCAL_URI)
+                    ?: currentMediaItem.localConfiguration?.uri?.toString()
+            )
+        } else {
+            val onlineId = LocalMediaId.parseOnlineSongId(currentMediaId)
+            if (onlineId != null) {
+                lyricViewModel.fetchLyric(onlineId)
+            } else {
+                lyricViewModel.clear()
             }
         }
     }
@@ -95,17 +187,28 @@ fun Lyric(
 
     KeepScreenOn()
 
+    val hasTranslation = when (parsedLyrics) {
+        is ParsedLyrics.Karaoke -> parsedLyrics.hasTranslation
+        is ParsedLyrics.PlainLrc -> parsedLyrics.hasTranslation
+        ParsedLyrics.Empty -> false
+    }
+    val hasRomaji = when (parsedLyrics) {
+        is ParsedLyrics.Karaoke -> parsedLyrics.hasRomaji
+        is ParsedLyrics.PlainLrc -> parsedLyrics.hasRomaji
+        ParsedLyrics.Empty -> false
+    }
+
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxHeight(),
     ) {
         Column(
-            modifier = Modifier
-                .statusBarsPadding()
+            modifier = Modifier.statusBarsPadding()
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
+                    .fillMaxWidth()
                     .padding(12.dp)
                     .clip(MaterialTheme.shapes.small)
                     .clickable { onBackPressed() }
@@ -138,92 +241,311 @@ fun Lyric(
                         modifier = Modifier.basicMarquee()
                     )
                 }
+
+                if (hasTranslation || hasRomaji) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (hasTranslation) {
+                            FilterChip(
+                                selected = showTranslation,
+                                onClick = { showTranslation = !showTranslation },
+                                label = { Text(stringResource(R.string.lyric_translation)) }
+                            )
+                        }
+                        if (hasRomaji) {
+                            FilterChip(
+                                selected = showRomaji,
+                                onClick = { showRomaji = !showRomaji },
+                                label = { Text(stringResource(R.string.lyric_romaji)) }
+                            )
+                        }
+                    }
+                }
             }
 
-            lrcLine?.let { lrcLines ->
+            LaunchedEffect(listState.isScrollInProgress) {
+                autoScrollEnabled = !listState.isScrollInProgress
+            }
 
-                LaunchedEffect(listState.isScrollInProgress) {
-                    autoScrollEnabled = !listState.isScrollInProgress
-                }
-
-                LaunchedEffect(position) {
-                    val index = lrcLines.indexOfLast { it.time <= position }
-                    if (index != currentIndex) {
-                        currentIndex = index
-                        if (autoScrollEnabled) {
-                            coroutineScope.launch {
-                                if (index > 0) {
-                                    val targetIndex = maxOf(currentIndex - 2, 0)
-                                    val visibleItem =
-                                        listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
-                                    if (visibleItem == null) {
-                                        listState.scrollToItem(targetIndex)
-                                    } else {
-                                        val itemOffset = visibleItem.offset
-                                        listState.animateScrollBy(
-                                            itemOffset.toFloat(),
-                                            animationSpec = tween(
-                                                durationMillis = 500,
-                                                easing = EaseInOutCubic
-                                            )
+            when (parsedLyrics) {
+                is ParsedLyrics.Karaoke -> {
+                    val activeIndex = YrcParser.findActiveKaraokeLineIndex(
+                        parsedLyrics.lines,
+                        smoothPositionMs
+                    )
+                    LaunchedEffect(activeIndex) {
+                        if (activeIndex != currentIndex) {
+                            currentIndex = activeIndex
+                            if (autoScrollEnabled && activeIndex > 0) {
+                                val targetIndex = maxOf(activeIndex - 2, 0)
+                                val visibleItem =
+                                    listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+                                if (visibleItem == null) {
+                                    listState.scrollToItem(targetIndex)
+                                } else {
+                                    listState.animateScrollBy(
+                                        visibleItem.offset.toFloat(),
+                                        animationSpec = tween(
+                                            durationMillis = 480,
+                                            easing = EaseInOutCubic
                                         )
-                                    }
+                                    )
                                 }
                             }
                         }
                     }
+
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(count = parsedLyrics.lines.size) { index ->
+                            val line = parsedLyrics.lines[index]
+                            val isCurrent = index == currentIndex
+                            KaraokeLyricLineItem(
+                                line = line,
+                                isCurrent = isCurrent,
+                                positionMs = smoothPositionMs,
+                                showTranslation = showTranslation,
+                                showRomaji = showRomaji,
+                                onClick = {
+                                    mediaController?.seekTo(line.startMs)
+                                    smoothPositionMs = line.startMs
+                                    coroutineScope.launch { currentIndex = index }
+                                }
+                            )
+                        }
+                        item {
+                            Spacer(Modifier.padding(vertical = 36.dp))
+                        }
+                    }
                 }
 
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(
-                        count = lrcLines.size,
-                    ) { index ->
-                        val isCurrent = index == currentIndex
-                        val currentText = lrcLines[index].text.isNotEmpty()
-
-                        if (currentText)
-                            Text(
-                                text = lrcLines[index].text,
-                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 24.sp,
-                                lineHeight = 1.2.em,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(MaterialTheme.shapes.small)
-                                    .clickable {
-                                        lrcLines[index].time.let {
-                                            mediaController?.seekTo(it)
-                                            coroutineScope.launch {
-                                                currentIndex = index
-                                            }
-                                        }
-                                    }
-                                    .padding(vertical = 8.dp, horizontal = 4.dp)
-                                    .alpha(if (isCurrent) 1f else 0.5f)
-                            )
-                        else
-                            Row(modifier = Modifier.padding(horizontal = 12.dp)) {
-                                if (isCurrent) {
-                                    lrcLines.getOrNull(index + 1)?.time?.let { time ->
-                                        ThreeDotsAnimation(
-                                            times = lrcLines[index].time to time,
+                is ParsedLyrics.PlainLrc -> {
+                    val activeIndex = YrcParser.findActivePlainLineIndex(
+                        parsedLyrics.lines,
+                        smoothPositionMs
+                    )
+                    LaunchedEffect(activeIndex) {
+                        if (activeIndex != currentIndex) {
+                            currentIndex = activeIndex
+                            if (autoScrollEnabled && activeIndex > 0) {
+                                val targetIndex = maxOf(activeIndex - 2, 0)
+                                val visibleItem =
+                                    listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+                                if (visibleItem == null) {
+                                    listState.scrollToItem(targetIndex)
+                                } else {
+                                    listState.animateScrollBy(
+                                        visibleItem.offset.toFloat(),
+                                        animationSpec = tween(
+                                            durationMillis = 480,
+                                            easing = EaseInOutCubic
                                         )
-                                    }
+                                    )
                                 }
                             }
+                        }
                     }
-                    item {
-                        Spacer(Modifier.padding(vertical = 24.dp))
+
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(count = parsedLyrics.lines.size) { index ->
+                            val line = parsedLyrics.lines[index]
+                            val isCurrent = index == currentIndex
+                            PlainLyricLineItem(
+                                line = line,
+                                nextLineTime = parsedLyrics.lines.getOrNull(index + 1)?.time,
+                                isCurrent = isCurrent,
+                                showTranslation = showTranslation,
+                                showRomaji = showRomaji,
+                                onClick = {
+                                    mediaController?.seekTo(line.time)
+                                    smoothPositionMs = line.time
+                                    coroutineScope.launch { currentIndex = index }
+                                }
+                            )
+                        }
+                        item {
+                            Spacer(Modifier.padding(vertical = 36.dp))
+                        }
+                    }
+                }
+
+                ParsedLyrics.Empty -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = stringResource(R.string.lyric_empty),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KaraokeLyricLineItem(
+    line: YrcLine,
+    isCurrent: Boolean,
+    positionMs: Long,
+    showTranslation: Boolean,
+    showRomaji: Boolean,
+    onClick: () -> Unit
+) {
+    val scale by animateFloatAsState(
+        targetValue = if (isCurrent) 1.04f else 0.96f,
+        animationSpec = tween(durationMillis = 260, easing = EaseInOutCubic),
+        label = "lyricScale"
+    )
+    val lineAlpha by animateFloatAsState(
+        targetValue = if (isCurrent) 1f else 0.42f,
+        animationSpec = tween(durationMillis = 260, easing = EaseInOutCubic),
+        label = "lyricAlpha"
+    )
+    val activeColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = lineAlpha
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+            }
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        if (showRomaji && !line.romaji.isNullOrBlank()) {
+            Text(
+                text = line.romaji,
+                fontSize = 13.sp,
+                color = if (isCurrent) activeColor.copy(alpha = 0.85f) else inactiveColor,
+                lineHeight = 1.25.em
+            )
+        }
+
+        if (isCurrent) {
+            FlowRow(
+                horizontalArrangement = Arrangement.Start,
+                verticalArrangement = Arrangement.Center
+            ) {
+                line.words.forEach { word ->
+                    val progress = YrcParser.wordProgress(word, positionMs)
+                    val brush = when {
+                        progress >= 1f -> Brush.horizontalGradient(listOf(activeColor, activeColor))
+                        progress <= 0f -> Brush.horizontalGradient(
+                            listOf(inactiveColor.copy(alpha = 0.65f), inactiveColor.copy(alpha = 0.65f))
+                        )
+                        else -> {
+                            val softEnd = (progress + 0.08f).coerceAtMost(1f)
+                            Brush.horizontalGradient(
+                                0f to activeColor,
+                                progress to activeColor,
+                                softEnd to inactiveColor.copy(alpha = 0.65f),
+                                1f to inactiveColor.copy(alpha = 0.65f)
+                            )
+                        }
+                    }
+                    Text(
+                        text = word.text,
+                        style = TextStyle(
+                            brush = brush,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 1.28.em
+                        )
+                    )
+                }
+            }
+        } else {
+            Text(
+                text = line.fullText,
+                color = inactiveColor,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 22.sp,
+                lineHeight = 1.25.em
+            )
+        }
+
+        if (showTranslation && !line.translation.isNullOrBlank()) {
+            Text(
+                text = line.translation,
+                fontSize = 15.sp,
+                color = if (isCurrent) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f) else inactiveColor,
+                lineHeight = 1.25.em
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlainLyricLineItem(
+    line: LrcLineEx,
+    nextLineTime: Long?,
+    isCurrent: Boolean,
+    showTranslation: Boolean,
+    showRomaji: Boolean,
+    onClick: () -> Unit
+) {
+    if (line.text.isEmpty()) {
+        Row(modifier = Modifier.padding(horizontal = 12.dp)) {
+            if (isCurrent && nextLineTime != null) {
+                ThreeDotsAnimation(times = line.time to nextLineTime)
+            }
+        }
+        return
+    }
+
+    val activeColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.secondary
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp)
+            .alpha(if (isCurrent) 1f else 0.45f),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        if (showRomaji && !line.romaji.isNullOrBlank()) {
+            Text(
+                text = line.romaji,
+                fontSize = 13.sp,
+                color = if (isCurrent) activeColor.copy(alpha = 0.85f) else inactiveColor
+            )
+        }
+        Text(
+            text = line.text,
+            color = if (isCurrent) activeColor else inactiveColor,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = if (isCurrent) 24.sp else 22.sp,
+            lineHeight = 1.25.em
+        )
+        if (showTranslation && !line.translation.isNullOrBlank()) {
+            Text(
+                text = line.translation,
+                fontSize = 15.sp,
+                color = if (isCurrent) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f) else inactiveColor
+            )
         }
     }
 }
@@ -239,9 +561,8 @@ fun ThreeDotsAnimation(
         return
 
     val duration = times.second - times.first
-    val transition = rememberInfiniteTransition()
-    val scale by
-    transition.animateFloat(
+    val transition = rememberInfiniteTransition(label = "dots")
+    val scale by transition.animateFloat(
         initialValue = 1f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -252,7 +573,8 @@ fun ThreeDotsAnimation(
                 1f at 3000 using EaseInOutBack
             },
             repeatMode = RepeatMode.Reverse
-        )
+        ),
+        label = "dotScale"
     )
 
     val alphaAnimations = List(3) { index ->
@@ -267,7 +589,8 @@ fun ThreeDotsAnimation(
                     1.0f at start + duration.toInt() / 6
                 },
                 repeatMode = RepeatMode.Restart
-            )
+            ),
+            label = "dotAlpha$index"
         )
     }
 

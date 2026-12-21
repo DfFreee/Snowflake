@@ -5,13 +5,20 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -22,11 +29,17 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -41,8 +54,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
@@ -53,19 +68,26 @@ import com.rcmiku.music.constants.AlbumThumbnailSize
 import com.rcmiku.music.constants.DURATION_EXIT_SHORT
 import com.rcmiku.music.constants.ListItemHeight
 import com.rcmiku.music.constants.ncmCookieKey
+import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.favoriteSongIdsDatastore
+import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.playMediaAtId
+import com.rcmiku.music.extensions.setIntelligencePlaylist
 import com.rcmiku.music.extensions.setPlaylist
+import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.ui.components.GridThumbnailImage
 import com.rcmiku.music.ui.components.NavigationTitle
 import com.rcmiku.music.ui.components.PlaylistGridItem
 import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
 import com.rcmiku.music.ui.components.TopBar
+import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.navigation.PlaylistNav
+import com.rcmiku.music.ui.navigation.Screen
 import com.rcmiku.music.utils.rememberPreference
 import com.rcmiku.music.viewModel.HomeScreenViewModel
 import com.rcmiku.ncmapi.model.Song
+import com.rcmiku.ncmapi.utils.CookieProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -85,9 +107,10 @@ fun HomeScreen(
     val playerState = LocalPlayerState.current
     val ncmCookie by rememberPreference(ncmCookieKey, "")
     val isPlaying = playerState?.isPlaying == true
-    val currentMediaId = playerState?.currentMediaItem?.mediaId?.toLongOrNull()
+    val currentMediaId = LocalMediaId.parseOnlineSongId(playerState?.currentMediaItem?.mediaId)
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }
     var selectSong by remember { mutableStateOf<Song?>(null) }
+    var loadingIntelligence by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val state = rememberPullToRefreshState()
     var isRefreshing by remember { mutableStateOf(false) }
@@ -127,6 +150,43 @@ fun HomeScreen(
                 }
             ) {
                 LazyColumn {
+                    item {
+                        IntelligenceQuickCard(
+                            isLoading = loadingIntelligence,
+                            onClick = {
+                                if (loadingIntelligence) return@IntelligenceQuickCard
+                                if (!CookieProvider.isLoggedIn() && ncmCookie.isBlank()) {
+                                    DislikeFeedbackBus.showMessage(
+                                        message = context.getString(R.string.intelligence_login_required),
+                                        actionLabel = context.getString(R.string.go_login),
+                                        onAction = { navController.navigate(Screen.Login.route) }
+                                    )
+                                    return@IntelligenceQuickCard
+                                }
+                                loadingIntelligence = true
+                                coroutineScope.launch {
+                                    homeScreenViewModel.loadIntelligenceQueue(currentMediaId)
+                                        .onSuccess { launch ->
+                                            mediaController?.setIntelligencePlaylist(
+                                                songs = launch.songs,
+                                                sourceId = launch.playlistId
+                                            )
+                                            mediaController?.playMediaAt(0)
+                                        }
+                                        .onFailure { err ->
+                                            DislikeFeedbackBus.showMessage(
+                                                err.message ?: "开启心动模式失败"
+                                            )
+                                        }
+                                    loadingIntelligence = false
+                                }
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .animateItem()
+                        )
+                    }
+
                     item {
                         recommendSongsState?.onSuccess {
                             NavigationTitle(
@@ -242,4 +302,85 @@ fun HomeScreen(
         onDismiss = { openBottomSheet = false },
         openBottomSheet = openBottomSheet
     )
+}
+
+@Composable
+private fun IntelligenceQuickCard(
+    isLoading: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val gradient = Brush.horizontalGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.tertiaryContainer
+        )
+    )
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.extraLarge)
+            .clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(gradient)
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                modifier = Modifier.size(48.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.5.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = FavoriteFill,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.intelligence_mode),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.intelligence_mode_subtitle),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                )
+            }
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.primary
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .padding(8.dp)
+                        .size(20.dp)
+                )
+            }
+        }
+    }
 }

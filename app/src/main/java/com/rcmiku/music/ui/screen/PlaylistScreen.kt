@@ -21,7 +21,9 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +37,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,13 +53,17 @@ import androidx.navigation.NavHostController
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
+import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.playMediaAtId
+import com.rcmiku.music.extensions.setIntelligencePlaylist
 import com.rcmiku.music.extensions.setPlaylist
+import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.ui.components.PlaylistThumbnailImage
 import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
+import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.LibraryAdd
 import com.rcmiku.music.ui.icons.LibraryAddCheck
 import com.rcmiku.music.utils.formatPlayCount
@@ -64,6 +71,7 @@ import com.rcmiku.music.utils.formatTimestamp
 import com.rcmiku.music.viewModel.PlaylistScreenViewModel
 import com.rcmiku.ncmapi.model.Song
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
@@ -80,11 +88,13 @@ fun PlaylistScreen(
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
     val isPlaying = playerState?.isPlaying == true
-    val currentMediaId = playerState?.currentMediaItem?.mediaId?.toLongOrNull()
+    val currentMediaId = LocalMediaId.parseOnlineSongId(playerState?.currentMediaItem?.mediaId)
     val playlistInfoState by playlistScreenViewModel.playlistInfo.collectAsState()
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }
     var selectSong by remember { mutableStateOf<Song?>(null) }
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var loadingIntelligence by remember { mutableStateOf(false) }
     val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
         .collectAsState(emptyList())
 
@@ -211,6 +221,48 @@ fun PlaylistScreen(
                                     Text(
                                         text = stringResource(R.string.play)
                                     )
+                                }
+                            }
+                            if (playlistScreenViewModel.isLikedPlaylist) {
+                                Spacer(Modifier.height(8.dp))
+                                FilledTonalButton(
+                                    onClick = {
+                                        if (loadingIntelligence) return@FilledTonalButton
+                                        loadingIntelligence = true
+                                        coroutineScope.launch {
+                                            playlistScreenViewModel.loadIntelligenceSongs(currentMediaId)
+                                                .onSuccess { songs ->
+                                                    mediaController?.setIntelligencePlaylist(
+                                                        songs = songs,
+                                                        sourceId = it.playlist.id
+                                                    )
+                                                    mediaController?.playMediaAt(0)
+                                                }
+                                                .onFailure { err ->
+                                                    DislikeFeedbackBus.showMessage(
+                                                        err.message ?: "开启心动模式失败"
+                                                    )
+                                                }
+                                            loadingIntelligence = false
+                                        }
+                                    },
+                                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (loadingIntelligence) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = FavoriteFill,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(ButtonDefaults.IconSize)
+                                        )
+                                    }
+                                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                    Text(stringResource(R.string.intelligence_mode))
                                 }
                             }
                         }

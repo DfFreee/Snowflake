@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -46,9 +47,12 @@ import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.R
 import com.rcmiku.music.constants.userIdKye
+import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.addToPlaylist
 import com.rcmiku.music.extensions.insertToPlaylist
+import com.rcmiku.music.extensions.removeSongAndAdvance
+import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.ui.icons.Album
 import com.rcmiku.music.ui.icons.Artist
 import com.rcmiku.music.ui.icons.Favorite
@@ -330,6 +334,43 @@ fun SongMenuBottomSheet(
                             )
                             Text(
                                 text = stringResource(if (songIds.contains(song?.id)) R.string.unlike else R.string.like),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    Card(
+                        shape = RoundedCornerShape(8.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(64.dp)
+                                .clickable {
+                                    song?.let { target ->
+                                        onDismiss()
+                                        scope.launch {
+                                            val isIntel = IntelligenceModeState.active.value
+                                            DislikedTrackRepository.dislikeSong(
+                                                context = context,
+                                                song = target,
+                                                isIntelligenceOrFm = isIntel
+                                            )
+                                            mediaController?.removeSongAndAdvance(target.id.toString())
+                                        }
+                                    }
+                                }, verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = null,
+                                Modifier.padding(horizontal = 12.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.dislike),
                                 style = MaterialTheme.typography.titleMedium
                             )
                         }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -45,6 +46,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -63,8 +66,13 @@ import androidx.navigation.NavHostController
 import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
+import com.rcmiku.music.R
 import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.favoriteSongIdsDatastore
+import com.rcmiku.music.extensions.removeSongAndAdvance
+import com.rcmiku.music.local.LocalMediaId
+import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.ui.icons.Album
 import com.rcmiku.music.ui.icons.Artist
 import com.rcmiku.music.ui.icons.ChevronDown
@@ -85,6 +93,7 @@ import com.rcmiku.ncmapi.model.Song
 import com.rcmiku.ncmapi.model.SongAlbum
 import com.rcmiku.ncmapi.utils.json
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -119,7 +128,11 @@ fun Player(
         else -> Repeat
     }
     val context = LocalContext.current.applicationContext
+    val coroutineScope = rememberCoroutineScope()
     val mediaId = playerState?.currentMediaItem?.mediaId
+    val isLocalTrack = LocalMediaId.isLocal(mediaId)
+    val onlineSongId = LocalMediaId.parseOnlineSongId(mediaId)
+    val isIntelligenceMode by IntelligenceModeState.active.collectAsState()
     val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
         .collectAsState(emptyList())
     var currentSong by remember { mutableStateOf<Song?>(null) }
@@ -128,8 +141,12 @@ fun Player(
     val shuffleMode = playerState?.shuffleModeEnabled == true
 
     LaunchedEffect(mediaId) {
-        playerState?.currentMediaItem?.mediaMetadata?.extras?.getString("song")?.let {
-            currentSong = json.decodeFromString<Song>(it)
+        currentSong = if (isLocalTrack) {
+            null
+        } else {
+            playerState?.currentMediaItem?.mediaMetadata?.extras?.getString("song")?.let {
+                runCatching { json.decodeFromString<Song>(it) }.getOrNull()
+            }
         }
     }
 
@@ -155,7 +172,8 @@ fun Player(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 IconButton(onClick = onBackPressed) {
                     Icon(
@@ -164,6 +182,45 @@ fun Player(
                         tint = MaterialTheme.colorScheme.primary
                     )
                 }
+
+                if (isIntelligenceMode) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = FavoriteFill,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.intelligence_mode),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                } else if (isLocalTrack) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = stringResource(R.string.local_track_tag),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.size(48.dp))
             }
 
             Box(
@@ -212,7 +269,7 @@ fun Player(
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier
                                         .basicMarquee()
-                                        .clickable { openBottomSheet = true }
+                                        .clickable(enabled = currentSong != null) { openBottomSheet = true }
                                 )
                             }
                             mediaMetadata.artist?.let {
@@ -223,22 +280,49 @@ fun Player(
                                     color = MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier
                                         .basicMarquee()
-                                        .clickable { openBottomSheet = true }
+                                        .clickable(enabled = currentSong != null) { openBottomSheet = true }
                                 )
                             }
                         }
-                        FilledIconButton(
-                            onClick = {
-                                mediaController?.sendCustomCommand(
-                                    MediaSessionConstants.CommandToggleLike,
-                                    Bundle.EMPTY
+                        if (!isLocalTrack) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    val target = currentSong ?: onlineSongId?.let { id ->
+                                        Song(
+                                            id = id,
+                                            name = mediaMetadata.title?.toString().orEmpty(),
+                                            ar = listOf(Artist(name = mediaMetadata.artist?.toString().orEmpty()))
+                                        )
+                                    } ?: return@FilledTonalIconButton
+                                    val targetMediaId = mediaId ?: target.id.toString()
+                                    coroutineScope.launch {
+                                        DislikedTrackRepository.dislikeSong(
+                                            context = context,
+                                            song = target,
+                                            isIntelligenceOrFm = isIntelligenceMode
+                                        )
+                                        mediaController?.removeSongAndAdvance(targetMediaId)
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = stringResource(R.string.dislike)
                                 )
                             }
-                        ) {
-                            Icon(
-                                if (songIds.contains(mediaId?.toLong())) FavoriteFill else Favorite,
-                                contentDescription = null
-                            )
+                            FilledIconButton(
+                                onClick = {
+                                    mediaController?.sendCustomCommand(
+                                        MediaSessionConstants.CommandToggleLike,
+                                        Bundle.EMPTY
+                                    )
+                                }
+                            ) {
+                                Icon(
+                                    if (onlineSongId != null && songIds.contains(onlineSongId)) FavoriteFill else Favorite,
+                                    contentDescription = stringResource(R.string.like)
+                                )
+                            }
                         }
                         FilledIconButton(onClick = { openPlayerBottomSheet = true }) {
                             Icon(imageVector = Icons.Outlined.MoreVert, contentDescription = null)

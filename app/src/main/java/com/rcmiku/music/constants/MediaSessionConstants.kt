@@ -9,6 +9,15 @@ object MediaSessionConstants {
     const val EXTRA_SOURCE_ID = "source_id"
     const val EXTRA_SOURCE_NAME = "source_name"
     const val EXTRA_DURATION_MS = "duration_ms"
+    const val EXTRA_IS_LOCAL = "is_local"
+    const val EXTRA_LOCAL_URI = "local_uri"
+    const val EXTRA_LOCAL_PATH = "local_path"
+    const val EXTRA_LOCAL_FORMAT = "local_format"
+    const val SOURCE_LIST = "list"
+    const val SOURCE_INTELLIGENCE = "intelligence"
+    const val SOURCE_LOCAL = "local"
+    const val SOURCE_CLOUD = "cloud"
+    const val SOURCE_RADIO = "radio"
     val CommandToggleLike = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
     val CommandToggleShuffle = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
 }

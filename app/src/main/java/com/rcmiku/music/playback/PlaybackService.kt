@@ -15,9 +15,13 @@ import androidx.media3.common.Player
 import androidx.media3.common.Player.REPEAT_MODE_ALL
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RenderersFactory
@@ -46,6 +50,7 @@ import com.rcmiku.music.constants.use40DpIconKey
 import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.updateMediaItemUri
+import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.utils.FavoriteSongIdsUtil
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.music.utils.enumPreference
@@ -170,7 +175,43 @@ class PlaybackService : MediaSessionService() {
                         "${dataSpec.key ?: dataSpec.uri}#${audioQuality.value}#unblock-v2"
                     }
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-                setMediaSourceFactory(DefaultMediaSourceFactory(cacheDataSourceFactory))
+                val localDataSourceFactory = DefaultDataSource.Factory(this@PlaybackService)
+                val routingDataSourceFactory = DataSource.Factory {
+                    val localDs = localDataSourceFactory.createDataSource()
+                    val remoteDs = cacheDataSourceFactory.createDataSource()
+                    object : DataSource {
+                        private var active: DataSource? = null
+
+                        override fun addTransferListener(transferListener: TransferListener) {
+                            localDs.addTransferListener(transferListener)
+                            remoteDs.addTransferListener(transferListener)
+                        }
+
+                        override fun open(dataSpec: DataSpec): Long {
+                            val scheme = dataSpec.uri.scheme?.lowercase()
+                            val chosen = if (scheme == "content" || scheme == "file") localDs else remoteDs
+                            active = chosen
+                            return chosen.open(dataSpec)
+                        }
+
+                        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                            active?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+
+                        override fun getUri(): android.net.Uri? = active?.uri
+
+                        override fun getResponseHeaders(): Map<String, List<String>> =
+                            active?.responseHeaders ?: emptyMap()
+
+                        override fun close() {
+                            try {
+                                active?.close()
+                            } finally {
+                                active = null
+                            }
+                        }
+                    }
+                }
+                setMediaSourceFactory(DefaultMediaSourceFactory(routingDataSourceFactory))
             }.build()
 
         val audioOffloadPreferences =
@@ -219,9 +260,11 @@ class PlaybackService : MediaSessionService() {
         mediaSession
 
     fun updateCustomLayout() {
+        val onlineId = LocalMediaId.parseOnlineSongId(mediaSession?.player?.currentMediaItem?.mediaId)
+        val isLiked = onlineId != null && favoriteSongIds.contains(onlineId)
         mediaSession?.setCustomLayout(
             ImmutableList.of(
-                if (favoriteSongIds.contains(mediaSession?.player?.currentMediaItem?.mediaId?.toLong())) favoriteButtonOn else favoriteButton,
+                if (isLiked) favoriteButtonOn else favoriteButton,
                 if (mediaSession?.player?.shuffleModeEnabled != false) shuffleButtonOn else shuffleButton
             )
         )
@@ -469,7 +512,7 @@ class PlaybackService : MediaSessionService() {
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             if (customCommand.customAction == MediaSessionConstants.ACTION_TOGGLE_LIKE) {
-                session.player.currentMediaItem?.mediaId?.toLongOrNull()?.let {
+                LocalMediaId.parseOnlineSongId(session.player.currentMediaItem?.mediaId)?.let {
                     toggleLike(it !in favoriteSongIds, it)
                 }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))

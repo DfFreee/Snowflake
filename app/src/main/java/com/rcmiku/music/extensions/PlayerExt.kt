@@ -4,7 +4,11 @@ import android.content.Context
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.constants.currentPlayMediaIdKey
+import com.rcmiku.music.local.LocalAudioTrack
+import com.rcmiku.music.local.LocalMediaId
+import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.utils.SongListUtil
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.music.utils.get
@@ -14,13 +18,11 @@ import com.rcmiku.ncmapi.model.Song
 import kotlinx.coroutines.flow.MutableStateFlow
 
 internal val Player.currentMediaItems: List<MediaItem>
-    get() {
-        return List(mediaItemCount, ::getMediaItemAt)
-    }
+    get() = List(mediaItemCount, ::getMediaItemAt)
 
 internal val cacheSongs: MutableStateFlow<List<Song>?> = MutableStateFlow(null)
 private var cacheSourceId: Long = 0L
-private var cacheSourceName: String = "list"
+private var cacheSourceName: String = MediaSessionConstants.SOURCE_LIST
 
 fun Player.init(context: Context) {
     val currentPlayMediaId = context.dataStore[currentPlayMediaIdKey]
@@ -29,34 +31,59 @@ fun Player.init(context: Context) {
             setMediaItems(playlist)
             val index =
                 currentMediaItems.indexOfFirst { it.mediaId == currentPlayMediaId.toString() }
-            if (index != -1)
+            if (index != -1) {
                 seekToDefaultPosition(index)
+            }
             prepare()
         }
     }
 }
 
-fun Player.setPlaylist(songs: List<Song>, sourceId: Long = 0L, sourceName: String = "list") {
-    if (cacheSongs.value != songs || cacheSourceId != sourceId || cacheSourceName != sourceName) {
+fun Player.setPlaylist(
+    songs: List<Song>,
+    sourceId: Long = 0L,
+    sourceName: String = MediaSessionConstants.SOURCE_LIST
+) {
+    val isIntelligence = sourceName == MediaSessionConstants.SOURCE_INTELLIGENCE
+    if (isIntelligence || cacheSongs.value != songs || cacheSourceId != sourceId || cacheSourceName != sourceName) {
         cacheSongs.value = songs
         cacheSourceId = sourceId
         cacheSourceName = sourceName
+        IntelligenceModeState.setActive(isIntelligence)
         setMediaItems(songs.toMediaItemList(sourceId = sourceId, sourceName = sourceName))
         SongListUtil.saveSongList(songs)
     }
 }
 
+fun Player.setIntelligencePlaylist(songs: List<Song>, sourceId: Long) {
+    setPlaylist(
+        songs = songs,
+        sourceId = sourceId,
+        sourceName = MediaSessionConstants.SOURCE_INTELLIGENCE
+    )
+}
+
+fun Player.setLocalPlaylist(tracks: List<LocalAudioTrack>) {
+    cacheSongs.value = null
+    cacheSourceId = 0L
+    cacheSourceName = MediaSessionConstants.SOURCE_LOCAL
+    IntelligenceModeState.setActive(false)
+    setMediaItems(tracks.toLocalMediaItemList())
+}
+
 fun Player.setCloudSongPlaylist(uid: Long, cloudSongs: List<CloudSong>) {
     cacheSongs.value = null
     cacheSourceId = 0L
-    cacheSourceName = "cloud"
+    cacheSourceName = MediaSessionConstants.SOURCE_CLOUD
+    IntelligenceModeState.setActive(false)
     setMediaItems(cloudSongs.toCloudSongMediaItemList(uid = uid))
 }
 
 fun Player.setRadioPlaylist(radio: List<Radio>) {
     cacheSongs.value = null
     cacheSourceId = 0L
-    cacheSourceName = "radio"
+    cacheSourceName = MediaSessionConstants.SOURCE_RADIO
+    IntelligenceModeState.setActive(false)
     setMediaItems(radio.toRadioMediaItemList())
 }
 
@@ -90,6 +117,34 @@ fun Player.addToPlaylist(song: Song) {
     }
 }
 
+fun Player.addLocalToPlaylist(track: LocalAudioTrack) {
+    val id = LocalMediaId.fromMediaStoreId(track.mediaStoreId)
+    if (currentMediaItems.isNotEmpty()) {
+        val existingIndex = currentMediaItems.indexOfFirst { it.mediaId == id }
+        if (existingIndex == -1) {
+            addMediaItem(track.toMediaItem())
+        }
+    } else {
+        IntelligenceModeState.setActive(false)
+        setMediaItem(track.toMediaItem())
+    }
+}
+
+fun Player.insertLocalToPlaylist(track: LocalAudioTrack) {
+    val id = LocalMediaId.fromMediaStoreId(track.mediaStoreId)
+    if (nextMediaItemIndex != C.INDEX_UNSET) {
+        val existingIndex = currentMediaItems.indexOfFirst { it.mediaId == id }
+        if (existingIndex != -1) {
+            moveMediaItem(existingIndex, nextMediaItemIndex)
+        } else {
+            addMediaItem(nextMediaItemIndex, track.toMediaItem())
+        }
+    } else {
+        IntelligenceModeState.setActive(false)
+        setMediaItem(track.toMediaItem())
+    }
+}
+
 fun Player.insertToPlaylist(song: Song) {
     if (nextMediaItemIndex != C.INDEX_UNSET) {
         val songIndex = currentMediaItems.indexOfFirst { it.mediaId == song.id.toString() }
@@ -110,22 +165,60 @@ fun Player.removeSong(mediaId: String) {
         val songIndex = currentMediaItems.indexOfFirst { it.mediaId == mediaId }
         if (songIndex != -1) {
             removeMediaItem(songIndex)
-            SongListUtil.removeSong(mediaId.toLong())
+            LocalMediaId.parseOnlineSongId(mediaId)?.let {
+                SongListUtil.removeSong(it)
+            }
         }
     }
 }
 
+fun Player.removeSongAndAdvance(mediaId: String) {
+    val items = currentMediaItems
+    val index = items.indexOfFirst { it.mediaId == mediaId }
+    if (index == -1) return
+    val wasCurrent = index == currentMediaItemIndex
+    val shouldContinue = isPlaying || playWhenReady
+    if (items.size <= 1) {
+        removeMediaItem(index)
+        LocalMediaId.parseOnlineSongId(mediaId)?.let { SongListUtil.removeSong(it) }
+        return
+    }
+    if (wasCurrent) {
+        removeMediaItem(index)
+        val nextIndex = index.coerceAtMost(mediaItemCount - 1)
+        seekToDefaultPosition(nextIndex)
+        prepare()
+        if (shouldContinue) {
+            play()
+        }
+    } else {
+        removeMediaItem(index)
+    }
+    LocalMediaId.parseOnlineSongId(mediaId)?.let { SongListUtil.removeSong(it) }
+}
+
 fun Player.playMediaAt(index: Int? = null) {
-    if (index != -1)
+    if (index != -1) {
         index?.let { seekToDefaultPosition(it) }
+    }
     prepare()
     play()
 }
 
 fun Player.playMediaAtId(id: Long? = null) {
     val index = currentMediaItems.indexOfFirst { it.mediaId == id.toString() }
-    if (index != -1)
+    if (index != -1) {
         seekToDefaultPosition(index)
+    }
+    prepare()
+    play()
+}
+
+fun Player.playMediaAtMediaId(mediaId: String) {
+    val index = currentMediaItems.indexOfFirst { it.mediaId == mediaId }
+    if (index != -1) {
+        seekToDefaultPosition(index)
+    }
     prepare()
     play()
 }

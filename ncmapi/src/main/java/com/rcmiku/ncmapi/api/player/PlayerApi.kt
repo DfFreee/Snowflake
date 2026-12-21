@@ -211,4 +211,7 @@ object PlayerApi {
 
     suspend fun songLyric(musicId: Long): Result<LyricResponse> =
         apiGet("/lyric", mapOf("id" to musicId))
+
+    suspend fun lyricV1(id: Long): Result<LyricResponse> =
+        apiGet("/lyric/new", mapOf("id" to id))
 }

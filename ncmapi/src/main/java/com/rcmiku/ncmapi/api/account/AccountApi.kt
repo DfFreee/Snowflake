@@ -3,13 +3,46 @@ package com.rcmiku.ncmapi.api.account
 import com.rcmiku.ncmapi.api.apiGet
 import com.rcmiku.ncmapi.api.apiPost
 import com.rcmiku.ncmapi.api.player.SongLevel
+import com.rcmiku.ncmapi.api.requestNeteaseWithCookies
 import com.rcmiku.ncmapi.model.*
+import com.rcmiku.ncmapi.utils.formatCookieHeader
+import com.rcmiku.ncmapi.utils.json
+import com.rcmiku.ncmapi.utils.parseCookieString
+import com.rcmiku.ncmapi.utils.parseSetCookieHeaders
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
 object AccountApi {
+
+    suspend fun qrKey(): Result<QrKeyResponse> =
+        apiGet("/login/qr/key", mapOf("type" to 1))
+
+    suspend fun qrCheck(key: String): Result<QrCheckResult> = runCatching {
+        val raw = requestNeteaseWithCookies(
+            "/login/qr/check",
+            mapOf("key" to key, "type" to 1)
+        )
+        parseQrCheckResult(raw.body, raw.setCookies)
+    }
+
+    fun parseQrCheckResult(body: String, setCookieHeaders: List<String> = emptyList()): QrCheckResult {
+        val response = json.decodeFromString<QrCheckResponse>(body)
+        val mergedCookies = linkedMapOf<String, String>()
+        response.cookie?.takeIf { it.isNotBlank() }?.let {
+            mergedCookies.putAll(parseCookieString(it))
+        }
+        if (setCookieHeaders.isNotEmpty()) {
+            mergedCookies.putAll(parseSetCookieHeaders(setCookieHeaders))
+        }
+        val cookieString = if (mergedCookies.isNotEmpty()) formatCookieHeader(mergedCookies) else ""
+        return QrCheckResult(
+            response = response,
+            cookieMap = mergedCookies,
+            cookieString = cookieString
+        )
+    }
 
     suspend fun account(): Result<UserInfoBatch> {
         val result = apiGet<UserInfoBatch>("/user/account")
@@ -165,7 +198,8 @@ object AccountApi {
         @kotlinx.serialization.SerialName("trackIds") val trackIds: List<JsonElement> = emptyList(),
         @kotlinx.serialization.SerialName("playCount") val playCount: Double = 0.0,
         val creator: PlaylistCreator? = null,
-        val description: String = ""
+        val description: String = "",
+        @kotlinx.serialization.SerialName("specialType") val specialType: Int = 0
     ) {
         fun toPlaylist() = Playlist(
             id = id,
@@ -174,7 +208,8 @@ object AccountApi {
             trackCount = trackCount,
             playCount = playCount,
             creator = creator,
-            description = description
+            description = description,
+            specialType = specialType
         )
     }
 }

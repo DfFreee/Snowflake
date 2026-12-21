@@ -76,7 +76,8 @@ data class Playlist(
     @SerialName("trackCount") val trackCount: Int = 0,
     val creator: PlaylistCreator? = null,
     val description: String = "",
-    @SerialName("createTime") val createTime: Long = 0
+    @SerialName("createTime") val createTime: Long = 0,
+    @SerialName("specialType") val specialType: Int = 0
 ) {
     val picUrl: String get() = coverImgUrl.ifBlank { rawPicUrl }
 }
@@ -251,7 +252,10 @@ data class LyricResponse(
     val lrc: LyricContent? = null,
     val tlyric: LyricContent? = null,
     val klyric: LyricContent? = null,
-    val romalrc: LyricContent? = null
+    val romalrc: LyricContent? = null,
+    val yrc: LyricContent? = null,
+    val ytlrc: LyricContent? = null,
+    val yromalrc: LyricContent? = null
 )
 
 @Serializable
@@ -471,4 +475,58 @@ data class ApiCodeResponse(
     val code: Int = 0,
     val message: String? = null,
     val msg: String? = null
+)
+
+// ========== QR Login models ==========
+
+@Serializable
+data class QrKeyResponse(
+    val code: Int = 0,
+    val unikey: String = "",
+    val data: QrKeyData? = null
+) {
+    fun resolvedUnikey(): String = unikey.ifBlank { data?.unikey.orEmpty() }
+}
+
+@Serializable
+data class QrKeyData(
+    val code: Int = 0,
+    val unikey: String = ""
+)
+
+@Serializable
+data class QrCheckResponse(
+    val code: Int = 0,
+    val message: String? = null,
+    val cookie: String? = null,
+    val nickname: String? = null,
+    @SerialName("avatarUrl") val avatarUrl: String? = null
+)
+
+data class QrCheckResult(
+    val response: QrCheckResponse,
+    val cookieMap: Map<String, String> = emptyMap(),
+    val cookieString: String = ""
+)
+
+object QrLoginStatus {
+    const val EXPIRED = 800
+    const val WAITING_SCAN = 801
+    const val WAITING_CONFIRM = 802
+    const val AUTHORIZED = 803
+}
+
+// ========== Intelligence Mode models ==========
+
+@Serializable
+data class IntelligenceListResponse(
+    val code: Int = 0,
+    val data: List<IntelligenceItem> = emptyList()
+)
+
+@Serializable
+data class IntelligenceItem(
+    val id: Long = 0,
+    val type: String = "",
+    val songInfo: Song? = null
 )
