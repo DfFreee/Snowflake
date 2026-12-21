@@ -71,6 +71,7 @@ import com.rcmiku.music.ui.components.SongQualityDialog
 import com.rcmiku.music.ui.components.ThemeSeedDialog
 import com.rcmiku.music.ui.components.UrlEditDialog
 import com.rcmiku.music.ui.components.formatCacheSize
+import com.rcmiku.music.ui.glass.snowflakeGlass
 import com.rcmiku.music.ui.icons.AudioLines
 import com.rcmiku.music.ui.icons.Dns
 import com.rcmiku.music.ui.icons.Github
@@ -142,6 +143,12 @@ fun SettingsScreen(navController: NavHostController) {
     }
 
     val baseSettingItems = listOf(
+        SettingItemData(
+            title = stringResource(R.string.appearance_studio),
+            subtitle = "自定义壁纸 · 磨砂/液态玻璃 · Android 16 实况灵动岛",
+            imageVector = GraphicEq,
+            onClick = { navController.navigate(Screen.Appearance.route) }
+        ),
         SettingItemData(
             title = appearanceTitle,
             subtitle = appearanceSubtitle,
@@ -261,8 +268,12 @@ fun SettingsScreen(navController: NavHostController) {
     )
 
     Scaffold(
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent
+                ),
                 title = { Text(stringResource(R.string.settings)) },
                 navigationIcon = {
                     IconButton(onClick = { navController.navigateUp() }) {
@@ -485,7 +496,8 @@ fun SettingCard(
 ) {
     Card(
         shape = shape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+        colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+        modifier = Modifier.snowflakeGlass(shape = shape, borderWidth = 0.75.dp)
     ) {
         SettingItem(
             imageVector = imageVector,

@@ -13,6 +13,7 @@ sealed class Screen(val route: String) {
     data object Search : Screen("search")
     data object LocalMusic : Screen("localMusic")
     data object Recognize : Screen("recognize")
+    data object Appearance : Screen("appearance")
 }
 
 @Serializable

@@ -199,12 +199,24 @@ fun Lyric(
     }
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = Color.Transparent,
         modifier = Modifier.fillMaxHeight(),
     ) {
-        Column(
-            modifier = Modifier.statusBarsPadding()
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            com.rcmiku.music.ui.glass.SnowflakeBackdropLayer(
+                settings = com.rcmiku.music.ui.glass.LocalAppearanceSettings.current.copy(
+                    backdropMode = com.rcmiku.music.appearance.BackdropMode.ALBUM_FLOW
+                ),
+                hazeState = null,
+                accentColor = com.rcmiku.music.ui.glass.LocalArtworkAccentColor.current,
+                artworkUri = mediaMetadata.artworkUri?.toString(),
+                modifier = Modifier.fillMaxSize()
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+            ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -392,6 +404,7 @@ fun Lyric(
                     }
                 }
             }
+        }
         }
     }
 }

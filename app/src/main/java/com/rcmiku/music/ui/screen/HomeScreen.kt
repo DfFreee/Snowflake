@@ -81,6 +81,7 @@ import com.rcmiku.music.ui.components.PlaylistGridItem
 import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
 import com.rcmiku.music.ui.components.TopBar
+import com.rcmiku.music.ui.glass.snowflakeGlass
 import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.GraphicEq
 import com.rcmiku.music.ui.navigation.PlaylistNav
@@ -131,6 +132,7 @@ fun HomeScreen(
     with(sharedTransitionScope) {
 
         Scaffold(
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
             topBar = {
                 TopBar(navController = navController, titleRes = R.string.home)
             },
@@ -331,16 +333,23 @@ private fun IntelligenceQuickCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.extraLarge)
+            .snowflakeGlass(shape = MaterialTheme.shapes.extraLarge)
             .clickable(onClick = onClick),
         shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+        colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.Transparent)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(gradient)
-                .padding(horizontal = 18.dp, vertical = 16.dp),
+                .background(gradient.let {
+                    Brush.horizontalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.08f)
+                        )
+                    )
+                })
+                .padding(horizontal = 14.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -399,15 +408,22 @@ private fun RecognizeQuickCard(
     )
     Card(
         modifier = modifier
-            .clip(MaterialTheme.shapes.extraLarge)
+            .snowflakeGlass(shape = MaterialTheme.shapes.extraLarge)
             .clickable(onClick = onClick),
         shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+        colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.Transparent)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(gradient)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                        )
+                    )
+                )
                 .padding(horizontal = 14.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)

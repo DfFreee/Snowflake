@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,6 +34,7 @@ import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.constants.MiniPlayerHeight
 import com.rcmiku.music.constants.ThumbnailCornerRadius
+import com.rcmiku.music.ui.glass.snowflakeGlass
 import com.rcmiku.music.ui.icons.Pause
 import com.rcmiku.music.ui.icons.PlayArrow
 
@@ -49,33 +51,40 @@ fun MiniPlayer(
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
 
-    val showMiniPlayer =
-        (playerState?.player?.mediaItemCount ?: 0) != 0
+    val showMiniPlayer = (playerState?.player?.mediaItemCount ?: 0) != 0
 
-    if (showMiniPlayer)
+    if (showMiniPlayer) {
+        val pillShape = RoundedCornerShape(22.dp)
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .clickable { onClick() }
+                .padding(horizontal = 12.dp, vertical = 4.dp)
                 .height(MiniPlayerHeight)
+                .snowflakeGlass(shape = pillShape, opacityOverride = 0.34f)
+                .clickable { onClick() }
         ) {
             LinearProgressIndicator(
-                progress = { (position.toFloat() / duration).coerceIn(0f, 1f) },
+                progress = {
+                    if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+                },
+                trackColor = Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(3.dp)
-                    .align(Alignment.BottomCenter),
+                    .padding(horizontal = 16.dp)
+                    .height(2.5.dp)
+                    .align(Alignment.BottomCenter)
+                    .clip(RoundedCornerShape(50)),
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(end = 6.dp),
+                    .padding(start = 6.dp, end = 6.dp),
             ) {
                 Box(Modifier.weight(1f)) {
                     MiniMediaInfo(
                         mediaMetadata = mediaMetadata,
-                        modifier = Modifier.padding(horizontal = 6.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp),
                         imageModifier = imageModifier
                     )
                 }
@@ -83,10 +92,11 @@ fun MiniPlayer(
                 IconButton(
                     enabled = true,
                     onClick = {
-                        if (playerState?.isPlaying == true)
+                        if (playerState?.isPlaying == true) {
                             mediaController?.pause()
-                        else
+                        } else {
                             mediaController?.play()
+                        }
                     }
                 ) {
                     Icon(
@@ -102,6 +112,7 @@ fun MiniPlayer(
                 }
             }
         }
+    }
 }
 
 @Composable
@@ -110,18 +121,17 @@ fun MiniMediaInfo(
     modifier: Modifier = Modifier,
     imageModifier: Modifier = Modifier,
 ) {
-
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
     ) {
-        Box(modifier = Modifier) {
+        Box {
             AsyncImage(
                 model = mediaMetadata.artworkUri,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = imageModifier
-                    .size(48.dp)
+                    .size(46.dp)
                     .clip(RoundedCornerShape(ThumbnailCornerRadius))
             )
         }
@@ -129,13 +139,13 @@ fun MiniMediaInfo(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 6.dp)
+                .padding(horizontal = 8.dp)
         ) {
             mediaMetadata.title?.let {
                 Text(
                     text = it.toString(),
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -145,7 +155,7 @@ fun MiniMediaInfo(
             mediaMetadata.artist?.let {
                 Text(
                     text = it.toString(),
-                    color = MaterialTheme.colorScheme.secondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

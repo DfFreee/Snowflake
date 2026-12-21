@@ -73,6 +73,9 @@ import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.removeSongAndAdvance
 import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.playback.IntelligenceModeState
+import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
+import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
+import com.rcmiku.music.ui.glass.snowflakeGlass
 import com.rcmiku.music.ui.icons.Album
 import com.rcmiku.music.ui.icons.Artist
 import com.rcmiku.music.ui.icons.ChevronDown
@@ -158,16 +161,28 @@ fun Player(
                 onContainerClick()
             }
             .fillMaxSize(),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = androidx.compose.ui.graphics.Color.Transparent,
     ) {
-        Column(
-            modifier = Modifier
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-            verticalArrangement = if (screenHeight.dp < 700.dp) Arrangement.spacedBy(8.dp) else Arrangement.spacedBy(
-                24.dp
+        Box(modifier = Modifier.fillMaxSize()) {
+            val accent = LocalArtworkAccentColor.current
+            com.rcmiku.music.ui.glass.SnowflakeBackdropLayer(
+                settings = com.rcmiku.music.ui.glass.LocalAppearanceSettings.current.copy(
+                    backdropMode = com.rcmiku.music.appearance.BackdropMode.ALBUM_FLOW
+                ),
+                hazeState = null,
+                accentColor = accent,
+                artworkUri = mediaMetadata.artworkUri?.toString(),
+                modifier = Modifier.fillMaxSize()
             )
-        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+                verticalArrangement = if (screenHeight.dp < 700.dp) Arrangement.spacedBy(8.dp) else Arrangement.spacedBy(
+                    24.dp
+                )
+            ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -244,11 +259,19 @@ fun Player(
                 )
             }
 
+            SnowflakeGlassSurface(
+                shape = RoundedCornerShape(28.dp),
+                opacityOverride = 0.28f,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth(),
-                verticalArrangement = if (screenHeight.dp < 700.dp) Arrangement.spacedBy(0.dp) else Arrangement.spacedBy(
-                    24.dp
+                    .fillMaxWidth()
+                    .padding(vertical = 18.dp),
+                verticalArrangement = if (screenHeight.dp < 700.dp) Arrangement.spacedBy(4.dp) else Arrangement.spacedBy(
+                    18.dp
                 )
             ) {
                 Column(
@@ -455,6 +478,8 @@ fun Player(
                     }
                 }
             }
+            }
+        }
         }
 
 

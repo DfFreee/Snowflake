@@ -81,6 +81,7 @@ fun LibraryScreen(
     val collectedPlaylists = normalPlaylists.filter { it.creator?.userId != userId }
 
     Scaffold(
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             TopBar(navController = navController, titleRes = R.string.mine)
         }
@@ -136,7 +137,6 @@ fun LibraryScreen(
             LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface)
                 .padding(padding),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                 start = 12.dp,

@@ -14,6 +14,7 @@ import androidx.navigation.compose.composable
 import com.rcmiku.music.constants.MiniPlayerHeight
 import com.rcmiku.music.ui.screen.AlbumScreen
 import com.rcmiku.music.ui.screen.AlbumSublistScreen
+import com.rcmiku.music.ui.screen.AppearanceSettingsScreen
 import com.rcmiku.music.ui.screen.ArtistScreen
 import com.rcmiku.music.ui.screen.CloudSongScreen
 import com.rcmiku.music.ui.screen.ExploreScreen
@@ -68,6 +69,7 @@ fun NavGraph(
             composable(Screen.Search.route) { SearchScreen(navController = navController) }
             composable(Screen.LocalMusic.route) { LocalMusicScreen(navController = navController) }
             composable(Screen.Recognize.route) { RecognizeScreen(navController = navController) }
+            composable(Screen.Appearance.route) { AppearanceSettingsScreen(navController = navController) }
             composable<PlaylistNav> {
                 PlaylistScreen(
                     navController = navController,

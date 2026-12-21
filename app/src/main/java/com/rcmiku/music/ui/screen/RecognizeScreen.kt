@@ -227,8 +227,12 @@ fun RecognizeScreen(
     val isListening = uiState is RecognizeUiState.Listening
 
     Scaffold(
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent
+                ),
                 title = { Text(stringResource(R.string.song_recognize)) },
                 navigationIcon = {
                     IconButton(onClick = { navController.navigateUp() }) {
