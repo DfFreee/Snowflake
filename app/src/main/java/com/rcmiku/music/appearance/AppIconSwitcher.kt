@@ -10,11 +10,21 @@ enum class AppIconStyle(
     val subtitle: String,
     val defaultEnabled: Boolean
 ) {
-    CATGIRL(
+    /**
+     * Reuses the existing V1.1.2 default alias name so in-place upgrades to V1.1.3
+     * seamlessly swap the home-screen icon without losing the user's shortcut.
+     */
+    DOODLE_CATGIRL(
         aliasClassName = "com.rcmiku.music.launcher.CatgirlLauncherAlias",
-        label = "雪花猫娘",
-        subtitle = "天蓝音符星芒",
+        label = "萌袖涂鸦",
+        subtitle = "纯白铅笔风",
         defaultEnabled = true
+    ),
+    COLLAR_CATGIRL(
+        aliasClassName = "com.rcmiku.music.launcher.CollarCatgirlLauncherAlias",
+        label = "治愈揪领",
+        subtitle = "冰蓝柔光头像",
+        defaultEnabled = false
     ),
     MINIMAL_SNOWFLAKE(
         aliasClassName = "com.rcmiku.music.launcher.MinimalLauncherAlias",
@@ -26,7 +36,7 @@ enum class AppIconStyle(
 
 /**
  * Pure switch-plan calculator & Android PackageManager driver for toggling between
- * Snowflake's two launcher activity-aliases without killing the app or leaving zero launchers.
+ * Snowflake's three launcher activity-aliases without killing the app or leaving zero launchers.
  */
 object AppIconSwitcher {
 
@@ -54,7 +64,7 @@ object AppIconSwitcher {
                 PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> if (style.defaultEnabled) return style
             }
         }
-        return AppIconStyle.CATGIRL
+        return AppIconStyle.DOODLE_CATGIRL
     }
 
     fun getCurrentStyle(context: Context): AppIconStyle {

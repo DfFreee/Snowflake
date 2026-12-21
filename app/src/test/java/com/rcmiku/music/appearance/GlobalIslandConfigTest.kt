@@ -168,4 +168,13 @@ class GlobalIslandConfigTest {
             )
         )
     }
+
+    @Test
+    fun enforcesFixedTwoTierStaticWindowHeights() {
+        assertEquals(104, GlobalIslandConfigRules.COMPACT_WINDOW_HEIGHT_DP)
+        assertEquals(236, GlobalIslandConfigRules.EXPANDED_WINDOW_HEIGHT_DP)
+        assertTrue(GlobalIslandConfigRules.COMPACT_WINDOW_HEIGHT_DP < GlobalIslandConfigRules.EXPANDED_WINDOW_HEIGHT_DP)
+        assertEquals(104, GlobalIslandConfigRules.windowHeightDp(isExpanded = false))
+        assertEquals(236, GlobalIslandConfigRules.windowHeightDp(isExpanded = true))
+    }
 }

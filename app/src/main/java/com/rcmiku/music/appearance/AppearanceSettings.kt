@@ -75,6 +75,11 @@ object GlobalIslandConfigRules {
     const val EXIT_ANIMATION_MS = 170L
     const val EXIT_TWEEN_MS = 150
     const val SWIPE_DISMISS_THRESHOLD_DP = 24f
+    const val COMPACT_WINDOW_HEIGHT_DP = 104
+    const val EXPANDED_WINDOW_HEIGHT_DP = 236
+
+    fun windowHeightDp(isExpanded: Boolean): Int =
+        if (isExpanded) EXPANDED_WINDOW_HEIGHT_DP else COMPACT_WINDOW_HEIGHT_DP
 
     fun shouldShowOverlay(
         enabled: Boolean,

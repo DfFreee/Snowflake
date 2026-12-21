@@ -26,10 +26,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -54,6 +56,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -196,6 +199,7 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
 
     // Transient state machine & GPU visibility flag
     private var isCardVisible by mutableStateOf(false)
+    private var attachGeneration by mutableIntStateOf(0)
     private var isTrackFlashActive by mutableStateOf(false)
     private var isExpanded by mutableStateOf(false)
     private var isMatchedShowing by mutableStateOf(false)
@@ -317,7 +321,7 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
         if (isLandscape && currentSettings.islandHideInLandscape) {
             dismissAllImmediate()
         } else {
-            updateOverlayMetrics()
+            updateOverlayLayout(isExpandedNow = isExpanded)
             refreshOverlayAttachment()
         }
     }
@@ -391,12 +395,14 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
     private fun expandCard() {
         if (!isExpanded) {
             cancelPendingDetach()
+            expandedAtElapsedMs = SystemClock.elapsedRealtime()
+            // Allocate full expanded window height ONCE BEFORE animating so Compose runs
+            // 100% inside a static 236dp canvas with ZERO per-frame WindowManager relayout IPC!
+            updateOverlayLayout(isExpandedNow = true)
             isExpanded = true
             isTrackFlashActive = false
             isCardVisible = true
-            expandedAtElapsedMs = SystemClock.elapsedRealtime()
             interactionNonce++
-            updateOverlayFlags(watchOutside = true)
             scheduleAutoHide()
         }
     }
@@ -459,8 +465,7 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
         if (shouldShow) {
             val wasNull = overlayView == null
             attachOverlayIfNeeded()
-            updateOverlayFlags(watchOutside = isExpanded)
-            updateOverlayMetrics()
+            updateOverlayLayout(isExpandedNow = isExpanded)
             if (!wasNull) {
                 isCardVisible = true
             }
@@ -484,11 +489,13 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
         val wm = windowManager ?: return
 
         isCardVisible = false
+        attachGeneration++
 
         val params = WindowManager.LayoutParams(
-            // Fixed window width prevents per-frame WindowManager IPC stalls during expand/collapse
+            // Fixed width + two-tier fixed height (104dp compact / 236dp expanded):
+            // ZERO WRAP_CONTENT relayout IPC stalls during spring animations!
             resolveFixedWindowWidthPx(wm),
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            dpToPx(GlobalIslandConfigRules.windowHeightDp(isExpanded).toFloat()),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             buildBaseFlags(watchOutside = isExpanded),
             PixelFormat.TRANSLUCENT
@@ -514,6 +521,7 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
                 val recognizeState by RecognizeCaptureHub.state.collectAsState()
                 TransientDynamicIslandContent(
                     settings = currentSettings,
+                    attachGeneration = attachGeneration,
                     isCardVisible = isCardVisible,
                     title = trackTitle,
                     artist = trackArtist,
@@ -528,6 +536,16 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
                     onExpand = { expandCard() },
                     onInteraction = { bumpInteraction() },
                     onDismiss = { fromRecognize -> dismissAnimated(fromRecognize) },
+                    onTransparentGapTap = {
+                        if (GlobalIslandConfigRules.canDismissOnOutsideTouch(
+                                isExpanded = isExpanded,
+                                expandedAtElapsedMs = expandedAtElapsedMs,
+                                nowElapsedMs = SystemClock.elapsedRealtime()
+                            )
+                        ) {
+                            dismissAnimated()
+                        }
+                    },
                     onOpenApp = {
                         dismissAnimated()
                         val launch = Intent(this@GlobalDynamicIslandService, MainActivity::class.java).apply {
@@ -557,12 +575,9 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
             val _unused = AndroidUiDispatcher.Main
             wm.addView(view, params)
             overlayView = view
-            // Trigger GPU enter animation on next frame after window attach
-            view.post {
-                if (overlayView === view && shouldCurrentlyShow()) {
-                    isCardVisible = true
-                }
-            }
+            // Mark logical visibility true; Compose waits one real frame via withFrameNanos
+            // before triggering the GPU enter spring so frame 0 is NEVER skipped!
+            isCardVisible = true
         }.onFailure {
             overlayView = null
         }
@@ -583,26 +598,19 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
         return if (watchOutside) base or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else base
     }
 
-    private fun updateOverlayFlags(watchOutside: Boolean) {
+    private fun updateOverlayLayout(isExpandedNow: Boolean) {
         val wm = windowManager ?: return
         val view = overlayView ?: return
         val params = layoutParams ?: return
-        val nextFlags = buildBaseFlags(watchOutside)
-        if (params.flags != nextFlags) {
-            params.flags = nextFlags
-            runCatching { wm.updateViewLayout(view, params) }
-        }
-    }
-
-    private fun updateOverlayMetrics() {
-        val wm = windowManager ?: return
-        val view = overlayView ?: return
-        val params = layoutParams ?: return
+        val nextFlags = buildBaseFlags(watchOutside = isExpandedNow)
         val nextY = resolveBelowCutoutTopPx(wm)
         val nextW = resolveFixedWindowWidthPx(wm)
-        if (params.y != nextY || params.width != nextW) {
+        val nextH = dpToPx(GlobalIslandConfigRules.windowHeightDp(isExpandedNow).toFloat())
+        if (params.flags != nextFlags || params.y != nextY || params.width != nextW || params.height != nextH) {
+            params.flags = nextFlags
             params.y = nextY
             params.width = nextW
+            params.height = nextH
             runCatching { wm.updateViewLayout(view, params) }
         }
     }
@@ -646,6 +654,7 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
 @Composable
 private fun TransientDynamicIslandContent(
     settings: AppearanceSettings,
+    attachGeneration: Int,
     isCardVisible: Boolean,
     title: String,
     artist: String,
@@ -660,6 +669,7 @@ private fun TransientDynamicIslandContent(
     onExpand: () -> Unit,
     onInteraction: () -> Unit,
     onDismiss: (fromRecognizeSwipe: Boolean) -> Unit,
+    onTransparentGapTap: () -> Unit,
     onOpenApp: () -> Unit
 ) {
     val context = LocalContext.current
@@ -670,8 +680,21 @@ private fun TransientDynamicIslandContent(
         .collectAsState(initial = emptyList())
     val isIntelligence by IntelligenceModeState.active.collectAsState()
 
+    // Guarantee enter animation ALWAYS runs after first composed frame (never skipped)
+    var renderedVisible by remember(attachGeneration) { mutableStateOf(false) }
+    LaunchedEffect(attachGeneration, isCardVisible) {
+        if (isCardVisible) {
+            if (!renderedVisible) {
+                withFrameNanos { }
+                renderedVisible = true
+            }
+        } else {
+            renderedVisible = false
+        }
+    }
+
     // Pure GPU enter / exit animation (zero WindowManager IPC churn)
-    val enterSpring = remember { spring<Float>(dampingRatio = 0.82f, stiffness = 950f) }
+    val enterSpring = remember { spring<Float>(dampingRatio = 0.84f, stiffness = 1000f) }
     val exitTween = remember {
         tween<Float>(
             durationMillis = GlobalIslandConfigRules.EXIT_TWEEN_MS,
@@ -679,19 +702,19 @@ private fun TransientDynamicIslandContent(
         )
     }
     val cardAlpha by animateFloatAsState(
-        targetValue = if (isCardVisible) 1f else 0f,
-        animationSpec = if (isCardVisible) enterSpring else exitTween,
+        targetValue = if (renderedVisible) 1f else 0f,
+        animationSpec = if (renderedVisible) enterSpring else exitTween,
         label = "islandAlpha"
     )
     val cardScale by animateFloatAsState(
-        targetValue = if (isCardVisible) 1f else 0.88f,
-        animationSpec = if (isCardVisible) enterSpring else exitTween,
+        targetValue = if (renderedVisible) 1f else 0.90f,
+        animationSpec = if (renderedVisible) enterSpring else exitTween,
         label = "islandScale"
     )
     val cardTranslationY by animateDpAsState(
-        targetValue = if (isCardVisible) 0.dp else (-24).dp,
-        animationSpec = if (isCardVisible) {
-            spring(dampingRatio = 0.82f, stiffness = 950f)
+        targetValue = if (renderedVisible) 0.dp else (-22).dp,
+        animationSpec = if (renderedVisible) {
+            spring(dampingRatio = 0.84f, stiffness = 1000f)
         } else {
             tween(
                 durationMillis = GlobalIslandConfigRules.EXIT_TWEEN_MS,
@@ -701,16 +724,16 @@ private fun TransientDynamicIslandContent(
         label = "islandTranslateY"
     )
 
-    // Crisp ~220ms internal card width/height morph inside fixed-width overlay window
+    // Snappy ~180-220ms internal card width/height morph inside static 236dp overlay canvas
     val screenWidthDp = context.resources.configuration.screenWidthDp
     val targetWidth by animateDpAsState(
         targetValue = if (isExpanded) (screenWidthDp * 0.92f).dp else (screenWidthDp * 0.84f).dp,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 900f),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 1100f),
         label = "islandWidth"
     )
     val targetCorner by animateDpAsState(
         targetValue = if (isExpanded) 28.dp else 22.dp,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 900f),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 1100f),
         label = "islandCorner"
     )
 
@@ -823,9 +846,22 @@ private fun TransientDynamicIslandContent(
         }
     }
 
-    // Full-width transparent anchor inside fixed-width WindowManager container
+    // Full-size transparent anchor inside fixed two-tier height WindowManager canvas;
+    // tapping empty gap below/beside expanded card smoothly dismisses it.
     Box(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (isExpanded) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onTransparentGapTap
+                    )
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = Alignment.TopCenter
     ) {
         Box(
@@ -841,7 +877,7 @@ private fun TransientDynamicIslandContent(
                 .background(Color(0xF507090F))
                 .border(1.dp, rimBrush, shape)
                 .animateContentSize(
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 900f)
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 1100f)
                 )
                 .pointerInput(isListeningVisible) {
                     detectVerticalDragGestures(
@@ -860,8 +896,14 @@ private fun TransientDynamicIslandContent(
                         onDragCancel = { accumulatedDragY = 0f }
                     )
                 }
-                .clickable(enabled = !isExpanded && !isListeningVisible && !isMatchedShowing) {
-                    onExpand()
+                .clickable(
+                    enabled = isExpanded || (!isListeningVisible && !isMatchedShowing),
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    if (!isExpanded && !isListeningVisible && !isMatchedShowing) {
+                        onExpand()
+                    }
                 }
                 .padding(horizontal = 14.dp, vertical = if (isExpanded) 14.dp else 10.dp)
         ) {

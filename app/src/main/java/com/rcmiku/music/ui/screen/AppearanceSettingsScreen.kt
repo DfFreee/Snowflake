@@ -297,18 +297,19 @@ fun AppearanceSettingsScreen(
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             AppIconStyle.entries.forEach { style ->
                                 val isSelected = selectedIcon == style
                                 val previewRes = when (style) {
-                                    AppIconStyle.CATGIRL -> R.drawable.icon_preview_catgirl
+                                    AppIconStyle.DOODLE_CATGIRL -> R.drawable.icon_preview_doodle
+                                    AppIconStyle.COLLAR_CATGIRL -> R.drawable.icon_preview_collar
                                     AppIconStyle.MINIMAL_SNOWFLAKE -> R.drawable.icon_preview_minimal
                                 }
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clip(RoundedCornerShape(18.dp))
+                                        .clip(RoundedCornerShape(16.dp))
                                         .border(
                                             width = if (isSelected) 2.dp else 1.dp,
                                             color = if (isSelected) {
@@ -316,7 +317,7 @@ fun AppearanceSettingsScreen(
                                             } else {
                                                 MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                                             },
-                                            shape = RoundedCornerShape(18.dp)
+                                            shape = RoundedCornerShape(16.dp)
                                         )
                                         .clickable {
                                             if (selectedIcon != style) {
@@ -336,22 +337,23 @@ fun AppearanceSettingsScreen(
                                                 }
                                             }
                                         }
-                                        .padding(vertical = 12.dp, horizontal = 8.dp),
+                                        .padding(vertical = 10.dp, horizontal = 4.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Image(
                                         painter = painterResource(id = previewRes),
                                         contentDescription = style.label,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
-                                            .size(64.dp)
-                                            .clip(RoundedCornerShape(18.dp))
+                                            .size(56.dp)
+                                            .clip(RoundedCornerShape(16.dp))
                                     )
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text(
                                             text = style.label,
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                             color = if (isSelected) {
                                                 MaterialTheme.colorScheme.primary
@@ -362,6 +364,7 @@ fun AppearanceSettingsScreen(
                                         Text(
                                             text = if (isSelected) "当前使用" else style.subtitle,
                                             style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
