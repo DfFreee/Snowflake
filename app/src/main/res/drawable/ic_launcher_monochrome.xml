@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome six-point geometric snowflake for Android 13-16 themed icons -->
+    <path
+        android:pathData="M54,45L54,27.5M61.79,49.5L76.95,40.75M61.79,58.5L76.95,67.25M54,63L54,80.5M46.21,58.5L31.05,67.25M46.21,49.5L31.05,40.75"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <path
+        android:pathData="M61.27,33L54,37.2L46.73,33M75.82,49.8L68.55,45.6L68.55,37.2M68.55,70.8L68.55,62.4L75.82,58.2M46.73,75L54,70.8L61.27,75M32.18,58.2L39.45,62.4L39.45,70.8M39.45,37.2L39.45,45.6L32.18,49.8"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.7" />
+
+    <path
+        android:pathData="M54,45L61.79,49.5L61.79,58.5L54,63L46.21,58.5L46.21,49.5Z"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.8" />
+
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M54,50.6L56.94,52.3L56.94,55.7L54,57.4L51.06,55.7L51.06,52.3Z" />
+</vector>
