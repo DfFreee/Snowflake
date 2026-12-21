@@ -1,17 +1,22 @@
 package com.rcmiku.music.ui.screen
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -23,6 +28,7 @@ import com.rcmiku.music.R
 import com.rcmiku.music.extensions.playMediaAtId
 import com.rcmiku.music.extensions.setCloudSongPlaylist
 import com.rcmiku.music.ui.components.CloudSongListItem
+import com.rcmiku.music.ui.navigation.LocalBottomContentPadding
 import com.rcmiku.music.viewModel.CloudSongScreenViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -38,30 +44,42 @@ fun CloudSongScreen(
     val isPlaying = playerState?.isPlaying == true
     val currentMediaId = playerState?.currentMediaItem?.mediaId?.toLongOrNull()
     val uid = cloudSongScreenViewModel.uid
+    val bottomContentPadding = LocalBottomContentPadding.current
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = {
-                Text(
-                    text = stringResource(R.string.cloud_music),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            navigationIcon = {
-                IconButton(onClick = {
-                    navController.navigateUp()
-                }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = null
+    Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0),
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                ),
+                title = {
+                    Text(
+                        text = stringResource(R.string.cloud_music),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                }
-            },
-        )
-    }) { padding ->
+                },
+                navigationIcon = {
+                    IconButton(onClick = {
+                        navController.navigateUp()
+                    }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = null
+                        )
+                    }
+                },
+            )
+        }
+    ) { padding ->
         LazyColumn(
-            contentPadding = padding,
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding(),
+                bottom = bottomContentPadding
+            ),
         ) {
             items(cloudSong.itemCount) { index ->
                 cloudSong[index]?.let { item ->

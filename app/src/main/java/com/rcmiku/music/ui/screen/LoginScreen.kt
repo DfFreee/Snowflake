@@ -49,6 +49,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -121,9 +122,17 @@ fun LoginScreen(
     var webView by remember { mutableStateOf<WebView?>(null) }
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = QR (default), 1 = WebView
 
+    val bottomContentPadding = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current
+
     Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                ),
                 title = { Text(stringResource(R.string.login)) },
                 navigationIcon = {
                     IconButton(
@@ -142,12 +151,11 @@ fun LoginScreen(
                     }
                 }
             )
-        },
-        contentWindowInsets = WindowInsets.safeDrawing
+        }
     ) { padding ->
         Column(
             modifier = Modifier
-                .padding(top = padding.calculateTopPadding())
+                .padding(top = padding.calculateTopPadding(), bottom = bottomContentPadding)
                 .fillMaxSize()
         ) {
             SingleChoiceSegmentedButtonRow(

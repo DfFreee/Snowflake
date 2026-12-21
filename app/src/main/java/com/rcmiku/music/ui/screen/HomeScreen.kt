@@ -133,10 +133,12 @@ fun HomeScreen(
 
         Scaffold(
             containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
             topBar = {
                 TopBar(navController = navController, titleRes = R.string.home)
             },
         ) { padding ->
+            val bottomContentPadding = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current
             PullToRefreshBox(
                 modifier = Modifier
                     .padding(top = padding.calculateTopPadding())
@@ -152,7 +154,9 @@ fun HomeScreen(
                     )
                 }
             ) {
-                LazyColumn {
+                LazyColumn(
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomContentPadding)
+                ) {
                     item {
                         Row(
                             modifier = Modifier

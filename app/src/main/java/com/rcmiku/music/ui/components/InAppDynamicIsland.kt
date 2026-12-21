@@ -59,14 +59,18 @@ import kotlinx.coroutines.delay
 fun InAppDynamicIsland(
     recognizeState: RecognizeUiState,
     isOnRecognizeScreen: Boolean,
+    suppressGlobalDuplicates: Boolean = false,
     onOpenRecognize: () -> Unit,
     onUndoDislike: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var activeEvent by remember { mutableStateOf<InAppIslandEvent?>(null) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(suppressGlobalDuplicates) {
         InAppIslandBus.events.collect { event ->
+            if (suppressGlobalDuplicates && event is InAppIslandEvent.TrackChanged) {
+                return@collect
+            }
             activeEvent = event
         }
     }
@@ -85,7 +89,9 @@ fun InAppDynamicIsland(
         }
     }
 
-    val listeningOutside = recognizeState is RecognizeUiState.Listening && !isOnRecognizeScreen
+    val listeningOutside = !suppressGlobalDuplicates &&
+        recognizeState is RecognizeUiState.Listening &&
+        !isOnRecognizeScreen
     val showCapsule = activeEvent != null || listeningOutside
 
     Box(

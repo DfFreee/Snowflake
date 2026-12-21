@@ -6,7 +6,9 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,11 +25,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +48,7 @@ import com.rcmiku.music.extensions.setRadioPlaylist
 import com.rcmiku.music.ui.components.RadioListItem
 import com.rcmiku.music.ui.components.RadioThumbnailImage
 import com.rcmiku.music.ui.icons.PlayArrow
+import com.rcmiku.music.ui.navigation.LocalBottomContentPadding
 import com.rcmiku.music.utils.formatPlayCount
 import com.rcmiku.music.viewModel.ProgramRadioScreenViewModel
 
@@ -63,11 +68,17 @@ fun ProgramRadioScreen(
     val isPlaying = playerState?.isPlaying == true
     val currentMediaId = playerState?.currentMediaItem?.mediaId?.toLongOrNull()
     val listState = rememberLazyListState()
-
+    val bottomContentPadding = LocalBottomContentPadding.current
 
     Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                ),
                 title = {
                     Text(
                         stringResource(R.string.voice_list),
@@ -90,7 +101,11 @@ fun ProgramRadioScreen(
     ) { padding ->
         radioInfo?.let {
             LazyColumn(
-                contentPadding = padding, state = listState,
+                contentPadding = PaddingValues(
+                    top = padding.calculateTopPadding(),
+                    bottom = bottomContentPadding
+                ),
+                state = listState,
             ) {
                 item {
                     Column(

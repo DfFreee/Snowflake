@@ -24,6 +24,23 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+/**
+ * Pure detector for whether a playlist represents the user's "我喜欢的音乐" liked music playlist.
+ */
+fun isLikedMusicPlaylist(
+    noCache: Boolean,
+    specialType: Int?,
+    creatorUserId: Long?,
+    currentUserId: Long,
+    playlistName: String?
+): Boolean {
+    if (noCache) return true
+    if (specialType == 5) return true
+    return currentUserId > 0L &&
+        creatorUserId == currentUserId &&
+        playlistName?.endsWith("喜欢的音乐") == true
+}
+
 @HiltViewModel
 class PlaylistScreenViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
@@ -43,7 +60,18 @@ class PlaylistScreenViewModel @Inject constructor(
     val playlistInfo: StateFlow<PlaylistInfoResponse?> =
         _playlistInfo.asStateFlow()
 
-    val isLikedPlaylist: Boolean get() = noCache
+    val isNoCacheLiked: Boolean get() = noCache
+
+    fun checkIsLikedPlaylist(currentUserId: Long): Boolean {
+        val playlist = _playlistDetail.value?.playlist
+        return isLikedMusicPlaylist(
+            noCache = noCache,
+            specialType = playlist?.specialType,
+            creatorUserId = playlist?.creator?.userId,
+            currentUserId = currentUserId,
+            playlistName = playlist?.name
+        )
+    }
 
     init {
         viewModelScope.launch {

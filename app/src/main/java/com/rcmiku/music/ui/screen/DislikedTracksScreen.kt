@@ -87,11 +87,16 @@ fun DislikedTracksScreen(
         DislikedTrackFilter.filterAndSort(allTracks, query, sortOrder)
     }
 
+    val bottomContentPadding = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current
     Scaffold(
         containerColor = Color.Transparent,
+        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                ),
                 title = {
                     Text(
                         if (multiSelectMode) "已选 ${selectedIds.size} 首" else "屏蔽歌曲管理"
@@ -149,7 +154,7 @@ fun DislikedTracksScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .padding(top = padding.calculateTopPadding())
         ) {
             if (showSearch && !multiSelectMode) {
                 OutlinedTextField(
@@ -165,7 +170,12 @@ fun DislikedTracksScreen(
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = 8.dp,
+                    bottom = bottomContentPadding
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Summary glass card

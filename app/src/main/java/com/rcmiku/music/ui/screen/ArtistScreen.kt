@@ -212,7 +212,7 @@ fun ArtistScreen(
         }
 
         item {
-            Spacer(Modifier.navigationBarsPadding())
+            Spacer(Modifier.padding(bottom = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current))
         }
     }
 

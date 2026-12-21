@@ -6,6 +6,7 @@ import androidx.media3.session.SessionCommand
 object MediaSessionConstants {
     const val ACTION_TOGGLE_LIKE = "TOGGLE_LIKE"
     const val ACTION_TOGGLE_SHUFFLE = "TOGGLE_SHUFFLE"
+    const val ACTION_DISLIKE_TRACK = "com.snowflake.music.action.DISLIKE_TRACK"
     const val EXTRA_SOURCE_ID = "source_id"
     const val EXTRA_SOURCE_NAME = "source_name"
     const val EXTRA_DURATION_MS = "duration_ms"
@@ -20,4 +21,5 @@ object MediaSessionConstants {
     const val SOURCE_RADIO = "radio"
     val CommandToggleLike = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
     val CommandToggleShuffle = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
+    val CommandDislikeTrack = SessionCommand(ACTION_DISLIKE_TRACK, Bundle.EMPTY)
 }

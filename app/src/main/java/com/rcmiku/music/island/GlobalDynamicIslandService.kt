@@ -6,30 +6,28 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.annotation.OptIn
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -47,6 +45,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,9 +59,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,7 +76,11 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
@@ -84,7 +91,6 @@ import com.rcmiku.music.appearance.AppearanceRepository
 import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.appearance.GlobalIslandConfigRules
 import com.rcmiku.music.constants.MediaSessionConstants
-import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.addSong
@@ -95,7 +101,6 @@ import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.playback.PlayerController
 import com.rcmiku.music.recognize.RecognizeCaptureHub
 import com.rcmiku.music.recognize.RecognizeUiState
-import com.rcmiku.music.ui.components.PlayingIndicator
 import com.rcmiku.music.ui.icons.Favorite
 import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.GraphicEq
@@ -104,13 +109,13 @@ import com.rcmiku.music.ui.icons.SkipNextFill
 import com.rcmiku.music.ui.icons.SkipPreviousFill
 import com.rcmiku.music.utils.ParsedLyrics
 import com.rcmiku.music.utils.YrcParser
-import com.rcmiku.music.utils.dataStore
 import com.rcmiku.ncmapi.api.player.PlayerApi
 import com.rcmiku.ncmapi.model.Artist
 import com.rcmiku.ncmapi.model.Song
 import com.rcmiku.ncmapi.utils.json
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -120,8 +125,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Rootless camera-cutout global Dynamic Island overlay service using TYPE_APPLICATION_OVERLAY
- * + ComposeView with full custom Lifecycle/ViewModelStore/SavedStateRegistry ownership.
+ * V1.1.1 Transient Global Dynamic Island overlay service.
+ *
+ * Design guarantees:
+ * - 100% invisible (overlay view detached) when idle: zero status-bar occlusion, zero touch block.
+ * - Pops just below camera cutout / status bar (`safeInsetTop + 6dp`), never colliding with cutout.
+ * - Pure Media3 Player.Listener with 200ms debounce (no idle 500ms polling).
+ * - Single stable black rounded container morphing smoothly between 4s flash pill & expanded card.
+ * - 250ms anti-dismiss lock after expansion; 15s idle timer reset on every button tap.
+ * - Vertical swipe-up (>24dp) dismisses immediately; outside tap closes expanded card.
  */
 @OptIn(UnstableApi::class)
 class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
@@ -168,10 +180,45 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
     private var overlayView: ComposeView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
 
-    private var isLandscape by mutableStateOf(false)
-    private var isExpanded by mutableStateOf(false)
     private var currentSettings by mutableStateOf(AppearanceSettings())
-    private var lastBaseYOffsetPx: Int = 0
+    private var isLandscape by mutableStateOf(false)
+
+    // Reactive track snapshot driven by Player.Listener (not idle polling)
+    private var trackMediaId by mutableStateOf<String?>(null)
+    private var trackTitle by mutableStateOf("")
+    private var trackArtist by mutableStateOf("")
+    private var trackArtworkUri by mutableStateOf<String?>(null)
+    private var isPlaying by mutableStateOf(false)
+
+    // Transient state machine
+    private var isTrackFlashActive by mutableStateOf(false)
+    private var isExpanded by mutableStateOf(false)
+    private var isMatchedShowing by mutableStateOf(false)
+    private var dismissedListeningSession by mutableStateOf(false)
+    private var interactionNonce by mutableIntStateOf(0)
+    private var expandedAtElapsedMs by mutableLongStateOf(0L)
+    private var lastAnnouncedMediaId: String? = null
+    private var lastMatchedSongId: Long? = null
+
+    private var attachedController: MediaController? = null
+    private var transitionDebounceJob: Job? = null
+    private var autoHideJob: Job? = null
+
+    private val playerListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            syncTrackSnapshotFromPlayer()
+            scheduleDebouncedTrackTransition()
+        }
+
+        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+            syncTrackSnapshotFromPlayer()
+            scheduleDebouncedTrackTransition()
+        }
+
+        override fun onIsPlayingChanged(playing: Boolean) {
+            isPlaying = playing
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -185,25 +232,82 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
         isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
+        // Observe appearance settings
         serviceScope.launch {
             AppearanceRepository.observe(applicationContext).collect { settings ->
                 currentSettings = settings
-                updateWindowPosition(settings)
                 if (!settings.globalIslandEnabled || !canDrawOverlays(applicationContext)) {
+                    dismissAllAndDetach()
                     stopSelf()
+                } else {
+                    refreshOverlayAttachment()
                 }
             }
         }
 
-        attachOverlayIfNeeded()
+        // Observe recognition state for on-demand listening & 6s matched cards
+        serviceScope.launch {
+            RecognizeCaptureHub.state.collect { state ->
+                when (state) {
+                    is RecognizeUiState.Listening -> {
+                        if (dismissedListeningSession) {
+                            // User already swiped away this listening session
+                        }
+                        isMatchedShowing = false
+                        lastMatchedSongId = null
+                        refreshOverlayAttachment()
+                    }
+
+                    is RecognizeUiState.Matched -> {
+                        dismissedListeningSession = false
+                        val topId = state.candidates.firstOrNull()?.song?.id
+                        if (topId != null && topId != lastMatchedSongId) {
+                            lastMatchedSongId = topId
+                            isExpanded = false
+                            isTrackFlashActive = false
+                            isMatchedShowing = true
+                            refreshOverlayAttachment()
+                            scheduleAutoHide()
+                        }
+                    }
+
+                    else -> {
+                        dismissedListeningSession = false
+                        lastMatchedSongId = null
+                        if (isMatchedShowing) {
+                            isMatchedShowing = false
+                        }
+                        refreshOverlayAttachment()
+                    }
+                }
+            }
+        }
+
+        // Bind Player.Listener (lightweight retry only until MediaController connects)
+        serviceScope.launch {
+            while (isActive) {
+                val c = PlayerController.controller
+                if (c !== attachedController) {
+                    attachedController?.removeListener(playerListener)
+                    attachedController = c
+                    if (c != null) {
+                        syncTrackSnapshotFromPlayer()
+                        lastAnnouncedMediaId = trackMediaId
+                        c.addListener(playerListener)
+                    }
+                }
+                delay(if (attachedController == null) 1000L else 5000L)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP || !canDrawOverlays(this)) {
+            dismissAllAndDetach()
             stopSelf()
             return START_NOT_STICKY
         }
-        attachOverlayIfNeeded()
+        refreshOverlayAttachment()
         return START_STICKY
     }
 
@@ -211,31 +315,130 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
         super.onConfigurationChanged(newConfig)
         isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         if (isLandscape && currentSettings.islandHideInLandscape) {
-            isExpanded = false
+            dismissAllAndDetach()
+        } else {
+            updateOverlayPosition()
+            refreshOverlayAttachment()
         }
-        updateWindowPosition(currentSettings)
+    }
+
+    private fun syncTrackSnapshotFromPlayer() {
+        val c = PlayerController.controller ?: return
+        val item = c.currentMediaItem
+        val meta = c.mediaMetadata
+        trackMediaId = item?.mediaId
+        trackTitle = meta.title?.toString().orEmpty()
+        trackArtist = meta.artist?.toString().orEmpty()
+        trackArtworkUri = meta.artworkUri?.toString()
+        isPlaying = c.isPlaying
+    }
+
+    private fun scheduleDebouncedTrackTransition() {
+        transitionDebounceJob?.cancel()
+        transitionDebounceJob = serviceScope.launch {
+            delay(GlobalIslandConfigRules.TRANSITION_DEBOUNCE_MS)
+            val newId = trackMediaId
+            val newTitle = trackTitle
+            if (newId.isNullOrBlank() || newTitle.isBlank()) return@launch
+            if (newId == lastAnnouncedMediaId) return@launch
+            lastAnnouncedMediaId = newId
+
+            if (!currentSettings.globalIslandEnabled || !canDrawOverlays(applicationContext)) return@launch
+            if (isLandscape && currentSettings.islandHideInLandscape) return@launch
+
+            if (isExpanded) {
+                // Keep expanded smoothly and refresh idle timer
+                interactionNonce++
+                scheduleAutoHide()
+            } else {
+                isMatchedShowing = false
+                isTrackFlashActive = true
+                refreshOverlayAttachment()
+                scheduleAutoHide()
+            }
+        }
+    }
+
+    private fun scheduleAutoHide() {
+        autoHideJob?.cancel()
+        val timeout = GlobalIslandConfigRules.remainingTimeoutMs(
+            isExpanded = isExpanded,
+            isMatchedShowing = isMatchedShowing,
+            isTrackFlashActive = isTrackFlashActive
+        ) ?: return
+        autoHideJob = serviceScope.launch {
+            delay(timeout)
+            dismissAllAndDetach()
+        }
+    }
+
+    private fun isListeningVisible(): Boolean =
+        RecognizeCaptureHub.state.value is RecognizeUiState.Listening && !dismissedListeningSession
+
+    private fun shouldCurrentlyShow(): Boolean =
+        GlobalIslandConfigRules.shouldShowOverlay(
+            enabled = currentSettings.globalIslandEnabled,
+            hasOverlayPermission = canDrawOverlays(this),
+            isLandscape = isLandscape,
+            hideInLandscape = currentSettings.islandHideInLandscape,
+            isRecognizing = isListeningVisible(),
+            isMatchedShowing = isMatchedShowing,
+            isTrackFlashActive = isTrackFlashActive,
+            isExpanded = isExpanded
+        )
+
+    private fun expandCard() {
+        if (!isExpanded) {
+            isExpanded = true
+            isTrackFlashActive = false
+            expandedAtElapsedMs = SystemClock.elapsedRealtime()
+            interactionNonce++
+            updateOverlayFlags(watchOutside = true)
+            scheduleAutoHide()
+        }
+    }
+
+    private fun bumpInteraction() {
+        interactionNonce++
+        scheduleAutoHide()
+    }
+
+    private fun dismissAllAndDetach(fromRecognizeSwipe: Boolean = false) {
+        autoHideJob?.cancel()
+        autoHideJob = null
+        if (fromRecognizeSwipe && RecognizeCaptureHub.state.value is RecognizeUiState.Listening) {
+            dismissedListeningSession = true
+        }
+        isExpanded = false
+        isTrackFlashActive = false
+        isMatchedShowing = false
+        detachOverlayView()
+    }
+
+    private fun refreshOverlayAttachment() {
+        if (shouldCurrentlyShow()) {
+            attachOverlayIfNeeded()
+            updateOverlayFlags(watchOutside = isExpanded)
+            updateOverlayPosition()
+        } else {
+            detachOverlayView()
+        }
     }
 
     private fun attachOverlayIfNeeded() {
         if (overlayView != null || !canDrawOverlays(this)) return
         val wm = windowManager ?: return
 
-        val topInsetPx = resolveCutoutTopPx(wm)
-        lastBaseYOffsetPx = topInsetPx
-
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            buildBaseFlags(watchOutside = isExpanded),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = dpToPx(currentSettings.islandOffsetXdp)
-            y = (topInsetPx + dpToPx(currentSettings.islandOffsetYdp)).coerceAtLeast(0)
+            x = 0
+            y = resolveBelowCutoutTopPx(wm)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -251,17 +454,24 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
             setViewTreeViewModelStoreOwner(this@GlobalDynamicIslandService)
             setViewTreeSavedStateRegistryOwner(this@GlobalDynamicIslandService)
             setContent {
-                GlobalDynamicIslandOverlayContent(
+                val recognizeState by RecognizeCaptureHub.state.collectAsState()
+                TransientDynamicIslandContent(
                     settings = currentSettings,
-                    isLandscape = isLandscape,
+                    title = trackTitle,
+                    artist = trackArtist,
+                    artworkUri = trackArtworkUri,
+                    mediaId = trackMediaId,
+                    isPlaying = isPlaying,
                     isExpanded = isExpanded,
-                    onExpandedChange = { expanded ->
-                        isExpanded = expanded
-                        updateWindowFlags(expanded)
-                    },
+                    isListeningVisible = recognizeState is RecognizeUiState.Listening && !dismissedListeningSession,
+                    recognizeState = recognizeState,
+                    isMatchedShowing = isMatchedShowing,
+                    interactionNonce = interactionNonce,
+                    onExpand = { expandCard() },
+                    onInteraction = { bumpInteraction() },
+                    onDismiss = { fromRecognize -> dismissAllAndDetach(fromRecognize) },
                     onOpenApp = {
-                        isExpanded = false
-                        updateWindowFlags(false)
+                        dismissAllAndDetach()
                         val launch = Intent(this@GlobalDynamicIslandService, MainActivity::class.java).apply {
                             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                         }
@@ -270,9 +480,14 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
                 )
             }
             setOnTouchListener { _, event ->
-                if (isExpanded && event.action == MotionEvent.ACTION_OUTSIDE) {
-                    isExpanded = false
-                    updateWindowFlags(false)
+                if (event.action == MotionEvent.ACTION_OUTSIDE &&
+                    GlobalIslandConfigRules.canDismissOnOutsideTouch(
+                        isExpanded = isExpanded,
+                        expandedAtElapsedMs = expandedAtElapsedMs,
+                        nowElapsedMs = SystemClock.elapsedRealtime()
+                    )
+                ) {
+                    dismissAllAndDetach()
                     true
                 } else {
                     false
@@ -280,53 +495,69 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
             }
         }
 
-        // Attach AndroidUiDispatcher safely for Compose recomposition inside Service
         runCatching {
             val _unused = AndroidUiDispatcher.Main
             wm.addView(view, params)
             overlayView = view
         }.onFailure {
-            stopSelf()
+            overlayView = null
         }
     }
 
-    private fun updateWindowPosition(settings: AppearanceSettings) {
-        val wm = windowManager ?: return
+    private fun detachOverlayView() {
         val view = overlayView ?: return
-        val params = layoutParams ?: return
-        val baseTop = resolveCutoutTopPx(wm)
-        lastBaseYOffsetPx = baseTop
-        params.x = dpToPx(settings.islandOffsetXdp)
-        params.y = (baseTop + dpToPx(settings.islandOffsetYdp)).coerceAtLeast(0)
-        runCatching { wm.updateViewLayout(view, params) }
+        overlayView = null
+        layoutParams = null
+        runCatching { windowManager?.removeViewImmediate(view) }
     }
 
-    private fun updateWindowFlags(expanded: Boolean) {
-        val wm = windowManager ?: return
-        val view = overlayView ?: return
-        val params = layoutParams ?: return
-        val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+    private fun buildBaseFlags(watchOutside: Boolean): Int {
+        val base = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-        params.flags = if (expanded) {
-            baseFlags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        } else {
-            baseFlags
-        }
-        runCatching { wm.updateViewLayout(view, params) }
+        return if (watchOutside) base or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else base
     }
 
-    private fun resolveCutoutTopPx(wm: WindowManager): Int {
+    private fun updateOverlayFlags(watchOutside: Boolean) {
+        val wm = windowManager ?: return
+        val view = overlayView ?: return
+        val params = layoutParams ?: return
+        val nextFlags = buildBaseFlags(watchOutside)
+        if (params.flags != nextFlags) {
+            params.flags = nextFlags
+            runCatching { wm.updateViewLayout(view, params) }
+        }
+    }
+
+    private fun updateOverlayPosition() {
+        val wm = windowManager ?: return
+        val view = overlayView ?: return
+        val params = layoutParams ?: return
+        val nextY = resolveBelowCutoutTopPx(wm)
+        if (params.y != nextY) {
+            params.y = nextY
+            runCatching { wm.updateViewLayout(view, params) }
+        }
+    }
+
+    /**
+     * Always place the transient island cleanly BELOW the camera cutout & status bar
+     * so text never collides with the punch-hole and touch area never loses to status-bar pull.
+     */
+    private fun resolveBelowCutoutTopPx(wm: WindowManager): Int {
+        val marginPx = dpToPx(6f)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching {
-                val cutout = wm.currentWindowMetrics.windowInsets.displayCutout
-                val top = cutout?.safeInsetTop ?: 0
-                // Center a 32dp capsule neatly around typical top punch-hole camera
-                if (top > dpToPx(24f)) (top - dpToPx(32f)).coerceAtLeast(dpToPx(6f)) else dpToPx(8f)
-            }.getOrDefault(dpToPx(8f))
+                val metricsInsets = wm.currentWindowMetrics.windowInsets
+                val statusTop = metricsInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+                val cutoutTop = metricsInsets.displayCutout?.safeInsetTop ?: 0
+                maxOf(statusTop, cutoutTop, dpToPx(24f)) + marginPx
+            }.getOrDefault(dpToPx(36f))
         } else {
-            dpToPx(8f)
+            val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+            val statusBarPx = if (resId > 0) resources.getDimensionPixelSize(resId) else dpToPx(24f)
+            statusBarPx + marginPx
         }
     }
 
@@ -334,14 +565,14 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
         (dp * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
+        transitionDebounceJob?.cancel()
+        autoHideJob?.cancel()
+        attachedController?.removeListener(playerListener)
+        attachedController = null
+        detachOverlayView()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-        overlayView?.let { v ->
-            runCatching { windowManager?.removeViewImmediate(v) }
-        }
-        overlayView = null
-        layoutParams = null
         store.clear()
         serviceScope.cancel()
         super.onDestroy()
@@ -350,39 +581,75 @@ class GlobalDynamicIslandService : Service(), LifecycleOwner, ViewModelStoreOwne
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun GlobalDynamicIslandOverlayContent(
+private fun TransientDynamicIslandContent(
     settings: AppearanceSettings,
-    isLandscape: Boolean,
+    title: String,
+    artist: String,
+    artworkUri: String?,
+    mediaId: String?,
+    isPlaying: Boolean,
     isExpanded: Boolean,
-    onExpandedChange: (Boolean) -> Unit,
+    isListeningVisible: Boolean,
+    recognizeState: RecognizeUiState,
+    isMatchedShowing: Boolean,
+    interactionNonce: Int,
+    onExpand: () -> Unit,
+    onInteraction: () -> Unit,
+    onDismiss: (fromRecognizeSwipe: Boolean) -> Unit,
     onOpenApp: () -> Unit
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val controller = PlayerController.controller
-    val recognizeState by RecognizeCaptureHub.state.collectAsState()
-    val isIntelligence by IntelligenceModeState.active.collectAsState()
     val favoriteIds by context.favoriteSongIdsDatastore.data
         .map { it.songIdsList }
         .collectAsState(initial = emptyList())
-    val userId by context.dataStore.data
-        .map { it[userIdKye] ?: 0L }
-        .collectAsState(initial = 0L)
+    val isIntelligence by IntelligenceModeState.active.collectAsState()
 
-    var title by remember { mutableStateOf("") }
-    var artist by remember { mutableStateOf("") }
-    var artworkUri by remember { mutableStateOf<String?>(null) }
-    var mediaId by remember { mutableStateOf<String?>(null) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var positionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(0L) }
-    var pausedSinceMs by remember { mutableLongStateOf(0L) }
-    var showTrackFlash by remember { mutableStateOf(false) }
+    val screenWidthDp = context.resources.configuration.screenWidthDp
+    val targetWidth by animateDpAsState(
+        targetValue = if (isExpanded) (screenWidthDp * 0.92f).dp else (screenWidthDp * 0.84f).dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "islandWidth"
+    )
+    val targetCorner by animateDpAsState(
+        targetValue = if (isExpanded) 28.dp else 22.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "islandCorner"
+    )
+
+    val swipeThresholdPx = remember(density) {
+        with(density) { GlobalIslandConfigRules.SWIPE_DISMISS_THRESHOLD_DP.dp.toPx() }
+    }
+    var accumulatedDragY by remember { mutableFloatStateOf(0f) }
+
+    // Poll position gently ONLY while expanded AND playing
+    var positionMs by remember { mutableLongStateOf(PlayerController.controller?.currentPosition?.coerceAtLeast(0L) ?: 0L) }
+    var durationMs by remember { mutableLongStateOf(PlayerController.controller?.duration?.coerceAtLeast(0L) ?: 0L) }
+    LaunchedEffect(isExpanded, isPlaying, mediaId) {
+        val c = PlayerController.controller ?: return@LaunchedEffect
+        positionMs = c.currentPosition.coerceAtLeast(0L)
+        durationMs = c.duration.coerceAtLeast(0L)
+        if (!isExpanded || !isPlaying) return@LaunchedEffect
+        while (isActive) {
+            positionMs = c.currentPosition.coerceAtLeast(0L)
+            durationMs = c.duration.coerceAtLeast(0L)
+            delay(500L)
+        }
+    }
+
+    // Fetch live lyrics only when expanded for the current mediaId
     var parsedLyrics by remember { mutableStateOf<ParsedLyrics>(ParsedLyrics.Empty) }
-
-    LaunchedEffect(mediaId) {
+    LaunchedEffect(isExpanded, mediaId) {
+        if (!isExpanded) return@LaunchedEffect
+        val id = mediaId ?: run {
+            parsedLyrics = ParsedLyrics.Empty
+            return@LaunchedEffect
+        }
         parsedLyrics = ParsedLyrics.Empty
-        val id = mediaId ?: return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
             val onlineId = LocalMediaId.parseOnlineSongId(id)
             if (onlineId != null) {
@@ -401,23 +668,17 @@ private fun GlobalDynamicIslandOverlayContent(
                         tlyric = resp.tlyric?.lyric,
                         romalrc = resp.romalrc?.lyric
                     )
-                } else {
-                    ParsedLyrics.Empty
-                }
+                } else ParsedLyrics.Empty
             } else {
                 val c = PlayerController.controller
-                val filePath = c?.currentMediaItem?.mediaMetadata?.extras?.getString("localPath")
+                val filePath = c?.currentMediaItem?.mediaMetadata?.extras?.getString(MediaSessionConstants.EXTRA_LOCAL_PATH)
                 val contentUri = c?.currentMediaItem?.localConfiguration?.uri?.toString()
                 val localText = LocalAudioScanner.loadLocalLyric(
                     context = context,
                     filePath = filePath,
                     contentUri = contentUri
                 )
-                if (!localText.isNullOrBlank()) {
-                    YrcParser.parse(yrc = null, lrc = localText)
-                } else {
-                    ParsedLyrics.Empty
-                }
+                if (!localText.isNullOrBlank()) YrcParser.parse(yrc = null, lrc = localText) else ParsedLyrics.Empty
             }
         }
         parsedLyrics = loaded
@@ -431,371 +692,357 @@ private fun GlobalDynamicIslandOverlayContent(
         }
     }
 
-    LaunchedEffect(controller) {
-        var lastId: String? = null
-        while (isActive) {
-            val c = PlayerController.controller
-            if (c != null) {
-                val item = c.currentMediaItem
-                val newId = item?.mediaId
-                val meta = c.mediaMetadata
-                title = meta.title?.toString().orEmpty()
-                artist = meta.artist?.toString().orEmpty()
-                artworkUri = meta.artworkUri?.toString()
-                val playing = c.isPlaying
-                if (!playing && isPlaying) {
-                    pausedSinceMs = SystemClock.elapsedRealtime()
-                } else if (playing) {
-                    pausedSinceMs = 0L
-                }
-                isPlaying = playing
-                positionMs = c.currentPosition.coerceAtLeast(0L)
-                durationMs = c.duration.coerceAtLeast(0L)
-                if (newId != null && newId != lastId) {
-                    if (lastId != null && title.isNotBlank()) {
-                        showTrackFlash = true
-                    }
-                    lastId = newId
-                }
-                mediaId = newId
-            }
-            delay(500L)
-        }
-    }
-
-    LaunchedEffect(showTrackFlash) {
-        if (showTrackFlash) {
-            delay(2500L)
-            showTrackFlash = false
-        }
-    }
-
-    // Auto-collapse expanded card after 6s idle
-    LaunchedEffect(isExpanded) {
-        if (isExpanded) {
-            delay(6000L)
-            onExpandedChange(false)
-        }
-    }
-
-    val isRecognizing = recognizeState is RecognizeUiState.Listening
-    val matchedCandidate = (recognizeState as? RecognizeUiState.Matched)?.candidates?.firstOrNull()
-    val pausedDuration = if (!isPlaying && pausedSinceMs > 0L) {
-        (SystemClock.elapsedRealtime() - pausedSinceMs).coerceAtLeast(0L)
-    } else 0L
-
-    val shouldShow = GlobalIslandConfigRules.shouldShowOverlay(
-        enabled = settings.globalIslandEnabled,
-        hasOverlayPermission = Settings.canDrawOverlays(context),
-        isLandscape = isLandscape,
-        hideInLandscape = settings.islandHideInLandscape,
-        isRecognizing = isRecognizing || matchedCandidate != null,
-        hasActiveTrack = !mediaId.isNullOrBlank() && title.isNotBlank(),
-        isPlaying = isPlaying,
-        pausedDurationMs = pausedDuration,
-        autoHideOnPause = settings.islandAutoHideOnPause
-    )
-
-    if (!shouldShow) return
-
     val accentColor = Color(settings.wallpaperDominantArgb)
-    val rimBrush = Brush.linearGradient(
-        listOf(
-            Color(0x99BFE8FF),
-            accentColor.copy(alpha = 0.55f),
-            Color(0x44FFFFFF)
+    val rimBrush = remember(accentColor) {
+        Brush.linearGradient(
+            listOf(
+                Color(0x99BFE8FF),
+                accentColor.copy(alpha = 0.55f),
+                Color(0x44FFFFFF)
+            )
         )
-    )
+    }
+    val shape = RoundedCornerShape(targetCorner)
+    val onlineId = LocalMediaId.parseOnlineSongId(mediaId)
+    val isLiked = onlineId != null && favoriteIds.contains(onlineId)
+    val matchedCandidate = (recognizeState as? RecognizeUiState.Matched)?.candidates?.firstOrNull()
 
-    AnimatedContent(
-        targetState = when {
-            isExpanded -> 2
-            showTrackFlash || matchedCandidate != null -> 1
-            else -> 0
-        },
-        transitionSpec = {
-            (fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + scaleIn(initialScale = 0.88f)) togetherWith
-                (fadeOut(spring(stiffness = Spring.StiffnessMedium)) + scaleOut(targetScale = 0.90f))
-        },
-        label = "globalIslandState"
-    ) { mode ->
-        when (mode) {
-            2 -> {
-                // Expanded centered black island card
-                val screenWidthDp = context.resources.configuration.screenWidthDp
-                val cardWidth = (screenWidthDp * 0.92f).dp
-                val onlineId = LocalMediaId.parseOnlineSongId(mediaId)
-                val isLiked = onlineId != null && favoriteIds.contains(onlineId)
+    val performDislike: () -> Unit = {
+        val c = PlayerController.controller
+        if (c != null && onlineId != null) {
+            val song = c.currentMediaItem?.mediaMetadata?.extras
+                ?.getString("song")
+                ?.let { runCatching { json.decodeFromString<Song>(it) }.getOrNull() }
+                ?: Song(
+                    id = onlineId,
+                    name = title,
+                    ar = listOf(Artist(name = artist))
+                )
+            scope.launch {
+                DislikedTrackRepository.dislikeSong(
+                    context = context,
+                    song = song,
+                    isIntelligenceOrFm = isIntelligence
+                )
+                c.removeSongAndAdvance(mediaId ?: onlineId.toString())
+            }
+            onInteraction()
+        }
+    }
 
-                Box(
-                    modifier = Modifier
-                        .width(cardWidth)
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(Color(0xF507090F))
-                        .border(1.dp, rimBrush, RoundedCornerShape(28.dp))
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
+    // Single stable black rounded container (no AnimatedContent teardown/flicker)
+    Box(
+        modifier = Modifier
+            .width(targetWidth)
+            .clip(shape)
+            .background(Color(0xF507090F))
+            .border(1.dp, rimBrush, shape)
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+            .pointerInput(isListeningVisible) {
+                detectVerticalDragGestures(
+                    onDragStart = { accumulatedDragY = 0f },
+                    onVerticalDrag = { _, dragAmount ->
+                        if (dragAmount < 0f) {
+                            accumulatedDragY += -dragAmount
+                        }
+                    },
+                    onDragEnd = {
+                        if (accumulatedDragY >= swipeThresholdPx) {
+                            onDismiss(isListeningVisible)
+                        }
+                        accumulatedDragY = 0f
+                    },
+                    onDragCancel = { accumulatedDragY = 0f }
+                )
+            }
+            .clickable(enabled = !isExpanded && !isListeningVisible && !isMatchedShowing) {
+                onExpand()
+            }
+            .padding(horizontal = 14.dp, vertical = if (isExpanded) 14.dp else 10.dp)
+    ) {
+        when {
+            isMatchedShowing && matchedCandidate != null -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            AsyncImage(
-                                model = artworkUri,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(50.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(onClick = onOpenApp)
-                            )
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable(onClick = onOpenApp)
-                            ) {
-                                Text(
-                                    text = title.ifBlank { "Snowflake" },
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (isIntelligence) "心动模式 · $artist" else artist,
-                                    color = Color(0xFFB8C7D9),
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (currentLyricLine.isNotBlank()) {
-                                    Text(
-                                        text = currentLyricLine,
-                                        color = Color(0xFF7CD4FF),
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                    AsyncImage(
+                        model = matchedCandidate.song.al.picUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = matchedCandidate.song.name,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "识曲命中 · ${matchedCandidate.song.ar.joinToString("/") { it.name }}",
+                            color = Color(0xFF7CD4FF),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "播放",
+                        color = Color(0xFF07090F),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xFF7CD4FF))
+                            .clickable {
+                                PlayerController.controller?.addSong(matchedCandidate.song)
+                                RecognizeCaptureHub.reset()
+                                onDismiss(false)
                             }
-                            if (onlineId != null) {
-                                IconButton(
-                                    onClick = {
-                                        val c = PlayerController.controller ?: return@IconButton
-                                        val song = c.currentMediaItem?.mediaMetadata?.extras
-                                            ?.getString("song")
-                                            ?.let { runCatching { json.decodeFromString<Song>(it) }.getOrNull() }
-                                            ?: Song(
-                                                id = onlineId,
-                                                name = title,
-                                                ar = listOf(Artist(name = artist))
-                                            )
-                                        scope.launch {
-                                            DislikedTrackRepository.dislikeSong(
-                                                context = context,
-                                                song = song,
-                                                isIntelligenceOrFm = isIntelligence
-                                            )
-                                            c.removeSongAndAdvance(mediaId ?: onlineId.toString())
-                                        }
-                                    },
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = "不感兴趣",
-                                        tint = Color(0xFFD6E0EA),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        PlayerController.controller?.sendCustomCommand(
-                                            MediaSessionConstants.CommandToggleLike,
-                                            android.os.Bundle.EMPTY
-                                        )
-                                    },
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isLiked) FavoriteFill else Favorite,
-                                        contentDescription = "喜欢",
-                                        tint = if (isLiked) Color(0xFFFF6B8B) else Color(0xFFD6E0EA),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
 
-                        // Sleek rounded capsule progress bar
-                        val ratio = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                        Canvas(
+            isListeningVisible && recognizeState is RecognizeUiState.Listening -> {
+                val sec = recognizeState.elapsedSeconds.toInt()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = GraphicEq,
+                        contentDescription = null,
+                        tint = Color(0xFF7CD4FF),
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "正在听歌识曲 · ${sec}s",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "查看",
+                        color = Color(0xFF7CD4FF),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clickable(onClick = onOpenApp)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
+                    IconButton(
+                        onClick = { onDismiss(true) },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "收起",
+                            tint = Color(0xFFD6E0EA),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            isExpanded -> {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        AsyncImage(
+                            model = artworkUri,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onOpenApp)
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(onClick = onOpenApp)
                         ) {
-                            val r = CornerRadius(size.height / 2f, size.height / 2f)
-                            drawRoundRect(
-                                color = Color.White.copy(alpha = 0.22f),
-                                cornerRadius = r
+                            Text(
+                                text = title.ifBlank { "Snowflake" },
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            drawRoundRect(
-                                color = Color(0xFF7CD4FF),
-                                size = Size(size.width * ratio, size.height),
-                                cornerRadius = r
+                            Text(
+                                text = if (isIntelligence) "心动模式 · $artist" else artist,
+                                color = Color(0xFFB8C7D9),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            if (currentLyricLine.isNotBlank()) {
+                                Text(
+                                    text = currentLyricLine,
+                                    color = Color(0xFF7CD4FF),
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(onClick = { PlayerController.controller?.seekToPrevious() }) {
-                                Icon(SkipPreviousFill, contentDescription = null, tint = Color.White)
+                        if (onlineId != null) {
+                            IconButton(
+                                onClick = performDislike,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "不感兴趣",
+                                    tint = Color(0xFFD6E0EA),
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                             IconButton(
                                 onClick = {
-                                    val c = PlayerController.controller ?: return@IconButton
-                                    if (c.isPlaying) c.pause() else c.play()
+                                    PlayerController.controller?.sendCustomCommand(
+                                        MediaSessionConstants.CommandToggleLike,
+                                        Bundle.EMPTY
+                                    )
+                                    onInteraction()
                                 },
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.14f))
+                                modifier = Modifier.size(34.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (isPlaying) PauseFill else Icons.Filled.PlayArrow,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(28.dp)
+                                    imageVector = if (isLiked) FavoriteFill else Favorite,
+                                    contentDescription = "喜欢",
+                                    tint = if (isLiked) Color(0xFFFF6B8B) else Color(0xFFD6E0EA),
+                                    modifier = Modifier.size(18.dp)
                                 )
-                            }
-                            IconButton(onClick = { PlayerController.controller?.seekToNext() }) {
-                                Icon(SkipNextFill, contentDescription = null, tint = Color.White)
                             }
                         }
                     }
-                }
-            }
 
-            1 -> {
-                // Transient flash pill for track change or recognize hit
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color(0xF507090F))
-                        .border(1.dp, rimBrush, CircleShape)
-                        .clickable { onExpandedChange(true) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    if (matchedCandidate != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    val ratio = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.5.dp)
+                    ) {
+                        val r = CornerRadius(size.height / 2f, size.height / 2f)
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.22f),
+                            cornerRadius = r
+                        )
+                        drawRoundRect(
+                            color = Color(0xFF7CD4FF),
+                            size = Size(size.width * ratio, size.height),
+                            cornerRadius = r
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = {
+                            PlayerController.controller?.seekToPrevious()
+                            onInteraction()
+                        }) {
+                            Icon(SkipPreviousFill, contentDescription = null, tint = Color.White)
+                        }
+                        IconButton(
+                            onClick = {
+                                val c = PlayerController.controller ?: return@IconButton
+                                if (c.isPlaying) c.pause() else c.play()
+                                onInteraction()
+                            },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
                         ) {
-                            Icon(GraphicEq, contentDescription = null, tint = Color(0xFF7CD4FF), modifier = Modifier.size(16.dp))
-                            Text(
-                                text = matchedCandidate.song.name,
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "播放",
-                                color = Color(0xFF7CD4FF),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable {
-                                    PlayerController.controller?.addSong(matchedCandidate.song)
-                                    RecognizeCaptureHub.reset()
-                                }
+                            Icon(
+                                imageVector = if (isPlaying) PauseFill else Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
                             )
                         }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            AsyncImage(
-                                model = artworkUri,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                            )
-                            Text(
-                                text = title,
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        IconButton(onClick = {
+                            PlayerController.controller?.seekToNext()
+                            onInteraction()
+                        }) {
+                            Icon(SkipNextFill, contentDescription = null, tint = Color.White)
                         }
                     }
                 }
             }
 
             else -> {
-                // Collapsed mini black capsule wrapping center camera cutout
-                val widthDp = settings.islandWidthDp.dp
-                Box(
-                    modifier = Modifier
-                        .width(widthDp)
-                        .height(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black)
-                        .border(0.8.dp, rimBrush, CircleShape)
-                        .clickable { onExpandedChange(true) }
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center
+                // 4s transient track-change card: cover + title/artist + prominent X dislike button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        if (isRecognizing) {
-                            val sec = (recognizeState as RecognizeUiState.Listening).elapsedSeconds.toInt()
-                            Icon(GraphicEq, contentDescription = null, tint = Color(0xFF7CD4FF), modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(24.dp))
+                    AsyncImage(
+                        model = artworkUri,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title.ifBlank { "Snowflake" },
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (artist.isNotBlank()) {
                             Text(
-                                text = "${sec}s",
-                                color = Color(0xFF7CD4FF),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
+                                text = artist,
+                                color = Color(0xFFB8C7D9),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        } else {
-                            AsyncImage(
-                                model = artworkUri,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
+                        }
+                    }
+                    if (onlineId != null) {
+                        IconButton(
+                            onClick = performDislike,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.12f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "不感兴趣",
+                                tint = Color(0xFFFFB4C2),
+                                modifier = Modifier.size(16.dp)
                             )
-                            // Center reserved for punch-hole camera
-                            Spacer(Modifier.width(28.dp))
-                            if (isPlaying) {
-                                PlayingIndicator(
-                                    color = Color(0xFF7CD4FF),
-                                    bars = 3,
-                                    barWidth = 2.dp,
-                                    modifier = Modifier.height(12.dp)
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.45f))
-                                )
-                            }
                         }
                     }
                 }

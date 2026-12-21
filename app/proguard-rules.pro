@@ -26,6 +26,7 @@
 -keep class com.rcmiku.ncmapi.afp.** { *; }
 -keep class com.rcmiku.music.data.DislikedTrack { *; }
 -keep class com.rcmiku.music.data.RecognizeHistoryEntry { *; }
+-keep class com.rcmiku.music.constants.MediaSessionConstants { *; }
 -keep class com.rcmiku.music.ui.navigation.** { *; }
 -keepclassmembers class kotlinx.serialization.** { *; }
 -dontwarn kotlinx.serialization.**

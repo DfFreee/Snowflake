@@ -2,72 +2,141 @@ package com.rcmiku.music.appearance
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GlobalIslandConfigTest {
 
     @Test
-    fun clampsPositionAndWidthOffsetsWithinSafeBounds() {
-        assertEquals(-40f, GlobalIslandConfigRules.clampOffsetX(-100f), 0.001f)
-        assertEquals(40f, GlobalIslandConfigRules.clampOffsetX(100f), 0.001f)
-        assertEquals(-20f, GlobalIslandConfigRules.clampOffsetY(-50f), 0.001f)
-        assertEquals(40f, GlobalIslandConfigRules.clampOffsetY(80f), 0.001f)
-        assertEquals(110f, GlobalIslandConfigRules.clampWidthDp(60f), 0.001f)
-        assertEquals(200f, GlobalIslandConfigRules.clampWidthDp(320f), 0.001f)
-    }
-
-    @Test
-    fun hidesInLandscapeAndAfterPauseTimeout() {
+    fun transientOverlayHiddenWhenIdleOrDisabledOrLandscape() {
         // Hidden when disabled or missing overlay permission
         assertFalse(
             GlobalIslandConfigRules.shouldShowOverlay(
-                enabled = false, hasOverlayPermission = true, isLandscape = false,
-                hideInLandscape = true, isRecognizing = false, hasActiveTrack = true,
-                isPlaying = true, pausedDurationMs = 0L, autoHideOnPause = true
+                enabled = false,
+                hasOverlayPermission = true,
+                isLandscape = false,
+                hideInLandscape = true,
+                isRecognizing = false,
+                isMatchedShowing = false,
+                isTrackFlashActive = true,
+                isExpanded = false
             )
         )
         assertFalse(
             GlobalIslandConfigRules.shouldShowOverlay(
-                enabled = true, hasOverlayPermission = false, isLandscape = false,
-                hideInLandscape = true, isRecognizing = false, hasActiveTrack = true,
-                isPlaying = true, pausedDurationMs = 0L, autoHideOnPause = true
+                enabled = true,
+                hasOverlayPermission = false,
+                isLandscape = false,
+                hideInLandscape = true,
+                isRecognizing = true,
+                isMatchedShowing = false,
+                isTrackFlashActive = false,
+                isExpanded = false
             )
         )
 
-        // Hidden in landscape when option enabled
+        // 100% invisible when idle (no flash, no expanded card, no recognize)
         assertFalse(
             GlobalIslandConfigRules.shouldShowOverlay(
-                enabled = true, hasOverlayPermission = true, isLandscape = true,
-                hideInLandscape = true, isRecognizing = false, hasActiveTrack = true,
-                isPlaying = true, pausedDurationMs = 0L, autoHideOnPause = true
+                enabled = true,
+                hasOverlayPermission = true,
+                isLandscape = false,
+                hideInLandscape = true,
+                isRecognizing = false,
+                isMatchedShowing = false,
+                isTrackFlashActive = false,
+                isExpanded = false
             )
         )
 
-        // Visible during active background recognition even without a playing track
+        // Suppressed in landscape when hideInLandscape is enabled
+        assertFalse(
+            GlobalIslandConfigRules.shouldShowOverlay(
+                enabled = true,
+                hasOverlayPermission = true,
+                isLandscape = true,
+                hideInLandscape = true,
+                isRecognizing = true,
+                isMatchedShowing = true,
+                isTrackFlashActive = true,
+                isExpanded = true
+            )
+        )
+
+        // Allowed in landscape if user explicitly disabled landscape suppression
         assertTrue(
             GlobalIslandConfigRules.shouldShowOverlay(
-                enabled = true, hasOverlayPermission = true, isLandscape = false,
-                hideInLandscape = true, isRecognizing = true, hasActiveTrack = false,
-                isPlaying = false, pausedDurationMs = 60_000L, autoHideOnPause = true
+                enabled = true,
+                hasOverlayPermission = true,
+                isLandscape = true,
+                hideInLandscape = false,
+                isRecognizing = false,
+                isMatchedShowing = false,
+                isTrackFlashActive = true,
+                isExpanded = false
             )
         )
+    }
 
-        // Hidden after 15s pause when autoHideOnPause is true
+    @Test
+    fun enforces4sFlash15sExpandedAnd6sMatchTimeouts() {
+        assertEquals(
+            4_000L,
+            GlobalIslandConfigRules.remainingTimeoutMs(
+                isExpanded = false,
+                isMatchedShowing = false,
+                isTrackFlashActive = true
+            )
+        )
+        assertEquals(
+            15_000L,
+            GlobalIslandConfigRules.remainingTimeoutMs(
+                isExpanded = true,
+                isMatchedShowing = false,
+                isTrackFlashActive = false
+            )
+        )
+        assertEquals(
+            6_000L,
+            GlobalIslandConfigRules.remainingTimeoutMs(
+                isExpanded = false,
+                isMatchedShowing = true,
+                isTrackFlashActive = false
+            )
+        )
+        assertNull(
+            GlobalIslandConfigRules.remainingTimeoutMs(
+                isExpanded = false,
+                isMatchedShowing = false,
+                isTrackFlashActive = false
+            )
+        )
+    }
+
+    @Test
+    fun protectsExpandedCardWith250msOutsideTouchLock() {
         assertFalse(
-            GlobalIslandConfigRules.shouldShowOverlay(
-                enabled = true, hasOverlayPermission = true, isLandscape = false,
-                hideInLandscape = true, isRecognizing = false, hasActiveTrack = true,
-                isPlaying = false, pausedDurationMs = 15_000L, autoHideOnPause = true
+            GlobalIslandConfigRules.canDismissOnOutsideTouch(
+                isExpanded = false,
+                expandedAtElapsedMs = 1_000L,
+                nowElapsedMs = 5_000L
             )
         )
-
-        // Remains visible when paused only 5s
+        // Immediately after tap-to-expand: ignore ACTION_OUTSIDE
+        assertFalse(
+            GlobalIslandConfigRules.canDismissOnOutsideTouch(
+                isExpanded = true,
+                expandedAtElapsedMs = 1_000L,
+                nowElapsedMs = 1_249L
+            )
+        )
+        // After 250ms lock window: allow dismissal
         assertTrue(
-            GlobalIslandConfigRules.shouldShowOverlay(
-                enabled = true, hasOverlayPermission = true, isLandscape = false,
-                hideInLandscape = true, isRecognizing = false, hasActiveTrack = true,
-                isPlaying = false, pausedDurationMs = 5_000L, autoHideOnPause = true
+            GlobalIslandConfigRules.canDismissOnOutsideTouch(
+                isExpanded = true,
+                expandedAtElapsedMs = 1_000L,
+                nowElapsedMs = 1_250L
             )
         )
     }

@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -19,11 +21,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +38,7 @@ import com.rcmiku.music.R
 import com.rcmiku.music.constants.GridThumbnailHeight
 import com.rcmiku.music.constants.ThumbnailCornerRadius
 import com.rcmiku.music.ui.components.PlaylistGridItem
+import com.rcmiku.music.ui.navigation.LocalBottomContentPadding
 import com.rcmiku.music.ui.navigation.PlaylistNav
 import com.rcmiku.music.utils.CoverImageSize
 import com.rcmiku.music.utils.toCoverImageUrl
@@ -48,10 +53,17 @@ fun ListScreen(
     animatedContentScope: AnimatedContentScope
 ) {
     val topListState by exploreScreenViewModel.topList.collectAsState()
+    val bottomContentPadding = LocalBottomContentPadding.current
 
     Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                ),
                 title = {
                     Text(
                         text = stringResource(R.string.top_list),
@@ -73,7 +85,10 @@ fun ListScreen(
         }
     ) { padding ->
         LazyVerticalGrid(
-            contentPadding = padding,
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding(),
+                bottom = bottomContentPadding
+            ),
             columns = GridCells.Adaptive(GridThumbnailHeight),
         ) {
             topListState?.onSuccess { topList ->

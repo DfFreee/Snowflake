@@ -48,7 +48,9 @@ import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.constants.audioQualityKey
 import com.rcmiku.music.constants.use40DpIconKey
 import com.rcmiku.music.constants.userIdKye
+import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.favoriteSongIdsDatastore
+import com.rcmiku.music.extensions.removeSongAndAdvance
 import com.rcmiku.music.extensions.updateMediaItemUri
 import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.utils.FavoriteSongIdsUtil
@@ -56,9 +58,13 @@ import com.rcmiku.music.utils.dataStore
 import com.rcmiku.music.utils.enumPreference
 import com.rcmiku.music.utils.preference
 import com.rcmiku.music.utils.reportLikeFailure
-import com.rcmiku.ncmapi.utils.DebugLog
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.api.player.SongLevel
+import com.rcmiku.ncmapi.model.Artist
+import com.rcmiku.ncmapi.model.Song
+import com.rcmiku.ncmapi.utils.CookieProvider
+import com.rcmiku.ncmapi.utils.DebugLog
+import com.rcmiku.ncmapi.utils.json
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -73,7 +79,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
-import com.rcmiku.ncmapi.utils.CookieProvider
 
 @UnstableApi
 class PlaybackService : MediaSessionService() {
@@ -96,8 +101,15 @@ class PlaybackService : MediaSessionService() {
     private val favoriteButtonOn: CommandButton
         get() = CommandButton.Builder(ICON_UNDEFINED)
             .setCustomIconResId(if (use40DpIcon) R.drawable.ic_favorite_fill_40_dp else R.drawable.ic_favorite_fill)
-            .setDisplayName("like_on")
+            .setDisplayName("已喜欢")
             .setSessionCommand(MediaSessionConstants.CommandToggleLike)
+            .build()
+
+    private val dislikeButton: CommandButton
+        get() = CommandButton.Builder(ICON_UNDEFINED)
+            .setCustomIconResId(R.drawable.ic_dislike_close)
+            .setDisplayName("不感兴趣")
+            .setSessionCommand(MediaSessionConstants.CommandDislikeTrack)
             .build()
 
     private val shuffleButton: CommandButton
@@ -234,7 +246,7 @@ class PlaybackService : MediaSessionService() {
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
             ).setCallback(MediaSessionCallback())
-            .setCustomLayout(ImmutableList.of(favoriteButton, shuffleButton)).build()
+            .setCustomLayout(ImmutableList.of(favoriteButton, dislikeButton)).build()
         observeIconPreference()
         observeFavoriteSongIds()
         observeScrobble(player)
@@ -261,11 +273,16 @@ class PlaybackService : MediaSessionService() {
 
     fun updateCustomLayout() {
         val onlineId = LocalMediaId.parseOnlineSongId(mediaSession?.player?.currentMediaItem?.mediaId)
-        val isLiked = onlineId != null && favoriteSongIds.contains(onlineId)
+        if (onlineId == null) {
+            // Hide online-only actions (Like / Dislike) when playing local audio
+            mediaSession?.setCustomLayout(ImmutableList.of())
+            return
+        }
+        val isLiked = favoriteSongIds.contains(onlineId)
         mediaSession?.setCustomLayout(
             ImmutableList.of(
                 if (isLiked) favoriteButtonOn else favoriteButton,
-                if (mediaSession?.player?.shuffleModeEnabled != false) shuffleButtonOn else shuffleButton
+                dislikeButton
             )
         )
     }
@@ -314,6 +331,7 @@ class PlaybackService : MediaSessionService() {
                         "state=${player.playbackState} isPlaying=${player.isPlaying}"
                 )
                 resetScrobble(player)
+                updateCustomLayout()
                 if (player.isPlaying) startScrobbleTicker(player)
             }
 
@@ -495,6 +513,7 @@ class PlaybackService : MediaSessionService() {
                     MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                         .add(MediaSessionConstants.CommandToggleLike)
                         .add(MediaSessionConstants.CommandToggleShuffle)
+                        .add(MediaSessionConstants.CommandDislikeTrack)
                         .build()
                 )
                 .build()
@@ -514,6 +533,33 @@ class PlaybackService : MediaSessionService() {
             if (customCommand.customAction == MediaSessionConstants.ACTION_TOGGLE_LIKE) {
                 LocalMediaId.parseOnlineSongId(session.player.currentMediaItem?.mediaId)?.let {
                     toggleLike(it !in favoriteSongIds, it)
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            if (customCommand.customAction == MediaSessionConstants.ACTION_DISLIKE_TRACK) {
+                val currentItem = session.player.currentMediaItem
+                val onlineId = LocalMediaId.parseOnlineSongId(currentItem?.mediaId)
+                if (currentItem != null && onlineId != null) {
+                    val meta = currentItem.mediaMetadata
+                    val song = meta.extras?.getString("song")
+                        ?.let { runCatching { json.decodeFromString<Song>(it) }.getOrNull() }
+                        ?: Song(
+                            id = onlineId,
+                            name = meta.title?.toString().orEmpty(),
+                            ar = meta.artist?.toString()?.takeIf { it.isNotBlank() }
+                                ?.let { listOf(Artist(name = it)) }
+                                ?: emptyList()
+                        )
+                    val isIntel = IntelligenceModeState.active.value
+                    scope.launch {
+                        DislikedTrackRepository.dislikeSong(
+                            context = applicationContext,
+                            song = song,
+                            isIntelligenceOrFm = isIntel
+                        )
+                    }
+                    session.player.removeSongAndAdvance(currentItem.mediaId)
+                    updateCustomLayout()
                 }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }

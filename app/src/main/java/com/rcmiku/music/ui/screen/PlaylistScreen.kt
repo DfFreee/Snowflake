@@ -6,8 +6,10 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -31,6 +33,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -42,6 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -53,6 +57,7 @@ import androidx.navigation.NavHostController
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
+import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.playMediaAt
@@ -66,9 +71,12 @@ import com.rcmiku.music.ui.components.SongMenuBottomSheet
 import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.LibraryAdd
 import com.rcmiku.music.ui.icons.LibraryAddCheck
+import com.rcmiku.music.ui.navigation.LocalBottomContentPadding
 import com.rcmiku.music.utils.formatPlayCount
 import com.rcmiku.music.utils.formatTimestamp
+import com.rcmiku.music.utils.rememberPreference
 import com.rcmiku.music.viewModel.PlaylistScreenViewModel
+import com.rcmiku.music.viewModel.isLikedMusicPlaylist
 import com.rcmiku.ncmapi.model.Song
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -97,11 +105,29 @@ fun PlaylistScreen(
     var loadingIntelligence by remember { mutableStateOf(false) }
     val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
         .collectAsState(emptyList())
+    val currentUserId by rememberPreference(userIdKye, 0L)
+    val bottomContentPadding = LocalBottomContentPadding.current
+    val isLikedPlaylist = remember(playlistDetailState, currentUserId, playlistScreenViewModel.isNoCacheLiked) {
+        val playlist = playlistDetailState?.playlist
+        isLikedMusicPlaylist(
+            noCache = playlistScreenViewModel.isNoCacheLiked,
+            specialType = playlist?.specialType,
+            creatorUserId = playlist?.creator?.userId,
+            currentUserId = currentUserId,
+            playlistName = playlist?.name
+        )
+    }
 
     with(sharedTransitionScope) {
         Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0),
             topBar = {
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                    ),
                     title = {
                         Text(
                             if (showPlaylistTitle) playlistTitle else stringResource(R.string.playlist),
@@ -124,7 +150,11 @@ fun PlaylistScreen(
         ) { padding ->
             playlistDetailState?.let {
                 LazyColumn(
-                    contentPadding = padding, state = listState,
+                    contentPadding = PaddingValues(
+                        top = padding.calculateTopPadding(),
+                        bottom = bottomContentPadding
+                    ),
+                    state = listState,
                 ) {
                     playlistTitle = it.playlist.name
                     item {
@@ -223,7 +253,7 @@ fun PlaylistScreen(
                                     )
                                 }
                             }
-                            if (playlistScreenViewModel.isLikedPlaylist) {
+                            if (isLikedPlaylist) {
                                 Spacer(Modifier.height(8.dp))
                                 FilledTonalButton(
                                     onClick = {

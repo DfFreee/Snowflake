@@ -137,11 +137,16 @@ fun AppearanceSettingsScreen(
         }
     }
 
+    val bottomContentPadding = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current
     Scaffold(
         containerColor = Color.Transparent,
+        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                ),
                 title = { Text(stringResource(R.string.appearance_studio)) },
                 navigationIcon = {
                     IconButton(onClick = { navController.navigateUp() }) {
@@ -176,8 +181,13 @@ fun AppearanceSettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                .padding(top = padding.calculateTopPadding()),
+            contentPadding = PaddingValues(
+                start = 14.dp,
+                end = 14.dp,
+                top = 10.dp,
+                bottom = bottomContentPadding
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Live miniature preview card
@@ -492,7 +502,7 @@ fun AppearanceSettingsScreen(
                 }
             }
 
-            // Camera-cutout Global Dynamic Island config card
+            // Transient Global Dynamic Island config card (simplified V1.1.1)
             item {
                 SnowflakeGlassSurface(
                     shape = RoundedCornerShape(22.dp),
@@ -509,15 +519,15 @@ fun AppearanceSettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "全局灵动岛（贴合摄像头）",
+                                    text = "切歌/识曲瞬时灵动提醒",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
                                     text = if (canOverlay) {
-                                        "悬浮窗已授权 · 轻点展开控制，横屏自动隐藏"
+                                        "平时完全隐身零遮挡 · 切歌弹出 4 秒可上滑关闭，轻点展开大卡片"
                                     } else {
-                                        "需授权「显示在其他应用上层」以贴合中置挖孔"
+                                        "需授权「显示在其他应用上层」以在切歌和内录识曲时按需弹出"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -552,70 +562,25 @@ fun AppearanceSettingsScreen(
                         }
 
                         if (settings.globalIslandEnabled) {
-                            LabeledSlider(
-                                label = "水平偏移 X",
-                                valueLabel = "${settings.islandOffsetXdp.roundToInt()} dp",
-                                value = settings.islandOffsetXdp,
-                                range = AppearanceSettings.MIN_ISLAND_OFFSET_X..AppearanceSettings.MAX_ISLAND_OFFSET_X,
-                                onValueChange = { v ->
-                                    scope.launch {
-                                        AppearanceRepository.update(context) { it.copy(islandOffsetXdp = v) }
-                                    }
-                                }
-                            )
-                            LabeledSlider(
-                                label = "垂直偏移 Y",
-                                valueLabel = "${settings.islandOffsetYdp.roundToInt()} dp",
-                                value = settings.islandOffsetYdp,
-                                range = AppearanceSettings.MIN_ISLAND_OFFSET_Y..AppearanceSettings.MAX_ISLAND_OFFSET_Y,
-                                onValueChange = { v ->
-                                    scope.launch {
-                                        AppearanceRepository.update(context) { it.copy(islandOffsetYdp = v) }
-                                    }
-                                }
-                            )
-                            LabeledSlider(
-                                label = "迷你胶囊宽度",
-                                valueLabel = "${settings.islandWidthDp.roundToInt()} dp",
-                                value = settings.islandWidthDp,
-                                range = AppearanceSettings.MIN_ISLAND_WIDTH_DP..AppearanceSettings.MAX_ISLAND_WIDTH_DP,
-                                onValueChange = { v ->
-                                    scope.launch {
-                                        AppearanceRepository.update(context) { it.copy(islandWidthDp = v) }
-                                    }
-                                }
-                            )
-
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("横屏看视频/游戏自动隐藏", style = MaterialTheme.typography.bodyMedium)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("横屏时不弹出打扰", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        text = "横屏看视频或打游戏时保持静默",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 Switch(
                                     checked = settings.islandHideInLandscape,
                                     onCheckedChange = { checked ->
                                         scope.launch {
                                             AppearanceRepository.update(context) {
                                                 it.copy(islandHideInLandscape = checked)
-                                            }
-                                        }
-                                    }
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("暂停 15 秒后自动隐藏", style = MaterialTheme.typography.bodyMedium)
-                                Switch(
-                                    checked = settings.islandAutoHideOnPause,
-                                    onCheckedChange = { checked ->
-                                        scope.launch {
-                                            AppearanceRepository.update(context) {
-                                                it.copy(islandAutoHideOnPause = checked)
                                             }
                                         }
                                     }

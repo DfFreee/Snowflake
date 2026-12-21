@@ -6,6 +6,7 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -19,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -28,6 +30,7 @@ import com.rcmiku.music.ui.components.NavigationTitle
 import com.rcmiku.music.ui.components.TopBar
 import com.rcmiku.music.ui.components.TopListButton
 import com.rcmiku.music.ui.components.TopListHeight
+import com.rcmiku.music.ui.navigation.LocalBottomContentPadding
 import com.rcmiku.music.ui.navigation.PlaylistNav
 import com.rcmiku.music.ui.navigation.Screen
 import com.rcmiku.music.viewModel.ExploreScreenViewModel
@@ -43,11 +46,21 @@ fun ExploreScreen(
 
     val topListState by exploreScreenViewModel.topList.collectAsState()
     val gridState = rememberLazyGridState()
+    val bottomContentPadding = LocalBottomContentPadding.current
 
-    Scaffold(topBar = {
-        TopBar(navController = navController, titleRes = R.string.explore)
-    }) { padding ->
-        LazyColumn(contentPadding = padding) {
+    Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0),
+        topBar = {
+            TopBar(navController = navController, titleRes = R.string.explore)
+        }
+    ) { padding ->
+        LazyColumn(
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding(),
+                bottom = bottomContentPadding
+            )
+        ) {
             item {
                 topListState?.onSuccess {
 

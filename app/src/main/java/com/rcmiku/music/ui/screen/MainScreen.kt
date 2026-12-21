@@ -368,11 +368,13 @@ fun MainScreen() {
                     }
                 )
 
-                // Hide in-app capsule when rootless camera-cutout global island is active to prevent double stacking
-                if (!globalIslandActive && !isOnCropScreen) {
+                // Always mount in-app capsule for dislike undo / intelligence feedback,
+                // suppressing duplicate track-change & recognize pills when global island is active.
+                if (!isOnCropScreen) {
                     InAppDynamicIsland(
                         recognizeState = recognizeState,
                         isOnRecognizeScreen = isOnRecognizeScreen,
+                        suppressGlobalDuplicates = globalIslandActive,
                         onOpenRecognize = { navController.navigate(Screen.Recognize.route) },
                         onUndoDislike = { songId ->
                             scope.launch { DislikedTrackRepository.remove(context, songId) }

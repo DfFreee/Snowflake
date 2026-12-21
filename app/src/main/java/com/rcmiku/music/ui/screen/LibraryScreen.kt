@@ -84,10 +84,12 @@ fun LibraryScreen(
 
     Scaffold(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
+        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
         topBar = {
             TopBar(navController = navController, titleRes = R.string.mine)
         }
     ) { padding ->
+        val bottomContentPadding = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current
         if (ncmCookie.isEmpty()) {
             Column(
                 modifier = Modifier
@@ -142,12 +144,12 @@ fun LibraryScreen(
             LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(top = padding.calculateTopPadding()),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                 start = 12.dp,
                 end = 12.dp,
                 top = 12.dp,
-                bottom = 20.dp
+                bottom = bottomContentPadding
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {

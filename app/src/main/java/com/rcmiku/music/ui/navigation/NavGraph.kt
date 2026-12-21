@@ -2,10 +2,9 @@ package com.rcmiku.music.ui.navigation
 
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
@@ -33,6 +32,8 @@ import com.rcmiku.music.ui.screen.SettingsScreen
 import com.rcmiku.music.ui.screen.UserPlaylistScreen
 import com.rcmiku.music.ui.screen.WallpaperCropScreen
 
+val LocalBottomContentPadding = staticCompositionLocalOf { 0.dp }
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun NavGraph(
@@ -40,13 +41,13 @@ fun NavGraph(
     bottomPadding: Dp,
     showMiniPlayer: Boolean
 ) {
-    SharedTransitionLayout {
-        NavHost(
-            navController = navController,
-            startDestination = Screen.Home.route,
-            Modifier
-                .windowInsetsPadding(WindowInsets(bottom = bottomPadding + if (showMiniPlayer) MiniPlayerHeight else 0.dp)),
-        ) {
+    val effectiveBottomPadding = bottomPadding + if (showMiniPlayer) MiniPlayerHeight + 16.dp else 16.dp
+    CompositionLocalProvider(LocalBottomContentPadding provides effectiveBottomPadding) {
+        SharedTransitionLayout {
+            NavHost(
+                navController = navController,
+                startDestination = Screen.Home.route,
+            ) {
             composable(Screen.Home.route) {
                 HomeScreen(
                     navController = navController,
@@ -124,6 +125,7 @@ fun NavGraph(
                     sharedTransitionScope = this@SharedTransitionLayout,
                     animatedContentScope = this@composable
                 )
+            }
             }
         }
     }

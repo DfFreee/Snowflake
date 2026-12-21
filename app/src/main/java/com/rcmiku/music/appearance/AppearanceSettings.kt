@@ -45,13 +45,9 @@ data class AppearanceSettings(
     val customBlurVersion: Long = 0L,
     val wallpaperLuminance: Float = 0.25f,
     val wallpaperDominantArgb: Int = DEFAULT_DOMINANT_ARGB,
-    // Global camera-cutout Dynamic Island config
+    // Transient global Dynamic Island config (legacy offset/width/pause prefs ignored safely)
     val globalIslandEnabled: Boolean = false,
-    val islandOffsetXdp: Float = 0f,
-    val islandOffsetYdp: Float = 0f,
-    val islandWidthDp: Float = DEFAULT_ISLAND_WIDTH_DP,
-    val islandHideInLandscape: Boolean = true,
-    val islandAutoHideOnPause: Boolean = true
+    val islandHideInLandscape: Boolean = true
 ) {
     companion object {
         const val MIN_BLUR_DP = 0f
@@ -65,28 +61,18 @@ data class AppearanceSettings(
         const val MIN_WALLPAPER_SCALE = 1.0f
         const val MAX_WALLPAPER_SCALE = 2.0f
 
-        const val MIN_ISLAND_OFFSET_X = -40f
-        const val MAX_ISLAND_OFFSET_X = 40f
-        const val MIN_ISLAND_OFFSET_Y = -20f
-        const val MAX_ISLAND_OFFSET_Y = 40f
-        const val MIN_ISLAND_WIDTH_DP = 110f
-        const val MAX_ISLAND_WIDTH_DP = 200f
-        const val DEFAULT_ISLAND_WIDTH_DP = 136f
-
         const val AUTO_SCRIM_SENTINEL = -1f
         const val DEFAULT_DOMINANT_ARGB = 0xFF2D6CA2.toInt()
     }
 }
 
 object GlobalIslandConfigRules {
-    fun clampOffsetX(dp: Float): Float =
-        dp.coerceIn(AppearanceSettings.MIN_ISLAND_OFFSET_X, AppearanceSettings.MAX_ISLAND_OFFSET_X)
-
-    fun clampOffsetY(dp: Float): Float =
-        dp.coerceIn(AppearanceSettings.MIN_ISLAND_OFFSET_Y, AppearanceSettings.MAX_ISLAND_OFFSET_Y)
-
-    fun clampWidthDp(dp: Float): Float =
-        dp.coerceIn(AppearanceSettings.MIN_ISLAND_WIDTH_DP, AppearanceSettings.MAX_ISLAND_WIDTH_DP)
+    const val TRACK_FLASH_DURATION_MS = 4_000L
+    const val EXPANDED_IDLE_TIMEOUT_MS = 15_000L
+    const val EXPAND_DISMISS_LOCK_MS = 250L
+    const val RECOGNIZE_MATCHED_DURATION_MS = 6_000L
+    const val TRANSITION_DEBOUNCE_MS = 200L
+    const val SWIPE_DISMISS_THRESHOLD_DP = 24f
 
     fun shouldShowOverlay(
         enabled: Boolean,
@@ -94,18 +80,33 @@ object GlobalIslandConfigRules {
         isLandscape: Boolean,
         hideInLandscape: Boolean,
         isRecognizing: Boolean,
-        hasActiveTrack: Boolean,
-        isPlaying: Boolean,
-        pausedDurationMs: Long,
-        autoHideOnPause: Boolean,
-        pauseHideTimeoutMs: Long = 15_000L
+        isMatchedShowing: Boolean,
+        isTrackFlashActive: Boolean,
+        isExpanded: Boolean
     ): Boolean {
         if (!enabled || !hasOverlayPermission) return false
         if (isLandscape && hideInLandscape) return false
-        if (isRecognizing) return true
-        if (!hasActiveTrack) return false
-        if (!isPlaying && autoHideOnPause && pausedDurationMs >= pauseHideTimeoutMs) return false
-        return true
+        return isExpanded || isRecognizing || isMatchedShowing || isTrackFlashActive
+    }
+
+    fun canDismissOnOutsideTouch(
+        isExpanded: Boolean,
+        expandedAtElapsedMs: Long,
+        nowElapsedMs: Long
+    ): Boolean {
+        if (!isExpanded) return false
+        return (nowElapsedMs - expandedAtElapsedMs) >= EXPAND_DISMISS_LOCK_MS
+    }
+
+    fun remainingTimeoutMs(
+        isExpanded: Boolean,
+        isMatchedShowing: Boolean,
+        isTrackFlashActive: Boolean
+    ): Long? = when {
+        isExpanded -> EXPANDED_IDLE_TIMEOUT_MS
+        isMatchedShowing -> RECOGNIZE_MATCHED_DURATION_MS
+        isTrackFlashActive -> TRACK_FLASH_DURATION_MS
+        else -> null
     }
 }
 
@@ -233,11 +234,7 @@ object AppearanceRepository {
     private val wallpaperDominantKey = intPreferencesKey("appearance_wallpaper_dominant_argb")
 
     private val globalIslandEnabledKey = booleanPreferencesKey("global_island_enabled")
-    private val islandOffsetXKey = floatPreferencesKey("global_island_offset_x")
-    private val islandOffsetYKey = floatPreferencesKey("global_island_offset_y")
-    private val islandWidthKey = floatPreferencesKey("global_island_width_dp")
     private val islandHideLandscapeKey = booleanPreferencesKey("global_island_hide_landscape")
-    private val islandAutoHidePauseKey = booleanPreferencesKey("global_island_auto_hide_pause")
 
     fun observe(context: Context): Flow<AppearanceSettings> =
         context.dataStore.data.map { prefs -> readFrom(prefs) }.distinctUntilChanged()
@@ -275,13 +272,7 @@ object AppearanceRepository {
             wallpaperDominantArgb = prefs[wallpaperDominantKey]
                 ?: AppearanceSettings.DEFAULT_DOMINANT_ARGB,
             globalIslandEnabled = prefs[globalIslandEnabledKey] ?: false,
-            islandOffsetXdp = GlobalIslandConfigRules.clampOffsetX(prefs[islandOffsetXKey] ?: 0f),
-            islandOffsetYdp = GlobalIslandConfigRules.clampOffsetY(prefs[islandOffsetYKey] ?: 0f),
-            islandWidthDp = GlobalIslandConfigRules.clampWidthDp(
-                prefs[islandWidthKey] ?: AppearanceSettings.DEFAULT_ISLAND_WIDTH_DP
-            ),
-            islandHideInLandscape = prefs[islandHideLandscapeKey] ?: true,
-            islandAutoHideOnPause = prefs[islandAutoHidePauseKey] ?: true
+            islandHideInLandscape = prefs[islandHideLandscapeKey] ?: true
         )
 
     suspend fun update(context: Context, transform: (AppearanceSettings) -> AppearanceSettings) {
@@ -307,11 +298,7 @@ object AppearanceRepository {
             prefs[wallpaperLuminanceKey] = next.wallpaperLuminance.coerceIn(0f, 1f)
             prefs[wallpaperDominantKey] = next.wallpaperDominantArgb
             prefs[globalIslandEnabledKey] = next.globalIslandEnabled
-            prefs[islandOffsetXKey] = GlobalIslandConfigRules.clampOffsetX(next.islandOffsetXdp)
-            prefs[islandOffsetYKey] = GlobalIslandConfigRules.clampOffsetY(next.islandOffsetYdp)
-            prefs[islandWidthKey] = GlobalIslandConfigRules.clampWidthDp(next.islandWidthDp)
             prefs[islandHideLandscapeKey] = next.islandHideInLandscape
-            prefs[islandAutoHidePauseKey] = next.islandAutoHideOnPause
         }
     }
 
