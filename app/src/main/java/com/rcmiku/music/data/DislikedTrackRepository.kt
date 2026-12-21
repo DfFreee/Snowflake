@@ -29,6 +29,11 @@ data class DislikedTrack(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+enum class DislikedTrackSortOrder(val label: String) {
+    RECENT("最近屏蔽"),
+    TITLE("歌名 A-Z")
+}
+
 object DislikedTrackFilter {
     fun filterSongs(songs: List<Song>, dislikedIds: Set<Long>): List<Song> {
         if (dislikedIds.isEmpty()) return songs
@@ -43,6 +48,33 @@ object DislikedTrackFilter {
 
     fun removeTrack(current: List<DislikedTrack>, songId: Long): List<DislikedTrack> =
         current.filterNot { it.songId == songId }
+
+    fun removeTracks(current: List<DislikedTrack>, songIds: Set<Long>): List<DislikedTrack> {
+        if (songIds.isEmpty()) return current
+        return current.filterNot { it.songId in songIds }
+    }
+
+    fun filterAndSort(
+        tracks: List<DislikedTrack>,
+        query: String,
+        sortOrder: DislikedTrackSortOrder
+    ): List<DislikedTrack> {
+        val trimmed = query.trim().lowercase()
+        val filtered = if (trimmed.isEmpty()) {
+            tracks
+        } else {
+            tracks.filter {
+                it.title.lowercase().contains(trimmed) ||
+                    it.artist.lowercase().contains(trimmed)
+            }
+        }
+        return when (sortOrder) {
+            DislikedTrackSortOrder.RECENT -> filtered.sortedByDescending { it.timestamp }
+            DislikedTrackSortOrder.TITLE -> filtered.sortedWith(
+                compareBy<DislikedTrack> { it.title.lowercase() }.thenByDescending { it.timestamp }
+            )
+        }
+    }
 }
 
 data class DislikeUndoEvent(
@@ -103,6 +135,15 @@ object DislikedTrackRepository {
         context.dataStore.edit { prefs ->
             val current = decodeTracks(prefs[dislikedTracksKey])
             val updated = DislikedTrackFilter.removeTrack(current, songId)
+            prefs[dislikedTracksKey] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeBatch(context: Context, songIds: Set<Long>) {
+        if (songIds.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = decodeTracks(prefs[dislikedTracksKey])
+            val updated = DislikedTrackFilter.removeTracks(current, songIds)
             prefs[dislikedTracksKey] = json.encodeToString(updated)
         }
     }

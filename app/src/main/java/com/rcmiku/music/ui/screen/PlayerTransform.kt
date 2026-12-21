@@ -9,8 +9,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,7 +34,6 @@ import com.rcmiku.music.ui.components.PlayerQueue
 @OptIn(ExperimentalSharedTransitionApi::class)
 val AlbumArtBoundsTransform = BoundsTransform { _, _ ->
     tween(easing = EmphasizedEasing, durationMillis = DURATION)
-
 }
 
 fun <T> tweenEnter(
@@ -66,34 +63,31 @@ fun PlayerTransform(
     onClick: () -> Unit = {},
     onBackPressed: () -> Unit = {},
     mediaMetadata: MediaMetadata,
-    position: Long,
-    duration: Long,
+    positionProvider: () -> Long,
+    durationProvider: () -> Long,
     onPositionUpdate: (Long) -> Unit,
     navController: NavHostController,
 ) {
-
     var show by remember {
         mutableIntStateOf(MINI_PLAYER)
     }
 
-    SharedTransitionLayout(
-        modifier = Modifier
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-    ) {
+    // Transparent root removes the opaque horizontal band behind MiniPlayer and gesture bar.
+    SharedTransitionLayout {
         AnimatedContent(targetState = show, transitionSpec = {
             fadeIn(
                 tweenEnter(delayMillis = DURATION_EXIT_SHORT)
             ) togetherWith fadeOut(
                 tweenExit(durationMillis = DURATION_EXIT_SHORT)
             )
-        }) {
+        }, label = "playerTransform") {
             when (it) {
                 FULL_PLAYER -> {
                     Player(
                         navController = navController,
                         mediaMetadata = mediaMetadata,
-                        duration = duration,
-                        position = position,
+                        duration = durationProvider(),
+                        position = positionProvider(),
                         imageModifier = Modifier.sharedElement(
                             state = rememberSharedContentState(
                                 key = mediaMetadata.artist.toString()
@@ -109,25 +103,16 @@ fun PlayerTransform(
                             animatedVisibilityScope = this,
                             placeHolderSize = SharedTransitionScope.PlaceHolderSize.animatedSize,
                             boundsTransform = AlbumArtBoundsTransform,
-                            enter = fadeIn(
-                                tweenEnter(delayMillis = DURATION_EXIT_SHORT)
-                            ),
-                            exit = fadeOut(
-                                tweenExit(durationMillis = DURATION_EXIT_SHORT)
-                            )
+                            enter = fadeIn(tweenEnter(delayMillis = DURATION_EXIT_SHORT)),
+                            exit = fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
                         ),
                         onBackPressed = {
                             show = MINI_PLAYER
                             onBackPressed()
-                        }, onClick = {
-                            show = LYRIC_VIEW
                         },
-                        onContainerClick = {
-                            show = PLAY_QUEUE
-                        },
-                        onPositionUpdate = { position ->
-                            onPositionUpdate(position)
-                        }
+                        onClick = { show = LYRIC_VIEW },
+                        onContainerClick = { show = PLAY_QUEUE },
+                        onPositionUpdate = { pos -> onPositionUpdate(pos) }
                     )
                 }
 
@@ -149,12 +134,8 @@ fun PlayerTransform(
                             animatedVisibilityScope = this,
                             placeHolderSize = SharedTransitionScope.PlaceHolderSize.animatedSize,
                             boundsTransform = AlbumArtBoundsTransform,
-                            enter = fadeIn(
-                                tweenEnter(delayMillis = DURATION_EXIT_SHORT)
-                            ),
-                            exit = fadeOut(
-                                tweenExit(durationMillis = DURATION_EXIT_SHORT)
-                            )
+                            enter = fadeIn(tweenEnter(delayMillis = DURATION_EXIT_SHORT)),
+                            exit = fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
                         ),
                         onBackPressed = { show = FULL_PLAYER },
                     )
@@ -162,7 +143,7 @@ fun PlayerTransform(
 
                 LYRIC_VIEW -> {
                     Lyric(
-                        position = position,
+                        position = positionProvider(),
                         mediaMetadata = mediaMetadata,
                         imageModifier = Modifier.sharedElement(
                             state = rememberSharedContentState(
@@ -179,12 +160,8 @@ fun PlayerTransform(
                             animatedVisibilityScope = this,
                             placeHolderSize = SharedTransitionScope.PlaceHolderSize.animatedSize,
                             boundsTransform = AlbumArtBoundsTransform,
-                            enter = fadeIn(
-                                tweenEnter(delayMillis = DURATION_EXIT_SHORT)
-                            ),
-                            exit = fadeOut(
-                                tweenExit(durationMillis = DURATION_EXIT_SHORT)
-                            )
+                            enter = fadeIn(tweenEnter(delayMillis = DURATION_EXIT_SHORT)),
+                            exit = fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
                         ),
                         onBackPressed = { show = FULL_PLAYER },
                     )
@@ -193,8 +170,10 @@ fun PlayerTransform(
                 else -> {
                     MiniPlayer(
                         mediaMetadata = mediaMetadata,
-                        duration = duration,
-                        position = position,
+                        progressProvider = {
+                            val dur = durationProvider()
+                            if (dur > 0L) (positionProvider().toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+                        },
                         onClick = {
                             show = FULL_PLAYER
                             onClick()
@@ -220,12 +199,8 @@ fun PlayerTransform(
                             animatedVisibilityScope = this,
                             placeHolderSize = SharedTransitionScope.PlaceHolderSize.contentSize,
                             boundsTransform = AlbumArtBoundsTransform,
-                            enter = fadeIn(
-                                tweenEnter(delayMillis = DURATION_EXIT)
-                            ),
-                            exit = fadeOut(
-                                tweenExit(durationMillis = DURATION_EXIT_SHORT)
-                            )
+                            enter = fadeIn(tweenEnter(delayMillis = DURATION_EXIT)),
+                            exit = fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
                         ),
                     )
                 }

@@ -1,24 +1,63 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Snowflake R8 / ProGuard rules
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+-keepattributes SourceFile,LineNumberTable
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
-
+# Protobuf Lite
 -keep class * extends com.google.protobuf.GeneratedMessageLite { *; }
+
+# kotlinx.serialization (models, nav routes, DataStore JSON payloads)
+-if @kotlinx.serialization.Serializable class **
+-keepclassmembers class <1> {
+    static <1>$Companion Companion;
+}
+-if @kotlinx.serialization.Serializable class ** {
+    static **$* *;
+}
+-keepclassmembers class <2>$<3> {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclassmembers class **$$serializer {
+    *;
+}
+-keep @kotlinx.serialization.Serializable class ** { *; }
+-keep class com.rcmiku.ncmapi.model.** { *; }
+-keep class com.rcmiku.ncmapi.api.** { *; }
+-keep class com.rcmiku.ncmapi.afp.** { *; }
+-keep class com.rcmiku.music.data.DislikedTrack { *; }
+-keep class com.rcmiku.music.data.RecognizeHistoryEntry { *; }
+-keep class com.rcmiku.music.ui.navigation.** { *; }
+-keepclassmembers class kotlinx.serialization.** { *; }
+-dontwarn kotlinx.serialization.**
+
+# Ktor / OkHttp / SLF4J
 -dontwarn org.slf4j.**
+-dontwarn io.ktor.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-keepattributes EnclosingMethod
+-keep class io.ktor.** { *; }
+-keep class okhttp3.** { *; }
+
+# Media3 / ExoPlayer
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**
+
+# Hilt / Dagger
+-keep class dagger.hilt.** { *; }
+-keep class * extends dagger.hilt.android.HiltAndroidApp { *; }
+-keep class **_HiltComponents* { *; }
+-keep class **_GeneratedInjector { *; }
+
+# ZXing QR core
+-keep class com.google.zxing.** { *; }
+-dontwarn com.google.zxing.**
+
+# Haze blur library
+-dontwarn dev.chrisbanes.haze.**
+
+# Keep DataStore serializers & Kotlin reflection metadata
+-keep class * extends androidx.datastore.core.Serializer { *; }
+-dontwarn kotlin.reflect.**
+-dontwarn org.bouncycastle.**
+-dontwarn java.lang.management.**

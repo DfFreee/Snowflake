@@ -14,6 +14,8 @@ sealed class Screen(val route: String) {
     data object LocalMusic : Screen("localMusic")
     data object Recognize : Screen("recognize")
     data object Appearance : Screen("appearance")
+    data object WallpaperCrop : Screen("wallpaperCrop")
+    data object DislikedTracks : Screen("dislikedTracks")
 }
 
 @Serializable

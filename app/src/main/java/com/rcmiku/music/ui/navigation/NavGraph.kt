@@ -17,6 +17,7 @@ import com.rcmiku.music.ui.screen.AlbumSublistScreen
 import com.rcmiku.music.ui.screen.AppearanceSettingsScreen
 import com.rcmiku.music.ui.screen.ArtistScreen
 import com.rcmiku.music.ui.screen.CloudSongScreen
+import com.rcmiku.music.ui.screen.DislikedTracksScreen
 import com.rcmiku.music.ui.screen.ExploreScreen
 import com.rcmiku.music.ui.screen.HomeScreen
 import com.rcmiku.music.ui.screen.LibraryScreen
@@ -30,6 +31,7 @@ import com.rcmiku.music.ui.screen.RecordScreen
 import com.rcmiku.music.ui.screen.SearchScreen
 import com.rcmiku.music.ui.screen.SettingsScreen
 import com.rcmiku.music.ui.screen.UserPlaylistScreen
+import com.rcmiku.music.ui.screen.WallpaperCropScreen
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -70,6 +72,8 @@ fun NavGraph(
             composable(Screen.LocalMusic.route) { LocalMusicScreen(navController = navController) }
             composable(Screen.Recognize.route) { RecognizeScreen(navController = navController) }
             composable(Screen.Appearance.route) { AppearanceSettingsScreen(navController = navController) }
+            composable(Screen.WallpaperCrop.route) { WallpaperCropScreen(navController = navController) }
+            composable(Screen.DislikedTracks.route) { DislikedTracksScreen(navController = navController) }
             composable<PlaylistNav> {
                 PlaylistScreen(
                     navController = navController,

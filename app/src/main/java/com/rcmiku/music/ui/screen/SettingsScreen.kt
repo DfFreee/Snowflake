@@ -1,20 +1,25 @@
 package com.rcmiku.music.ui.screen
 
 import android.os.Build
-import android.content.Intent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Close
@@ -22,7 +27,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +35,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -42,16 +47,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavHostController
 import androidx.media3.common.util.UnstableApi
+import androidx.navigation.NavHostController
 import com.rcmiku.music.R
 import com.rcmiku.music.constants.SettingItemCorner
 import com.rcmiku.music.constants.SettingItemHeight
@@ -65,8 +70,9 @@ import com.rcmiku.music.constants.themeSeedColorKey
 import com.rcmiku.music.constants.unblockBaseUrlKey
 import com.rcmiku.music.constants.use40DpIconKey
 import com.rcmiku.music.data.DislikedTrackRepository
-import com.rcmiku.music.ui.components.Dialog
+import com.rcmiku.music.playback.AudioCache
 import com.rcmiku.music.ui.components.CacheManagementDialog
+import com.rcmiku.music.ui.components.Dialog
 import com.rcmiku.music.ui.components.SongQualityDialog
 import com.rcmiku.music.ui.components.ThemeSeedDialog
 import com.rcmiku.music.ui.components.UrlEditDialog
@@ -74,22 +80,17 @@ import com.rcmiku.music.ui.components.formatCacheSize
 import com.rcmiku.music.ui.glass.snowflakeGlass
 import com.rcmiku.music.ui.icons.AudioLines
 import com.rcmiku.music.ui.icons.Dns
-import com.rcmiku.music.ui.icons.Github
 import com.rcmiku.music.ui.icons.GraphicEq
 import com.rcmiku.music.ui.icons.Login
 import com.rcmiku.music.ui.icons.Logout
 import com.rcmiku.music.ui.icons.PlayPause
 import com.rcmiku.music.ui.icons.SkipNext
-import com.rcmiku.music.ui.icons.UserRound
-import com.rcmiku.music.ui.icons.VipUser
 import com.rcmiku.music.ui.navigation.Screen
 import com.rcmiku.music.ui.theme.AppThemeSeed
-import com.rcmiku.music.playback.AudioCache
 import com.rcmiku.music.utils.getItemShape
 import com.rcmiku.music.utils.rememberEnumPreference
 import com.rcmiku.music.utils.rememberPreference
 import com.rcmiku.ncmapi.api.player.SongLevel
-import com.rcmiku.ncmapi.utils.DebugLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -98,7 +99,6 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(navController: NavHostController) {
-    val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
@@ -119,17 +119,16 @@ fun SettingsScreen(navController: NavHostController) {
     var showThemeSeedDialog by remember { mutableStateOf(false) }
     var showUnblockUrlDialog by remember { mutableStateOf(false) }
     var showCacheDialog by remember { mutableStateOf(false) }
-    var showDislikeDialog by remember { mutableStateOf(false) }
+    var showLicenseDialog by remember { mutableStateOf(false) }
     var logout by rememberSaveable { mutableStateOf(false) }
     val dislikedTracks by remember { DislikedTrackRepository.observeTracks(context) }
         .collectAsState(initial = emptyList())
 
     val dynamicColorAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val appearanceTitle = "\u5916\u89c2\u8bbe\u7f6e"
     val appearanceSubtitle = when {
-        useDynamicThemeColor && dynamicColorAvailable -> "\u58c1\u7eb8\u52a8\u6001\u53d6\u8272"
-        useDynamicThemeColor -> "\u58c1\u7eb8\u52a8\u6001\u53d6\u8272 (\u5f53\u524d\u4e0d\u53ef\u7528)"
-        else -> "\u4e3b\u9898\u8272: ${themeSeed.label}"
+        useDynamicThemeColor && dynamicColorAvailable -> "壁纸动态取色"
+        useDynamicThemeColor -> "壁纸动态取色 (当前不可用)"
+        else -> "主题色: ${themeSeed.label}"
     }
 
     suspend fun refreshCacheSpace() {
@@ -142,18 +141,24 @@ fun SettingsScreen(navController: NavHostController) {
         refreshCacheSpace()
     }
 
-    val baseSettingItems = listOf(
+    val coreItems = listOf(
         SettingItemData(
             title = stringResource(R.string.appearance_studio),
-            subtitle = "自定义壁纸 · 磨砂/液态玻璃 · Android 16 实况灵动岛",
+            subtitle = "自定义壁纸 · 120Hz 预模糊玻璃 · 摄像头全局灵动岛",
             imageVector = GraphicEq,
             onClick = { navController.navigate(Screen.Appearance.route) }
         ),
         SettingItemData(
-            title = appearanceTitle,
+            title = "主题色配置",
             subtitle = appearanceSubtitle,
             imageVector = GraphicEq,
             onClick = { showThemeSeedDialog = true }
+        ),
+        SettingItemData(
+            title = "屏蔽歌曲管理",
+            subtitle = if (dislikedTracks.isEmpty()) "暂无已屏蔽曲目" else "已屏蔽 ${dislikedTracks.size} 首",
+            imageVector = Icons.Outlined.Close,
+            onClick = { navController.navigate(Screen.DislikedTracks.route) }
         ),
         SettingItemData(
             title = stringResource(if (ncmCookie.isNotEmpty()) R.string.logout else R.string.login),
@@ -165,19 +170,6 @@ fun SettingsScreen(navController: NavHostController) {
                     navController.navigate(Screen.Login.route)
                 }
             }
-        ),
-        SettingItemData(
-            title = stringResource(R.string.command_button),
-            subtitle = stringResource(R.string.command_button_subtitle),
-            imageVector = PlayPause,
-            trailingContent = {
-                Switch(
-                    checked = use40DpIcon,
-                    onCheckedChange = { use40DpIcon = it }
-                )
-                Spacer(Modifier.width(12.dp))
-            },
-            onClick = { use40DpIcon = !use40DpIcon }
         ),
         SettingItemData(
             title = stringResource(R.string.audio_quality),
@@ -205,6 +197,19 @@ fun SettingsScreen(navController: NavHostController) {
             },
         ),
         SettingItemData(
+            title = stringResource(R.string.command_button),
+            subtitle = stringResource(R.string.command_button_subtitle),
+            imageVector = PlayPause,
+            trailingContent = {
+                Switch(
+                    checked = use40DpIcon,
+                    onCheckedChange = { use40DpIcon = it }
+                )
+                Spacer(Modifier.width(12.dp))
+            },
+            onClick = { use40DpIcon = !use40DpIcon }
+        ),
+        SettingItemData(
             title = stringResource(R.string.auto_skip),
             imageVector = SkipNext,
             trailingContent = {
@@ -217,16 +222,6 @@ fun SettingsScreen(navController: NavHostController) {
             onClick = { autoSkipNextOnError = !autoSkipNextOnError }
         ),
         SettingItemData(
-            title = stringResource(R.string.dislike_blacklist),
-            subtitle = if (dislikedTracks.isEmpty()) {
-                stringResource(R.string.dislike_blacklist_empty)
-            } else {
-                stringResource(R.string.dislike_blacklist_count, dislikedTracks.size)
-            },
-            imageVector = Icons.Outlined.Close,
-            onClick = { showDislikeDialog = true }
-        ),
-        SettingItemData(
             title = stringResource(R.string.unblock_server),
             subtitle = unblockBaseUrl,
             imageVector = Dns,
@@ -234,46 +229,11 @@ fun SettingsScreen(navController: NavHostController) {
         )
     )
 
-    val settingsItems = listOf(
-        SettingItemData(
-            title = "kid-depress",
-            imageVector = UserRound,
-            onClick = { uriHandler.openUri("https://github.com/kid-depress") }
-        ),
-        SettingItemData(
-            title = stringResource(R.string.contact_author),
-            imageVector = VipUser,
-            onClick = { uriHandler.openUri("https://qm.qq.com/q/CNTuNPHdrc") }
-        ),
-        SettingItemData(
-            title = stringResource(R.string.source_code),
-            imageVector = Github,
-            onClick = { uriHandler.openUri("https://github.com/kid-depress/Mooic") }
-        ),
-        SettingItemData(
-            title = stringResource(R.string.export_debug_log),
-            imageVector = Dns,
-            onClick = {
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.debug_log_subject))
-                    putExtra(
-                        Intent.EXTRA_TEXT,
-                        DebugLog.export().ifBlank { context.getString(R.string.no_debug_log) }
-                    )
-                }
-                context.startActivity(Intent.createChooser(shareIntent, null))
-            }
-        )
-    )
-
     Scaffold(
-        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
-                    containerColor = androidx.compose.ui.graphics.Color.Transparent
-                ),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 title = { Text(stringResource(R.string.settings)) },
                 navigationIcon = {
                     IconButton(onClick = { navController.navigateUp() }) {
@@ -299,14 +259,13 @@ fun SettingsScreen(navController: NavHostController) {
                 )
             }
 
-            itemsIndexed(baseSettingItems) { index, item ->
+            itemsIndexed(coreItems) { index, item ->
                 val shape = getItemShape(
-                    prevItem = baseSettingItems.getOrNull(index - 1),
-                    nextItem = baseSettingItems.getOrNull(index + 1),
+                    prevItem = coreItems.getOrNull(index - 1),
+                    nextItem = coreItems.getOrNull(index + 1),
                     corner = SettingItemCorner,
                     subCorner = SettingItemSubCorner,
                 )
-
                 SettingCard(
                     title = item.title,
                     description = item.subtitle,
@@ -317,31 +276,66 @@ fun SettingsScreen(navController: NavHostController) {
                 )
             }
 
+            // Minimal, unobtrusive version footer; tap to view GPLv3 open-source notices.
             item {
-                Text(
-                    stringResource(R.string.about),
-                    modifier = Modifier.padding(12.dp),
-                    style = MaterialTheme.typography.titleSmall
-                )
-            }
-
-            itemsIndexed(settingsItems) { index, item ->
-                val shape = getItemShape(
-                    prevItem = settingsItems.getOrNull(index - 1),
-                    nextItem = settingsItems.getOrNull(index + 1),
-                    corner = SettingItemCorner,
-                    subCorner = SettingItemSubCorner,
-                )
-                SettingCard(
-                    title = item.title,
-                    description = item.subtitle,
-                    imageVector = item.imageVector,
-                    shape = shape,
-                    onClick = item.onClick,
-                    trailingContent = item.trailingContent,
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 24.dp, bottom = 16.dp)
+                        .navigationBarsPadding(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Snowflake v1.1.0",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .clickable { showLicenseDialog = true }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
             }
         }
+    }
+
+    if (showLicenseDialog) {
+        AlertDialog(
+            onDismissRequest = { showLicenseDialog = false },
+            title = { Text("开源许可") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Snowflake v1.1.0 遵循 GNU General Public License v3.0 (GPLv3)。",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "上游开源致谢：\n" +
+                            "• kid-depress/Mooic（基础工程与 :ncmapi 直连）\n" +
+                            "• XiaoMengXinX/NeteaseCloudMusic-Audio-Recognize-Reverse（GPLv3 · shazam_v2 AFP 算法参考）\n" +
+                            "• rcmiku/JetMelo、NeteaseCloudMusicApiEnhanced/api-enhanced\n" +
+                            "• Jetpack Compose、Media3、Ktor、Coil、Haze (Apache-2.0)、ZXing Core",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "本软件与网易云音乐及其关联公司无隶属关系，仅供个人学习交流。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLicenseDialog = false }) {
+                    Text(stringResource(R.string.done))
+                }
+            }
+        )
     }
 
     if (showQualityDialog) {
@@ -394,9 +388,7 @@ fun SettingsScreen(navController: NavHostController) {
                 ncmCookie = ""
                 logout = false
             },
-            onDismissRequest = {
-                logout = false
-            },
+            onDismissRequest = { logout = false },
             dialogTitle = stringResource(R.string.logout),
         )
     }
@@ -408,79 +400,6 @@ fun SettingsScreen(navController: NavHostController) {
             defaultUrl = "https://unm-server.focalors.ltd",
             onDismiss = { showUnblockUrlDialog = false },
             onConfirm = { unblockBaseUrl = it }
-        )
-    }
-
-    if (showDislikeDialog) {
-        AlertDialog(
-            onDismissRequest = { showDislikeDialog = false },
-            title = { Text(stringResource(R.string.dislike_blacklist)) },
-            text = {
-                if (dislikedTracks.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.dislike_blacklist_empty),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.heightIn(max = 360.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        itemsIndexed(dislikedTracks) { index, track ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = track.title,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = track.artist,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                TextButton(onClick = {
-                                    coroutineScope.launch {
-                                        DislikedTrackRepository.remove(context, track.songId)
-                                    }
-                                }) {
-                                    Text(stringResource(R.string.remove))
-                                }
-                            }
-                            if (index != dislikedTracks.lastIndex) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            dismissButton = {
-                if (dislikedTracks.isNotEmpty()) {
-                    TextButton(onClick = {
-                        coroutineScope.launch {
-                            DislikedTrackRepository.clear(context)
-                        }
-                    }) {
-                        Text(stringResource(R.string.clear_all))
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showDislikeDialog = false }) {
-                    Text(stringResource(R.string.done))
-                }
-            }
         )
     }
 }
@@ -496,7 +415,7 @@ fun SettingCard(
 ) {
     Card(
         shape = shape,
-        colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         modifier = Modifier.snowflakeGlass(shape = shape, borderWidth = 0.75.dp)
     ) {
         SettingItem(

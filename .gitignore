@@ -37,6 +37,8 @@ proguard-project.txt
 .kotlin/
 # Editor / local secrets
 .vscode/
+keystore/
 *.jks
 *.keystore
+/*.apk
 

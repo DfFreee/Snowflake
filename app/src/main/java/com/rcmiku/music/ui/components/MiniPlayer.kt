@@ -1,6 +1,6 @@
 package com.rcmiku.music.ui.components
 
-import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,19 +10,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,8 +42,7 @@ import com.rcmiku.music.ui.icons.PlayArrow
 @Composable
 fun MiniPlayer(
     mediaMetadata: MediaMetadata,
-    position: Long,
-    duration: Long,
+    progressProvider: () -> Float,
     modifier: Modifier = Modifier,
     imageModifier: Modifier = Modifier,
     onClick: () -> Unit = {},
@@ -50,11 +50,13 @@ fun MiniPlayer(
 ) {
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
-
     val showMiniPlayer = (playerState?.player?.mediaItemCount ?: 0) != 0
 
     if (showMiniPlayer) {
-        val pillShape = RoundedCornerShape(22.dp)
+        val pillShape = RoundedCornerShape(24.dp)
+        val progressColor = MaterialTheme.colorScheme.primary
+        val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+
         Box(
             modifier = modifier
                 .fillMaxWidth()
@@ -63,23 +65,11 @@ fun MiniPlayer(
                 .snowflakeGlass(shape = pillShape, opacityOverride = 0.34f)
                 .clickable { onClick() }
         ) {
-            LinearProgressIndicator(
-                progress = {
-                    if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
-                },
-                trackColor = Color.Transparent,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(2.5.dp)
-                    .align(Alignment.BottomCenter)
-                    .clip(RoundedCornerShape(50)),
-            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 6.dp, end = 6.dp),
+                    .padding(start = 8.dp, end = 6.dp, bottom = 3.dp),
             ) {
                 Box(Modifier.weight(1f)) {
                     MiniMediaInfo(
@@ -90,7 +80,6 @@ fun MiniPlayer(
                 }
 
                 IconButton(
-                    enabled = true,
                     onClick = {
                         if (playerState?.isPlaying == true) {
                             mediaController?.pause()
@@ -104,11 +93,33 @@ fun MiniPlayer(
                         contentDescription = null
                     )
                 }
-                IconButton(
-                    enabled = true,
-                    onClick = onQueueClick
-                ) {
+                IconButton(onClick = onQueueClick) {
                     Icon(imageVector = Icons.Filled.Menu, contentDescription = null)
+                }
+            }
+
+            // Custom rounded-cap progress track inset past capsule corners (no M3 stop dot!)
+            // Reads progressProvider exclusively inside Draw phase to eliminate recomposition.
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 24.dp, vertical = 2.dp)
+                    .height(2.5.dp)
+                    .clip(CircleShape)
+            ) {
+                val p = progressProvider().coerceIn(0f, 1f)
+                val cr = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(
+                    color = trackColor,
+                    cornerRadius = cr
+                )
+                if (p > 0f) {
+                    drawRoundRect(
+                        color = progressColor,
+                        size = Size(width = (size.width * p).coerceAtLeast(size.height), height = size.height),
+                        cornerRadius = cr
+                    )
                 }
             }
         }
@@ -125,21 +136,19 @@ fun MiniMediaInfo(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
     ) {
-        Box {
-            AsyncImage(
-                model = mediaMetadata.artworkUri,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = imageModifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(ThumbnailCornerRadius))
-            )
-        }
+        AsyncImage(
+            model = mediaMetadata.artworkUri,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = imageModifier
+                .size(46.dp)
+                .clip(RoundedCornerShape(ThumbnailCornerRadius))
+        )
 
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = 10.dp)
         ) {
             mediaMetadata.title?.let {
                 Text(
@@ -148,8 +157,7 @@ fun MiniMediaInfo(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.basicMarquee()
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             mediaMetadata.artist?.let {
@@ -158,8 +166,7 @@ fun MiniMediaInfo(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.basicMarquee()
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

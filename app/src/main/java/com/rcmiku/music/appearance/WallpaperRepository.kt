@@ -13,54 +13,128 @@ import java.io.FileOutputStream
 
 object WallpaperRepository {
     private const val WALLPAPER_DIR = "wallpaper"
+    private const val SOURCE_BG_NAME = "custom_bg_source.webp"
     private const val CUSTOM_BG_NAME = "custom_bg.webp"
-    private const val MAX_EDGE_PX = 2400
+    private const val BLURRED_BG_NAME = "custom_bg_blur.webp"
+    private const val MAX_SOURCE_EDGE_PX = 3000
+    private const val MAX_FINAL_EDGE_PX = 2400
+
+    fun sourceFile(context: Context): File =
+        File(File(context.filesDir, WALLPAPER_DIR), SOURCE_BG_NAME)
 
     fun wallpaperFile(context: Context): File =
         File(File(context.filesDir, WALLPAPER_DIR), CUSTOM_BG_NAME)
 
+    fun blurredFile(context: Context): File =
+        File(File(context.filesDir, WALLPAPER_DIR), BLURRED_BG_NAME)
+
+    fun hasSourceWallpaper(context: Context): Boolean = sourceFile(context).isFile
+
     /**
-     * Decodes a picked image URI safely (respecting EXIF orientation on API 28+),
-     * downscales so longest edge <= 2400px, saves to filesDir/wallpaper/custom_bg.webp,
-     * and computes luminance + dominant accent color.
+     * Step 1 of interactive cropping: safely decode picked image (respecting EXIF on API 28+),
+     * cap longest edge <= 3000px, and persist to custom_bg_source.webp.
      */
-    suspend fun saveCustomWallpaper(context: Context, sourceUri: Uri): Result<WallpaperAnalysis> =
+    suspend fun importSourceImage(context: Context, sourceUri: Uri): Result<File> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val bitmap = decodeScaledBitmap(context, sourceUri)
-                val analysis = sampleBitmap(bitmap)
-
-                val outFile = wallpaperFile(context)
-                outFile.parentFile?.mkdirs()
-                FileOutputStream(outFile).use { stream ->
-                    val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        Bitmap.CompressFormat.WEBP_LOSSY
-                    } else {
-                        @Suppress("DEPRECATION")
-                        Bitmap.CompressFormat.WEBP
-                    }
-                    check(bitmap.compress(format, 88, stream)) { "压缩保存壁纸失败" }
-                }
+                val bitmap = decodeScaledBitmap(context, sourceUri, MAX_SOURCE_EDGE_PX)
+                val outFile = sourceFile(context)
+                saveWebp(bitmap, outFile, quality = 92)
                 bitmap.recycle()
+                outFile
+            }
+        }
 
+    /**
+     * Step 2 of interactive cropping: crops custom_bg_source.webp using WallpaperCropMath,
+     * saves crisp custom_bg.webp + fast pre-blurred custom_bg_blur.webp, and updates metadata.
+     */
+    suspend fun applyCroppedWallpaper(
+        context: Context,
+        frameWidth: Float,
+        frameHeight: Float,
+        userZoom: Float,
+        offsetX: Float,
+        offsetY: Float,
+        blurRadiusDp: Float
+    ): Result<WallpaperAnalysis> = withContext(Dispatchers.IO) {
+        runCatching {
+            val src = sourceFile(context)
+            check(src.isFile) { "未找到源壁纸图片" }
+            val rawBitmap = BitmapFactory.decodeFile(src.absolutePath)
+                ?: error("无法解码源壁纸图片")
+
+            val cropRect = WallpaperCropMath.computeSourceCropRect(
+                imageWidth = rawBitmap.width,
+                imageHeight = rawBitmap.height,
+                frameWidth = frameWidth,
+                frameHeight = frameHeight,
+                userZoom = userZoom,
+                offsetX = offsetX,
+                offsetY = offsetY
+            )
+
+            val croppedRaw = Bitmap.createBitmap(
+                rawBitmap,
+                cropRect.left,
+                cropRect.top,
+                cropRect.width,
+                cropRect.height
+            )
+            if (croppedRaw !== rawBitmap) rawBitmap.recycle()
+
+            val finalBitmap = scaleDownIfNeeded(croppedRaw, MAX_FINAL_EDGE_PX)
+            if (finalBitmap !== croppedRaw) croppedRaw.recycle()
+
+            val analysis = sampleBitmap(finalBitmap)
+            saveWebp(finalBitmap, wallpaperFile(context), quality = 88)
+            generateAndSaveBlur(finalBitmap, blurRadiusDp, blurredFile(context))
+            finalBitmap.recycle()
+
+            val stamp = System.currentTimeMillis()
+            AppearanceRepository.update(context) { current ->
+                current.copy(
+                    backdropMode = BackdropMode.CUSTOM_IMAGE,
+                    hasCustomWallpaper = true,
+                    customWallpaperVersion = stamp,
+                    customBlurVersion = stamp,
+                    wallpaperLuminance = analysis.luminance,
+                    wallpaperDominantArgb = analysis.dominantArgb,
+                    wallpaperScale = 1.0f,
+                    wallpaperOffsetX = 0f,
+                    wallpaperOffsetY = 0f
+                )
+            }
+            analysis
+        }
+    }
+
+    /**
+     * Re-bakes the downsampled pre-blurred wallpaper when the user adjusts the blur slider.
+     */
+    suspend fun regeneratePreblurred(context: Context, blurRadiusDp: Float): Boolean =
+        withContext(Dispatchers.Default) {
+            val crisp = wallpaperFile(context)
+            if (!crisp.isFile) return@withContext false
+            val bmp = BitmapFactory.decodeFile(crisp.absolutePath) ?: return@withContext false
+            try {
+                generateAndSaveBlur(bmp, blurRadiusDp, blurredFile(context))
                 AppearanceRepository.update(context) { current ->
-                    current.copy(
-                        backdropMode = BackdropMode.CUSTOM_IMAGE,
-                        hasCustomWallpaper = true,
-                        customWallpaperVersion = System.currentTimeMillis(),
-                        wallpaperLuminance = analysis.luminance,
-                        wallpaperDominantArgb = analysis.dominantArgb
-                    )
+                    current.copy(customBlurVersion = System.currentTimeMillis())
                 }
-                analysis
+                true
+            } catch (_: Exception) {
+                false
+            } finally {
+                bmp.recycle()
             }
         }
 
     suspend fun clearCustomWallpaper(context: Context) = withContext(Dispatchers.IO) {
-        val file = wallpaperFile(context)
-        if (file.exists()) {
-            file.delete()
+        listOf(sourceFile(context), wallpaperFile(context), blurredFile(context)).forEach { f ->
+            if (f.exists()) f.delete()
         }
+        val stamp = System.currentTimeMillis()
         AppearanceRepository.update(context) { current ->
             current.copy(
                 backdropMode = if (current.backdropMode == BackdropMode.CUSTOM_IMAGE) {
@@ -69,9 +143,25 @@ object WallpaperRepository {
                     current.backdropMode
                 },
                 hasCustomWallpaper = false,
-                customWallpaperVersion = System.currentTimeMillis()
+                customWallpaperVersion = stamp,
+                customBlurVersion = stamp
             )
         }
+    }
+
+    private fun generateAndSaveBlur(source: Bitmap, blurRadiusDp: Float, outFile: File) {
+        val dims = PreblurredWallpaper.computeDownsampledSize(source.width, source.height, maxEdge = 420)
+        val downsampled = Bitmap.createScaledBitmap(source, dims.width, dims.height, true)
+        val pixels = IntArray(dims.width * dims.height)
+        downsampled.getPixels(pixels, 0, dims.width, 0, 0, dims.width, dims.height)
+        if (downsampled !== source) downsampled.recycle()
+
+        val radius = PreblurredWallpaper.radiusForDownsampled(blurRadiusDp)
+        val blurredPixels = PreblurredWallpaper.boxBlurArgb(pixels, dims.width, dims.height, radius, passes = 3)
+        val outBitmap = Bitmap.createBitmap(dims.width, dims.height, Bitmap.Config.ARGB_8888)
+        outBitmap.setPixels(blurredPixels, 0, dims.width, 0, 0, dims.width, dims.height)
+        saveWebp(outBitmap, outFile, quality = 86)
+        outBitmap.recycle()
     }
 
     fun sampleBitmap(bitmap: Bitmap): WallpaperAnalysis {
@@ -79,25 +169,46 @@ object WallpaperRepository {
         val scaled = Bitmap.createScaledBitmap(bitmap, sampleSize, sampleSize, true)
         val pixels = IntArray(sampleSize * sampleSize)
         scaled.getPixels(pixels, 0, sampleSize, 0, 0, sampleSize, sampleSize)
-        if (scaled !== bitmap) {
-            scaled.recycle()
-        }
+        if (scaled !== bitmap) scaled.recycle()
         return WallpaperReadability.analyzePixels(pixels)
     }
 
-    private fun decodeScaledBitmap(context: Context, uri: Uri): Bitmap {
+    private fun saveWebp(bitmap: Bitmap, outFile: File, quality: Int) {
+        outFile.parentFile?.mkdirs()
+        FileOutputStream(outFile).use { stream ->
+            val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
+            }
+            check(bitmap.compress(format, quality, stream)) { "压缩保存壁纸失败" }
+        }
+    }
+
+    private fun scaleDownIfNeeded(bitmap: Bitmap, maxEdge: Int): Bitmap {
+        val longest = maxOf(bitmap.width, bitmap.height)
+        if (longest <= maxEdge) return bitmap
+        val ratio = maxEdge.toFloat() / longest.toFloat()
+        return Bitmap.createScaledBitmap(
+            bitmap,
+            (bitmap.width * ratio).toInt().coerceAtLeast(1),
+            (bitmap.height * ratio).toInt().coerceAtLeast(1),
+            true
+        )
+    }
+
+    private fun decodeScaledBitmap(context: Context, uri: Uri, maxEdge: Int): Bitmap {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val source = ImageDecoder.createSource(context.contentResolver, uri)
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                val width = info.size.width
-                val height = info.size.height
-                val longest = maxOf(width, height)
-                if (longest > MAX_EDGE_PX) {
-                    val ratio = MAX_EDGE_PX.toFloat() / longest.toFloat()
+                val longest = maxOf(info.size.width, info.size.height)
+                if (longest > maxEdge) {
+                    val ratio = maxEdge.toFloat() / longest.toFloat()
                     decoder.setTargetSize(
-                        (width * ratio).toInt().coerceAtLeast(1),
-                        (height * ratio).toInt().coerceAtLeast(1)
+                        (info.size.width * ratio).toInt().coerceAtLeast(1),
+                        (info.size.height * ratio).toInt().coerceAtLeast(1)
                     )
                 }
             }
@@ -108,9 +219,7 @@ object WallpaperRepository {
             }
             var sample = 1
             val longest = maxOf(bounds.outWidth, bounds.outHeight)
-            while (longest / sample > MAX_EDGE_PX * 2) {
-                sample *= 2
-            }
+            while (longest / sample > maxEdge * 2) sample *= 2
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -118,21 +227,7 @@ object WallpaperRepository {
             val raw = context.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, opts)
             } ?: error("无法读取所选图片")
-
-            val rawLongest = maxOf(raw.width, raw.height)
-            if (rawLongest > MAX_EDGE_PX) {
-                val ratio = MAX_EDGE_PX.toFloat() / rawLongest.toFloat()
-                val resized = Bitmap.createScaledBitmap(
-                    raw,
-                    (raw.width * ratio).toInt().coerceAtLeast(1),
-                    (raw.height * ratio).toInt().coerceAtLeast(1),
-                    true
-                )
-                if (resized !== raw) raw.recycle()
-                resized
-            } else {
-                raw
-            }
+            scaleDownIfNeeded(raw, maxEdge).also { if (it !== raw) raw.recycle() }
         }
     }
 }

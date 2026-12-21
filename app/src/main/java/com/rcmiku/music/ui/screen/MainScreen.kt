@@ -5,7 +5,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -37,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -59,19 +57,17 @@ import com.rcmiku.music.appearance.AppearanceRepository
 import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.appearance.BackdropMode
 import com.rcmiku.music.appearance.WallpaperRepository
-import com.rcmiku.music.constants.BottomNavigationHeight
 import com.rcmiku.music.constants.MiniPlayerHeight
 import com.rcmiku.music.constants.currentPlayMediaIdKey
 import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.DislikedTrackRepository
+import com.rcmiku.music.island.GlobalDynamicIslandService
 import com.rcmiku.music.island.InAppIslandBus
 import com.rcmiku.music.island.InAppIslandEvent
-import com.rcmiku.music.island.LiveIslandNotificationController
 import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.recognize.RecognizeCaptureHub
-import com.rcmiku.music.recognize.RecognizeUiState
 import com.rcmiku.music.ui.components.InAppDynamicIsland
 import com.rcmiku.music.ui.components.tabs
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
@@ -101,6 +97,7 @@ fun MainScreen() {
     val showNavigationBar =
         currentDestination?.hierarchy?.any { tabs.any { tab -> it.route == tab.route } } == true
     val isOnRecognizeScreen = currentDestination?.route == Screen.Recognize.route
+    val isOnCropScreen = currentDestination?.route == Screen.WallpaperCrop.route
     val ncmCookie by rememberPreference(ncmCookieKey, "")
     var userId by rememberPreference(userIdKye, 0)
     val context = LocalContext.current
@@ -113,22 +110,31 @@ fun MainScreen() {
     val hazeState = remember { HazeState() }
 
     val playerState = LocalPlayerState.current
-    var position by rememberSaveable(playerState) {
-        mutableLongStateOf(playerState?.player?.currentPosition ?: 0)
+    // Stored in mutableLongStateOf and passed as lambdas to leaf Canvas nodes
+    // so progress ticks NEVER recompose MainScreen, backdrop, or lists!
+    val positionState = rememberSaveable(playerState) {
+        mutableLongStateOf(playerState?.player?.currentPosition ?: 0L)
     }
-    var duration by rememberSaveable(playerState) {
-        mutableLongStateOf(playerState?.player?.duration ?: 0)
+    val durationState = rememberSaveable(playerState) {
+        mutableLongStateOf(playerState?.player?.duration ?: 0L)
     }
     val isPlaying = playerState?.isPlaying == true
     val lifecycleOwner = LocalLifecycleOwner.current
-    val showMiniPlayer = (playerState?.player?.mediaItemCount ?: 0) != 0
+    val showMiniPlayer = !isOnCropScreen && ((playerState?.player?.mediaItemCount ?: 0) != 0)
     val currentMediaId = playerState?.currentMediaItem?.mediaId
     val currentArtworkUri = playerState?.mediaMetadata?.artworkUri?.toString()
     val currentTitle = playerState?.mediaMetadata?.title?.toString().orEmpty()
     val currentArtist = playerState?.mediaMetadata?.artist?.toString().orEmpty()
     var currentPlayMediaId by rememberPreference(currentPlayMediaIdKey, 0)
 
-    // Sample album artwork dominant accent color asynchronously when playing
+    // Keep global camera-cutout Dynamic Island service synced with user setting & permission
+    LaunchedEffect(appearance.globalIslandEnabled) {
+        GlobalDynamicIslandService.syncRunning(context, appearance.globalIslandEnabled)
+    }
+    val globalIslandActive = appearance.globalIslandEnabled &&
+        GlobalDynamicIslandService.canDrawOverlays(context)
+
+    // Sample album artwork dominant accent color asynchronously when track changes
     var artworkAccentColor by remember {
         mutableStateOf(Color(AppearanceSettings.DEFAULT_DOMINANT_ARGB))
     }
@@ -146,8 +152,7 @@ fun MainScreen() {
                         .build()
                     val result = loader.execute(request)
                     if (result is SuccessResult) {
-                        val bmp = result.image.toBitmap()
-                        WallpaperRepository.sampleBitmap(bmp).dominantArgb
+                        WallpaperRepository.sampleBitmap(result.image.toBitmap()).dominantArgb
                     } else null
                 }.getOrNull()
             }
@@ -157,7 +162,7 @@ fun MainScreen() {
         }
     }
 
-    // Bridge dislike & message events into the unified In-App Liquid Glass Dynamic Island
+    // Bridge dislike & message events into the in-app Dynamic Island capsule
     LaunchedEffect(Unit) {
         launch {
             DislikeFeedbackBus.events.collect { event ->
@@ -177,11 +182,10 @@ fun MainScreen() {
         }
     }
 
-    // Emit track change capsule subtly (skip first empty mount)
     var lastAnnouncedMediaId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(currentMediaId, currentTitle) {
         if (currentMediaId != null && currentMediaId != lastAnnouncedMediaId) {
-            if (lastAnnouncedMediaId != null && currentTitle.isNotBlank()) {
+            if (lastAnnouncedMediaId != null && currentTitle.isNotBlank() && !globalIslandActive) {
                 InAppIslandBus.emit(
                     InAppIslandEvent.TrackChanged(
                         title = currentTitle,
@@ -194,7 +198,6 @@ fun MainScreen() {
         }
     }
 
-    // Emit Intelligence Mode toggle capsule
     var lastIntelState by remember { mutableStateOf(false) }
     LaunchedEffect(isIntelligenceMode) {
         if (isIntelligenceMode != lastIntelState) {
@@ -203,62 +206,24 @@ fun MainScreen() {
         }
     }
 
-    // Drive Android 16 promoted Live Updates companion notification
-    LaunchedEffect(recognizeState, appearance.liveIslandEnabled) {
-        val listening = recognizeState as? RecognizeUiState.Listening
-        if (listening != null) {
-            LiveIslandNotificationController.updateRecognizing(
-                context = context,
-                enabled = appearance.liveIslandEnabled,
-                elapsedSeconds = listening.elapsedSeconds
-            )
-        } else if (!isPlaying) {
-            LiveIslandNotificationController.dismiss(context)
-        }
-    }
-
-    LaunchedEffect(playerState, isPlaying, lifecycleOwner, appearance.liveIslandEnabled, currentTitle) {
+    // High-efficiency progress poller updating state objects without triggering MainScreen recomposition
+    LaunchedEffect(playerState, isPlaying, lifecycleOwner) {
         val player = playerState?.player ?: return@LaunchedEffect
-        position = player.currentPosition
-        duration = player.duration
-        if (recognizeState !is RecognizeUiState.Listening) {
-            LiveIslandNotificationController.updatePlayback(
-                context = context,
-                enabled = appearance.liveIslandEnabled,
-                isPlaying = isPlaying,
-                title = currentTitle,
-                artist = currentArtist,
-                positionMs = position,
-                durationMs = duration,
-                accentColorArgb = artworkAccentColor.toArgb(),
-                force = true
-            )
-        }
+        positionState.longValue = player.currentPosition
+        durationState.longValue = player.duration
         if (!isPlaying) return@LaunchedEffect
 
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
-                position = player.currentPosition
-                duration = player.duration
-                if (recognizeState !is RecognizeUiState.Listening) {
-                    LiveIslandNotificationController.updatePlayback(
-                        context = context,
-                        enabled = appearance.liveIslandEnabled,
-                        isPlaying = true,
-                        title = currentTitle,
-                        artist = currentArtist,
-                        positionMs = position,
-                        durationMs = duration,
-                        accentColorArgb = artworkAccentColor.toArgb()
-                    )
-                }
-                delay(1000)
+                positionState.longValue = player.currentPosition
+                durationState.longValue = player.duration
+                delay(500L)
             }
         }
     }
 
     LaunchedEffect(currentMediaId) {
-        position = 0L
+        positionState.longValue = 0L
         currentMediaId?.toLongOrNull()?.let {
             currentPlayMediaId = it
         }
@@ -288,7 +253,7 @@ fun MainScreen() {
             LocalArtworkAccentColor provides artworkAccentColor
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Global backdrop source blurred by every floating glass surface
+                // Full-bleed edge-to-edge backdrop behind status bar & bottom gesture pill
                 SnowflakeBackdropLayer(
                     settings = appearance,
                     hazeState = hazeState,
@@ -300,7 +265,7 @@ fun MainScreen() {
                     containerColor = Color.Transparent,
                     bottomBar = {
                         AnimatedVisibility(
-                            visible = showNavigationBar && !showPlayer,
+                            visible = showNavigationBar && !showPlayer && !isOnCropScreen,
                             enter = expandVertically(),
                             exit = shrinkVertically()
                         ) {
@@ -358,40 +323,39 @@ fun MainScreen() {
                         }
                     },
                     content = { padding ->
-                        var bottomPadding = if (!showPlayer) {
-                            padding.calculateBottomPadding()
-                        } else {
-                            0.dp
+                        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        val bottomPadding = when {
+                            showPlayer || isOnCropScreen -> 0.dp
+                            showNavigationBar -> padding.calculateBottomPadding()
+                            showMiniPlayer -> navBarBottom + 8.dp
+                            else -> navBarBottom
                         }
 
-                        if (!showPlayer && !showNavigationBar && showMiniPlayer) {
-                            bottomPadding =
-                                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                        }
-
-                        Box(
-                            contentAlignment = Alignment.BottomCenter,
-                            modifier = Modifier
-                                .zIndex(1f)
-                                .fillMaxSize()
-                        ) {
+                        if (!isOnCropScreen) {
                             Box(
+                                contentAlignment = Alignment.BottomCenter,
                                 modifier = Modifier
-                                    .defaultMinSize(minHeight = MiniPlayerHeight)
-                                    .windowInsetsPadding(WindowInsets(bottom = bottomPadding)),
+                                    .zIndex(1f)
+                                    .fillMaxSize()
                             ) {
-                                playerState?.mediaMetadata?.let {
-                                    PlayerTransform(
-                                        mediaMetadata = it,
-                                        position = position,
-                                        duration = duration,
-                                        onBackPressed = { showPlayer = false },
-                                        onClick = { showPlayer = true },
-                                        onPositionUpdate = { updatePosition ->
-                                            position = updatePosition
-                                        },
-                                        navController = navController
-                                    )
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = MiniPlayerHeight)
+                                        .windowInsetsPadding(WindowInsets(bottom = bottomPadding)),
+                                ) {
+                                    playerState?.mediaMetadata?.let {
+                                        PlayerTransform(
+                                            mediaMetadata = it,
+                                            positionProvider = { positionState.longValue },
+                                            durationProvider = { durationState.longValue },
+                                            onBackPressed = { showPlayer = false },
+                                            onClick = { showPlayer = true },
+                                            onPositionUpdate = { updatePosition ->
+                                                positionState.longValue = updatePosition
+                                            },
+                                            navController = navController
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -404,16 +368,18 @@ fun MainScreen() {
                     }
                 )
 
-                // In-app Liquid Glass Dynamic Island capsule at top safe area
-                InAppDynamicIsland(
-                    recognizeState = recognizeState,
-                    isOnRecognizeScreen = isOnRecognizeScreen,
-                    onOpenRecognize = { navController.navigate(Screen.Recognize.route) },
-                    onUndoDislike = { songId ->
-                        scope.launch { DislikedTrackRepository.remove(context, songId) }
-                    },
-                    modifier = Modifier.zIndex(10f)
-                )
+                // Hide in-app capsule when rootless camera-cutout global island is active to prevent double stacking
+                if (!globalIslandActive && !isOnCropScreen) {
+                    InAppDynamicIsland(
+                        recognizeState = recognizeState,
+                        isOnRecognizeScreen = isOnRecognizeScreen,
+                        onOpenRecognize = { navController.navigate(Screen.Recognize.route) },
+                        onUndoDislike = { songId ->
+                            scope.launch { DislikedTrackRepository.remove(context, songId) }
+                        },
+                        modifier = Modifier.zIndex(10f)
+                    )
+                }
             }
         }
     }

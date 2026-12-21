@@ -1,6 +1,7 @@
 package com.rcmiku.music.ui.screen
 
-import android.os.Build
+import android.content.Intent
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,10 +44,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,23 +59,27 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.navigation.NavHostController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
 import com.rcmiku.music.appearance.AppearanceRepository
 import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.appearance.BackdropMode
+import com.rcmiku.music.appearance.GlassRenderMode
 import com.rcmiku.music.appearance.GlassStyle
 import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.appearance.WallpaperRepository
-import com.rcmiku.music.island.LiveIslandNotificationController
+import com.rcmiku.music.island.GlobalDynamicIslandService
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
 import com.rcmiku.music.ui.glass.LocalHazeState
 import com.rcmiku.music.ui.glass.SnowflakeBackdropLayer
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.icons.GraphicEq
+import com.rcmiku.music.ui.navigation.Screen
 import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -86,17 +95,40 @@ fun AppearanceSettingsScreen(
     val artworkUri = playerState?.mediaMetadata?.artworkUri?.toString()
     val accentColor = LocalArtworkAccentColor.current
     val isDark = isSystemInDarkTheme()
-    val isAndroid16 = LiveIslandNotificationController.isAndroid16Supported()
-    val canPromote = if (isAndroid16) LiveIslandNotificationController.canPostPromoted(context) else false
+    val hasSource = remember(settings.customWallpaperVersion) {
+        WallpaperRepository.hasSourceWallpaper(context)
+    }
+    var canOverlay by remember { mutableStateOf(GlobalDynamicIslandService.canDrawOverlays(context)) }
+
+    // Refresh overlay permission whenever user returns from system settings
+    val overlaySettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        canOverlay = GlobalDynamicIslandService.canDrawOverlays(context)
+        if (canOverlay && settings.globalIslandEnabled) {
+            GlobalDynamicIslandService.syncRunning(context, true)
+        }
+    }
+
+    // Debounced offline pre-blur regeneration when blur radius changes
+    var pendingBlurDp by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(pendingBlurDp) {
+        val target = pendingBlurDp ?: return@LaunchedEffect
+        delay(280L)
+        if (settings.hasCustomWallpaper) {
+            WallpaperRepository.regeneratePreblurred(context, target)
+        }
+        pendingBlurDp = null
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                WallpaperRepository.saveCustomWallpaper(context, uri)
+                WallpaperRepository.importSourceImage(context, uri)
                     .onSuccess {
-                        Toast.makeText(context, "已应用自定义背景图", Toast.LENGTH_SHORT).show()
+                        navController.navigate(Screen.WallpaperCrop.route)
                     }
                     .onFailure { err ->
                         Toast.makeText(context, "读取图片失败：${err.message}", Toast.LENGTH_SHORT).show()
@@ -123,6 +155,12 @@ fun AppearanceSettingsScreen(
                     IconButton(onClick = {
                         scope.launch {
                             AppearanceRepository.resetVisualDefaults(context)
+                            if (settings.hasCustomWallpaper) {
+                                WallpaperRepository.regeneratePreblurred(
+                                    context,
+                                    AppearanceSettings.DEFAULT_BLUR_RADIUS_DP
+                                )
+                            }
                             Toast.makeText(context, "已恢复推荐视觉参数", Toast.LENGTH_SHORT).show()
                         }
                     }) {
@@ -148,7 +186,7 @@ fun AppearanceSettingsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(176.dp)
+                        .height(172.dp)
                         .clip(RoundedCornerShape(24.dp))
                 ) {
                     SnowflakeBackdropLayer(
@@ -173,7 +211,7 @@ fun AppearanceSettingsScreen(
                                 opacityOverride = (settings.glassOpacity + 0.08f).coerceAtMost(0.75f)
                             ) {
                                 Text(
-                                    text = "Snowflake · ${settings.glassStyle.label}",
+                                    text = "${settings.glassRenderMode.label} · ${settings.glassStyle.label}",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
@@ -217,7 +255,7 @@ fun AppearanceSettingsScreen(
                 }
             }
 
-            // Backdrop mode card
+            // Backdrop mode + interactive cropper entry
             item {
                 SnowflakeGlassSurface(
                     shape = RoundedCornerShape(22.dp),
@@ -252,7 +290,7 @@ fun AppearanceSettingsScreen(
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
                                 onClick = {
@@ -262,7 +300,14 @@ fun AppearanceSettingsScreen(
                                 },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text(if (settings.hasCustomWallpaper) "更换背景图片" else "选择背景图片")
+                                Text(if (settings.hasCustomWallpaper) "更换图片" else "选择背景图片")
+                            }
+                            if (hasSource) {
+                                FilledTonalButton(
+                                    onClick = { navController.navigate(Screen.WallpaperCrop.route) }
+                                ) {
+                                    Text("重新裁剪")
+                                }
                             }
                             if (settings.hasCustomWallpaper) {
                                 OutlinedButton(
@@ -275,55 +320,17 @@ fun AppearanceSettingsScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Delete,
-                                        contentDescription = null,
+                                        contentDescription = "清除",
                                         modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("清除")
                                 }
                             }
-                        }
-
-                        if (settings.hasCustomWallpaper && settings.backdropMode == BackdropMode.CUSTOM_IMAGE) {
-                            LabeledSlider(
-                                label = "缩放比例",
-                                valueLabel = String.format("%.2fx", settings.wallpaperScale),
-                                value = settings.wallpaperScale,
-                                range = AppearanceSettings.MIN_WALLPAPER_SCALE..AppearanceSettings.MAX_WALLPAPER_SCALE,
-                                onValueChange = { v ->
-                                    scope.launch {
-                                        AppearanceRepository.update(context) { it.copy(wallpaperScale = v) }
-                                    }
-                                }
-                            )
-                            LabeledSlider(
-                                label = "水平焦点",
-                                valueLabel = "${(settings.wallpaperOffsetX * 100).roundToInt()}%",
-                                value = settings.wallpaperOffsetX,
-                                range = -1f..1f,
-                                onValueChange = { v ->
-                                    scope.launch {
-                                        AppearanceRepository.update(context) { it.copy(wallpaperOffsetX = v) }
-                                    }
-                                }
-                            )
-                            LabeledSlider(
-                                label = "垂直焦点",
-                                valueLabel = "${(settings.wallpaperOffsetY * 100).roundToInt()}%",
-                                value = settings.wallpaperOffsetY,
-                                range = -1f..1f,
-                                onValueChange = { v ->
-                                    scope.launch {
-                                        AppearanceRepository.update(context) { it.copy(wallpaperOffsetY = v) }
-                                    }
-                                }
-                            )
                         }
                     }
                 }
             }
 
-            // Glass style & parameters card
+            // Glass render mode + style + blur sliders
             item {
                 SnowflakeGlassSurface(
                     shape = RoundedCornerShape(22.dp),
@@ -333,6 +340,36 @@ fun AppearanceSettingsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        Text(
+                            text = "渲染引擎（120Hz 性能优化）",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        val renderModes = GlassRenderMode.entries
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            renderModes.forEachIndexed { index, mode ->
+                                SegmentedButton(
+                                    selected = settings.glassRenderMode == mode,
+                                    onClick = {
+                                        scope.launch {
+                                            AppearanceRepository.update(context) {
+                                                it.copy(glassRenderMode = mode)
+                                            }
+                                        }
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(index, renderModes.size),
+                                    label = { Text(mode.label, maxLines = 1) }
+                                )
+                            }
+                        }
+                        if (settings.glassRenderMode == GlassRenderMode.REALTIME_HAZE) {
+                            Text(
+                                text = "提示：旗舰实时模糊会占用较多 GPU 带宽，中端机建议关闭以保持 120Hz 丝滑。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
                         Text(
                             text = "玻璃材质",
                             style = MaterialTheme.typography.titleSmall,
@@ -362,6 +399,7 @@ fun AppearanceSettingsScreen(
                             value = settings.blurRadiusDp,
                             range = AppearanceSettings.MIN_BLUR_DP..AppearanceSettings.MAX_BLUR_DP,
                             onValueChange = { v ->
+                                pendingBlurDp = v
                                 scope.launch {
                                     AppearanceRepository.update(context) { it.copy(blurRadiusDp = v) }
                                 }
@@ -454,7 +492,7 @@ fun AppearanceSettingsScreen(
                 }
             }
 
-            // Android 16 Live Island card
+            // Camera-cutout Global Dynamic Island config card
             item {
                 SnowflakeGlassSurface(
                     shape = RoundedCornerShape(22.dp),
@@ -471,41 +509,117 @@ fun AppearanceSettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Android 16 实况灵动岛",
+                                    text = "全局灵动岛（贴合摄像头）",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = if (isAndroid16) {
-                                        if (canPromote) "已获得系统实况通知晋升权限" else "需要开启系统「实况通知 / 实时更新」权限"
+                                    text = if (canOverlay) {
+                                        "悬浮窗已授权 · 轻点展开控制，横屏自动隐藏"
                                     } else {
-                                        "当前系统低于 Android 16，仅启用 App 内灵动胶囊"
+                                        "需授权「显示在其他应用上层」以贴合中置挖孔"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Switch(
-                                checked = settings.liveIslandEnabled,
+                                checked = settings.globalIslandEnabled,
                                 onCheckedChange = { checked ->
                                     scope.launch {
                                         AppearanceRepository.update(context) {
-                                            it.copy(liveIslandEnabled = checked)
+                                            it.copy(globalIslandEnabled = checked)
                                         }
-                                        if (!checked) {
-                                            LiveIslandNotificationController.dismiss(context)
-                                        }
+                                        GlobalDynamicIslandService.syncRunning(context, checked)
                                     }
                                 }
                             )
                         }
 
-                        if (isAndroid16 && !canPromote) {
+                        if (!canOverlay) {
                             FilledTonalButton(
-                                onClick = { LiveIslandNotificationController.openPromotionSettings(context) },
+                                onClick = {
+                                    val intent = Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        "package:${context.packageName}".toUri()
+                                    )
+                                    overlaySettingsLauncher.launch(intent)
+                                },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("前往系统开启实况通知")
+                                Text("前往授权悬浮窗权限")
+                            }
+                        }
+
+                        if (settings.globalIslandEnabled) {
+                            LabeledSlider(
+                                label = "水平偏移 X",
+                                valueLabel = "${settings.islandOffsetXdp.roundToInt()} dp",
+                                value = settings.islandOffsetXdp,
+                                range = AppearanceSettings.MIN_ISLAND_OFFSET_X..AppearanceSettings.MAX_ISLAND_OFFSET_X,
+                                onValueChange = { v ->
+                                    scope.launch {
+                                        AppearanceRepository.update(context) { it.copy(islandOffsetXdp = v) }
+                                    }
+                                }
+                            )
+                            LabeledSlider(
+                                label = "垂直偏移 Y",
+                                valueLabel = "${settings.islandOffsetYdp.roundToInt()} dp",
+                                value = settings.islandOffsetYdp,
+                                range = AppearanceSettings.MIN_ISLAND_OFFSET_Y..AppearanceSettings.MAX_ISLAND_OFFSET_Y,
+                                onValueChange = { v ->
+                                    scope.launch {
+                                        AppearanceRepository.update(context) { it.copy(islandOffsetYdp = v) }
+                                    }
+                                }
+                            )
+                            LabeledSlider(
+                                label = "迷你胶囊宽度",
+                                valueLabel = "${settings.islandWidthDp.roundToInt()} dp",
+                                value = settings.islandWidthDp,
+                                range = AppearanceSettings.MIN_ISLAND_WIDTH_DP..AppearanceSettings.MAX_ISLAND_WIDTH_DP,
+                                onValueChange = { v ->
+                                    scope.launch {
+                                        AppearanceRepository.update(context) { it.copy(islandWidthDp = v) }
+                                    }
+                                }
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("横屏看视频/游戏自动隐藏", style = MaterialTheme.typography.bodyMedium)
+                                Switch(
+                                    checked = settings.islandHideInLandscape,
+                                    onCheckedChange = { checked ->
+                                        scope.launch {
+                                            AppearanceRepository.update(context) {
+                                                it.copy(islandHideInLandscape = checked)
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("暂停 15 秒后自动隐藏", style = MaterialTheme.typography.bodyMedium)
+                                Switch(
+                                    checked = settings.islandAutoHideOnPause,
+                                    onCheckedChange = { checked ->
+                                        scope.launch {
+                                            AppearanceRepository.update(context) {
+                                                it.copy(islandAutoHideOnPause = checked)
+                                            }
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
@@ -513,7 +627,11 @@ fun AppearanceSettingsScreen(
             }
 
             item {
-                Spacer(Modifier.height(24.dp))
+                Spacer(
+                    Modifier
+                        .height(20.dp)
+                        .navigationBarsPadding()
+                )
             }
         }
     }
