@@ -19,10 +19,10 @@ val SettingItemHeight = 64.dp
 val SettingItemCorner = 16.dp
 val SettingItemSubCorner = 4.dp
 
-const val DURATION = 600
-const val DURATION_ENTER = 400
-const val DURATION_EXIT = 200
-const val DURATION_EXIT_SHORT = 100
+const val DURATION = 260
+const val DURATION_ENTER = 190
+const val DURATION_EXIT = 130
+const val DURATION_EXIT_SHORT = 65
 
 private val emphasizedPath = Path().apply {
     moveTo(0f, 0f)

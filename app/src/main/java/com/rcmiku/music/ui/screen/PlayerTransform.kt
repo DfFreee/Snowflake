@@ -37,7 +37,7 @@ val AlbumArtBoundsTransform = BoundsTransform { _, _ ->
 }
 
 fun <T> tweenEnter(
-    delayMillis: Int = DURATION_EXIT,
+    delayMillis: Int = 0,
     durationMillis: Int = DURATION_ENTER
 ) = tween<T>(
     delayMillis = delayMillis,
@@ -76,7 +76,7 @@ fun PlayerTransform(
     SharedTransitionLayout {
         AnimatedContent(targetState = show, transitionSpec = {
             fadeIn(
-                tweenEnter(delayMillis = DURATION_EXIT_SHORT)
+                tweenEnter(delayMillis = 0)
             ) togetherWith fadeOut(
                 tweenExit(durationMillis = DURATION_EXIT_SHORT)
             )
@@ -103,7 +103,7 @@ fun PlayerTransform(
                             animatedVisibilityScope = this,
                             placeHolderSize = SharedTransitionScope.PlaceHolderSize.animatedSize,
                             boundsTransform = AlbumArtBoundsTransform,
-                            enter = fadeIn(tweenEnter(delayMillis = DURATION_EXIT_SHORT)),
+                            enter = fadeIn(tweenEnter(delayMillis = 0)),
                             exit = fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
                         ),
                         onBackPressed = {
@@ -134,7 +134,7 @@ fun PlayerTransform(
                             animatedVisibilityScope = this,
                             placeHolderSize = SharedTransitionScope.PlaceHolderSize.animatedSize,
                             boundsTransform = AlbumArtBoundsTransform,
-                            enter = fadeIn(tweenEnter(delayMillis = DURATION_EXIT_SHORT)),
+                            enter = fadeIn(tweenEnter(delayMillis = 0)),
                             exit = fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
                         ),
                         onBackPressed = { show = FULL_PLAYER },
@@ -160,7 +160,7 @@ fun PlayerTransform(
                             animatedVisibilityScope = this,
                             placeHolderSize = SharedTransitionScope.PlaceHolderSize.animatedSize,
                             boundsTransform = AlbumArtBoundsTransform,
-                            enter = fadeIn(tweenEnter(delayMillis = DURATION_EXIT_SHORT)),
+                            enter = fadeIn(tweenEnter(delayMillis = 0)),
                             exit = fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
                         ),
                         onBackPressed = { show = FULL_PLAYER },
@@ -199,7 +199,7 @@ fun PlayerTransform(
                             animatedVisibilityScope = this,
                             placeHolderSize = SharedTransitionScope.PlaceHolderSize.contentSize,
                             boundsTransform = AlbumArtBoundsTransform,
-                            enter = fadeIn(tweenEnter(delayMillis = DURATION_EXIT)),
+                            enter = fadeIn(tweenEnter(delayMillis = 0)),
                             exit = fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
                         ),
                     )

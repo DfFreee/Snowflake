@@ -45,6 +45,7 @@ import com.rcmiku.music.R
 import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.ui.components.TopBar
 import com.rcmiku.music.ui.icons.Favorite
+import com.rcmiku.music.ui.icons.HeartBroken
 import com.rcmiku.music.ui.icons.LibraryMusic
 import com.rcmiku.music.ui.icons.Login
 import com.rcmiku.music.ui.icons.VipFill
@@ -304,7 +305,7 @@ private fun DislikedEntryCard(onClick: () -> Unit) {
                 contentAlignment = Alignment.Center
             ) {
                 androidx.compose.material3.Icon(
-                    imageVector = Icons.Outlined.Close,
+                    imageVector = HeartBroken,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.size(22.dp)

@@ -85,6 +85,7 @@ import com.rcmiku.music.ui.icons.Login
 import com.rcmiku.music.ui.icons.Logout
 import com.rcmiku.music.ui.icons.PlayPause
 import com.rcmiku.music.ui.icons.SkipNext
+import com.rcmiku.music.ui.icons.HeartBroken
 import com.rcmiku.music.ui.navigation.Screen
 import com.rcmiku.music.ui.theme.AppThemeSeed
 import com.rcmiku.music.utils.getItemShape
@@ -157,7 +158,7 @@ fun SettingsScreen(navController: NavHostController) {
         SettingItemData(
             title = "屏蔽歌曲管理",
             subtitle = if (dislikedTracks.isEmpty()) "暂无已屏蔽曲目" else "已屏蔽 ${dislikedTracks.size} 首",
-            imageVector = Icons.Outlined.Close,
+            imageVector = HeartBroken,
             onClick = { navController.navigate(Screen.DislikedTracks.route) }
         ),
         SettingItemData(

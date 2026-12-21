@@ -81,6 +81,7 @@ import com.rcmiku.music.ui.icons.Artist
 import com.rcmiku.music.ui.icons.ChevronDown
 import com.rcmiku.music.ui.icons.Favorite
 import com.rcmiku.music.ui.icons.FavoriteFill
+import com.rcmiku.music.ui.icons.HeartBroken
 import com.rcmiku.music.ui.icons.PauseFill
 import com.rcmiku.music.ui.icons.Repeat
 import com.rcmiku.music.ui.icons.RepeatOne
@@ -329,7 +330,7 @@ fun Player(
                                 }
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Close,
+                                    imageVector = HeartBroken,
                                     contentDescription = stringResource(R.string.dislike)
                                 )
                             }

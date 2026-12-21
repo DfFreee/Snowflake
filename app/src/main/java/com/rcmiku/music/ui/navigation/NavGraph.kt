@@ -2,6 +2,11 @@ package com.rcmiku.music.ui.navigation
 
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -10,6 +15,8 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import com.rcmiku.music.constants.EmphasizedAccelerateEasing
+import com.rcmiku.music.constants.EmphasizedDecelerateEasing
 import com.rcmiku.music.constants.MiniPlayerHeight
 import com.rcmiku.music.ui.screen.AlbumScreen
 import com.rcmiku.music.ui.screen.AlbumSublistScreen
@@ -47,6 +54,38 @@ fun NavGraph(
             NavHost(
                 navController = navController,
                 startDestination = Screen.Home.route,
+                enterTransition = {
+                    slideInHorizontally(
+                        animationSpec = tween(durationMillis = 220, easing = EmphasizedDecelerateEasing),
+                        initialOffsetX = { (it * 0.08f).toInt() }
+                    ) + fadeIn(
+                        animationSpec = tween(durationMillis = 220, easing = EmphasizedDecelerateEasing)
+                    )
+                },
+                exitTransition = {
+                    slideOutHorizontally(
+                        animationSpec = tween(durationMillis = 200, easing = EmphasizedAccelerateEasing),
+                        targetOffsetX = { -(it * 0.04f).toInt() }
+                    ) + fadeOut(
+                        animationSpec = tween(durationMillis = 160, easing = EmphasizedAccelerateEasing)
+                    )
+                },
+                popEnterTransition = {
+                    slideInHorizontally(
+                        animationSpec = tween(durationMillis = 220, easing = EmphasizedDecelerateEasing),
+                        initialOffsetX = { -(it * 0.04f).toInt() }
+                    ) + fadeIn(
+                        animationSpec = tween(durationMillis = 220, easing = EmphasizedDecelerateEasing)
+                    )
+                },
+                popExitTransition = {
+                    slideOutHorizontally(
+                        animationSpec = tween(durationMillis = 200, easing = EmphasizedAccelerateEasing),
+                        targetOffsetX = { (it * 0.08f).toInt() }
+                    ) + fadeOut(
+                        animationSpec = tween(durationMillis = 160, easing = EmphasizedAccelerateEasing)
+                    )
+                }
             ) {
             composable(Screen.Home.route) {
                 HomeScreen(

@@ -3,6 +3,7 @@ package com.rcmiku.music.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -42,12 +43,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.rcmiku.music.constants.EmphasizedAccelerateEasing
 import com.rcmiku.music.island.InAppIslandBus
 import com.rcmiku.music.island.InAppIslandEvent
 import com.rcmiku.music.recognize.RecognizeUiState
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.GraphicEq
+import com.rcmiku.music.ui.icons.HeartBroken
 import kotlinx.coroutines.delay
 
 /**
@@ -103,18 +106,27 @@ fun InAppDynamicIsland(
     ) {
         AnimatedVisibility(
             visible = showCapsule,
-            enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+            enter = fadeIn(tween(durationMillis = 160)) +
                 slideInVertically(
                     initialOffsetY = { -it },
                     animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMediumLow
+                        dampingRatio = 0.82f,
+                        stiffness = 950f
                     )
                 ) +
-                scaleIn(initialScale = 0.85f),
-            exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-                slideOutVertically(targetOffsetY = { -it }) +
-                scaleOut(targetScale = 0.88f)
+                scaleIn(
+                    initialScale = 0.90f,
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 950f)
+                ),
+            exit = fadeOut(tween(durationMillis = 140, easing = EmphasizedAccelerateEasing)) +
+                slideOutVertically(
+                    targetOffsetY = { -it },
+                    animationSpec = tween(durationMillis = 150, easing = EmphasizedAccelerateEasing)
+                ) +
+                scaleOut(
+                    targetScale = 0.92f,
+                    animationSpec = tween(durationMillis = 150, easing = EmphasizedAccelerateEasing)
+                )
         ) {
             val event = activeEvent
             val onCapsuleClick: () -> Unit = {
@@ -142,7 +154,7 @@ fun InAppDynamicIsland(
                     when {
                         event is InAppIslandEvent.DislikedUndo -> {
                             Icon(
-                                imageVector = Icons.Outlined.Close,
+                                imageVector = HeartBroken,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(18.dp)

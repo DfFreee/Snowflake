@@ -1,13 +1,22 @@
 package com.rcmiku.music.playback
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -90,6 +99,38 @@ class PlaybackService : MediaSessionService() {
     private val audioQuality by enumPreference(this, audioQualityKey, SongLevel.STANDARD)
     private var scrobbleJob: Job? = null
     private var scrobbleState: ScrobbleState? = null
+    private var audioManager: AudioManager? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var noisyReceiverRegistered = false
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                mainHandler.post {
+                    mediaSession?.player?.pause()
+                }
+            }
+        }
+    }
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            val player = mediaSession?.player ?: return
+            val removedTypes = removedDevices.mapTo(HashSet()) { it.type }
+            val remainingTypes = audioManager
+                ?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                ?.mapTo(HashSet()) { it.type }
+                ?: emptySet()
+            if (AudioOutputDisconnectGuard.shouldPauseOnDevicesRemoved(
+                    removedTypes = removedTypes,
+                    remainingOutputTypes = remainingTypes,
+                    isPlaying = player.isPlaying
+                )
+            ) {
+                player.pause()
+            }
+        }
+    }
 
     private val favoriteButton: CommandButton
         get() = CommandButton.Builder(ICON_UNDEFINED)
@@ -107,7 +148,7 @@ class PlaybackService : MediaSessionService() {
 
     private val dislikeButton: CommandButton
         get() = CommandButton.Builder(ICON_UNDEFINED)
-            .setCustomIconResId(R.drawable.ic_dislike_close)
+            .setCustomIconResId(R.drawable.ic_heart_broken)
             .setDisplayName("不感兴趣")
             .setSessionCommand(MediaSessionConstants.CommandDislikeTrack)
             .build()
@@ -159,7 +200,14 @@ class PlaybackService : MediaSessionService() {
                 )
             }
 
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
         val player = ExoPlayer.Builder(this, audioOnlyRenderersFactory)
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
             .apply {
                 val resolvingDataSourceFactory: ResolvingDataSource.Factory = ResolvingDataSource.Factory(
                     DefaultHttpDataSource.Factory()
@@ -250,9 +298,41 @@ class PlaybackService : MediaSessionService() {
         observeIconPreference()
         observeFavoriteSongIds()
         observeScrobble(player)
+        registerOutputDisconnectGuards()
+    }
+
+    private fun registerOutputDisconnectGuards() {
+        if (!noisyReceiverRegistered) {
+            runCatching {
+                ContextCompat.registerReceiver(
+                    this,
+                    becomingNoisyReceiver,
+                    IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                noisyReceiverRegistered = true
+            }
+        }
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        audioManager = am
+        runCatching {
+            am?.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
+        }
+    }
+
+    private fun unregisterOutputDisconnectGuards() {
+        if (noisyReceiverRegistered) {
+            runCatching { unregisterReceiver(becomingNoisyReceiver) }
+            noisyReceiverRegistered = false
+        }
+        runCatching {
+            audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
+        }
+        audioManager = null
     }
 
     override fun onDestroy() {
+        unregisterOutputDisconnectGuards()
         scrobbleJob?.cancel()
         scope.cancel()
         mediaSession?.run {

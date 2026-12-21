@@ -140,4 +140,32 @@ class GlobalIslandConfigTest {
             )
         )
     }
+
+    @Test
+    fun exitAnimationConstantsAndAntiRaceDetachCancellation() {
+        assertEquals(170L, GlobalIslandConfigRules.EXIT_ANIMATION_MS)
+        assertEquals(150, GlobalIslandConfigRules.EXIT_TWEEN_MS)
+        assertTrue(GlobalIslandConfigRules.EXIT_ANIMATION_MS >= GlobalIslandConfigRules.EXIT_TWEEN_MS.toLong())
+
+        // New event arriving while exit detach is pending cancels detach
+        assertTrue(
+            GlobalIslandConfigRules.shouldCancelPendingDetach(
+                hasPendingDetach = true,
+                shouldShowNow = true
+            )
+        )
+        // No cancellation needed if no detach pending or still hidden
+        assertFalse(
+            GlobalIslandConfigRules.shouldCancelPendingDetach(
+                hasPendingDetach = false,
+                shouldShowNow = true
+            )
+        )
+        assertFalse(
+            GlobalIslandConfigRules.shouldCancelPendingDetach(
+                hasPendingDetach = true,
+                shouldShowNow = false
+            )
+        )
+    }
 }

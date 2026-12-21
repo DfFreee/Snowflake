@@ -1,7 +1,10 @@
 package com.rcmiku.music.ui.screen
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +60,8 @@ import com.rcmiku.music.appearance.AppearanceRepository
 import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.appearance.BackdropMode
 import com.rcmiku.music.appearance.WallpaperRepository
+import com.rcmiku.music.constants.EmphasizedAccelerateEasing
+import com.rcmiku.music.constants.EmphasizedDecelerateEasing
 import com.rcmiku.music.constants.MiniPlayerHeight
 import com.rcmiku.music.constants.currentPlayMediaIdKey
 import com.rcmiku.music.constants.ncmCookieKey
@@ -266,8 +271,16 @@ fun MainScreen() {
                     bottomBar = {
                         AnimatedVisibility(
                             visible = showNavigationBar && !showPlayer && !isOnCropScreen,
-                            enter = expandVertically(),
-                            exit = shrinkVertically()
+                            enter = expandVertically(
+                                animationSpec = tween(durationMillis = 200, easing = EmphasizedDecelerateEasing)
+                            ) + fadeIn(
+                                animationSpec = tween(durationMillis = 180, easing = EmphasizedDecelerateEasing)
+                            ),
+                            exit = shrinkVertically(
+                                animationSpec = tween(durationMillis = 160, easing = EmphasizedAccelerateEasing)
+                            ) + fadeOut(
+                                animationSpec = tween(durationMillis = 140, easing = EmphasizedAccelerateEasing)
+                            )
                         ) {
                             Box(
                                 modifier = Modifier

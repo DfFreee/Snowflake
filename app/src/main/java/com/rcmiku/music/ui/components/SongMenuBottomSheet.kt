@@ -57,6 +57,7 @@ import com.rcmiku.music.ui.icons.Album
 import com.rcmiku.music.ui.icons.Artist
 import com.rcmiku.music.ui.icons.Favorite
 import com.rcmiku.music.ui.icons.FavoriteFill
+import com.rcmiku.music.ui.icons.HeartBroken
 import com.rcmiku.music.ui.icons.PlaylistAdd
 import com.rcmiku.music.ui.icons.PlaylistInsert
 import com.rcmiku.music.ui.icons.SongListAdd
@@ -365,7 +366,7 @@ fun SongMenuBottomSheet(
                                 }, verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Close,
+                                imageVector = HeartBroken,
                                 contentDescription = null,
                                 Modifier.padding(horizontal = 12.dp)
                             )

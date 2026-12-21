@@ -59,6 +59,7 @@ import com.rcmiku.music.data.DislikedTrackFilter
 import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.DislikedTrackSortOrder
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
+import com.rcmiku.music.ui.icons.HeartBroken
 import com.rcmiku.music.ui.icons.LibraryMusic
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -263,7 +264,7 @@ fun DislikedTracksScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
-                                    imageVector = LibraryMusic,
+                                    imageVector = HeartBroken,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                                     modifier = Modifier.size(44.dp)
@@ -327,7 +328,7 @@ fun DislikedTracksScreen(
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                imageVector = LibraryMusic,
+                                                imageVector = HeartBroken,
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                                 modifier = Modifier.size(22.dp)
