@@ -1,6 +1,10 @@
 package com.rcmiku.music.ui.screen
 
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -27,6 +31,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,10 +59,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.media3.common.util.UnstableApi
 import androidx.navigation.NavHostController
 import com.rcmiku.music.R
+import com.rcmiku.music.appearance.AppearanceRepository
+import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.constants.SettingItemCorner
 import com.rcmiku.music.constants.SettingItemHeight
 import com.rcmiku.music.constants.SettingItemSubCorner
@@ -70,6 +79,7 @@ import com.rcmiku.music.constants.themeSeedColorKey
 import com.rcmiku.music.constants.unblockBaseUrlKey
 import com.rcmiku.music.constants.use40DpIconKey
 import com.rcmiku.music.data.DislikedTrackRepository
+import com.rcmiku.music.island.GlobalDynamicIslandService
 import com.rcmiku.music.playback.AudioCache
 import com.rcmiku.music.ui.components.CacheManagementDialog
 import com.rcmiku.music.ui.components.Dialog
@@ -109,12 +119,31 @@ fun SettingsScreen(navController: NavHostController) {
     var themeSeed by rememberEnumPreference(themeSeedColorKey, defaultValue = AppThemeSeed.PURPLE)
     var autoSkipNextOnError by rememberPreference(autoSkipNextOnErrorKey, false)
     var ncmCookie by rememberPreference(ncmCookieKey, "")
-    var unblockBaseUrl by rememberPreference(unblockBaseUrlKey, "https://unm-server.focalors.ltd")
+    var unblockBaseUrl by rememberPreference(unblockBaseUrlKey, "")
     var audioCacheMaxSize by rememberPreference(
         audioCacheMaxSizeKey,
         AudioCache.DEFAULT_MAX_SIZE_BYTES,
     )
     var audioCacheSpace by remember { mutableStateOf(0L) }
+
+    val appearance by remember { AppearanceRepository.observe(context) }
+        .collectAsState(initial = AppearanceSettings())
+    var canOverlay by remember { mutableStateOf(GlobalDynamicIslandService.canDrawOverlays(context)) }
+    val overlaySettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        canOverlay = GlobalDynamicIslandService.canDrawOverlays(context)
+        if (canOverlay && appearance.globalIslandEnabled) {
+            GlobalDynamicIslandService.syncRunning(context, true)
+        }
+    }
+    val openOverlaySettings: () -> Unit = {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            "package:${context.packageName}".toUri()
+        )
+        overlaySettingsLauncher.launch(intent)
+    }
 
     var showQualityDialog by remember { mutableStateOf(false) }
     var showThemeSeedDialog by remember { mutableStateOf(false) }
@@ -142,13 +171,16 @@ fun SettingsScreen(navController: NavHostController) {
         refreshCacheSpace()
     }
 
-    val coreItems = listOf(
+    val topItems = listOf(
         SettingItemData(
             title = stringResource(R.string.appearance_studio),
-            subtitle = "自定义壁纸 · 120Hz 预模糊玻璃 · 摄像头全局灵动岛",
+            subtitle = "自定义壁纸 · 120Hz 预模糊玻璃 · 3 套应用图标",
             imageVector = GraphicEq,
             onClick = { navController.navigate(Screen.Appearance.route) }
-        ),
+        )
+    )
+
+    val coreItems = listOf(
         SettingItemData(
             title = "主题色配置",
             subtitle = appearanceSubtitle,
@@ -224,7 +256,7 @@ fun SettingsScreen(navController: NavHostController) {
         ),
         SettingItemData(
             title = stringResource(R.string.unblock_server),
-            subtitle = unblockBaseUrl,
+            subtitle = unblockBaseUrl.ifBlank { "未配置（留空不启用）" },
             imageVector = Dns,
             onClick = { showUnblockUrlDialog = true }
         )
@@ -268,6 +300,136 @@ fun SettingsScreen(navController: NavHostController) {
                 )
             }
 
+            itemsIndexed(topItems) { index, item ->
+                val shape = getItemShape(
+                    prevItem = topItems.getOrNull(index - 1),
+                    nextItem = topItems.getOrNull(index + 1),
+                    corner = SettingItemCorner,
+                    subCorner = SettingItemSubCorner,
+                )
+                SettingCard(
+                    title = item.title,
+                    description = item.subtitle,
+                    shape = shape,
+                    imageVector = item.imageVector,
+                    onClick = item.onClick,
+                    trailingContent = item.trailingContent
+                )
+            }
+
+            // Prominent top-level Transient Dynamic Island & overlay permission section
+            item {
+                Text(
+                    text = "瞬时灵动提醒",
+                    modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 8.dp),
+                    style = MaterialTheme.typography.titleSmall
+                )
+            }
+
+            item {
+                val islandCardShape = RoundedCornerShape(SettingItemCorner)
+                Card(
+                    shape = islandCardShape,
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .snowflakeGlass(shape = islandCardShape, borderWidth = 0.75.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "切歌/识曲瞬时灵动提醒",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = if (canOverlay) {
+                                        "悬浮窗权限已授权，切歌与识曲时弹出"
+                                    } else {
+                                        "需授权“显示在其他应用上层”权限"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = appearance.globalIslandEnabled,
+                                onCheckedChange = { checked ->
+                                    coroutineScope.launch {
+                                        AppearanceRepository.update(context) {
+                                            it.copy(globalIslandEnabled = checked)
+                                        }
+                                        GlobalDynamicIslandService.syncRunning(context, checked)
+                                    }
+                                }
+                            )
+                        }
+
+                        if (!canOverlay) {
+                            FilledTonalButton(
+                                onClick = openOverlaySettings,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("前往授权悬浮窗权限")
+                            }
+                        } else {
+                            Text(
+                                text = "系统悬浮窗权限设置",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clickable(onClick = openOverlaySettings)
+                                    .padding(vertical = 2.dp)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "横屏时不弹出打扰",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "横屏看视频或打游戏时保持静默",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = appearance.islandHideInLandscape,
+                                onCheckedChange = { checked ->
+                                    coroutineScope.launch {
+                                        AppearanceRepository.update(context) {
+                                            it.copy(islandHideInLandscape = checked)
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "常规",
+                    modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 8.dp),
+                    style = MaterialTheme.typography.titleSmall
+                )
+            }
+
             itemsIndexed(coreItems) { index, item ->
                 val shape = getItemShape(
                     prevItem = coreItems.getOrNull(index - 1),
@@ -295,9 +457,9 @@ fun SettingsScreen(navController: NavHostController) {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Snowflake v1.1.3",
+                        text = "Snowflake v1.1.4",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                         modifier = Modifier
                             .clickable { showLicenseDialog = true }
                             .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -319,15 +481,15 @@ fun SettingsScreen(navController: NavHostController) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Snowflake v1.1.3 遵循 GNU General Public License v3.0 (GPLv3)。",
+                        text = "Snowflake v1.1.4 遵循 GNU General Public License v3.0 (GPLv3)。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
                         text = "上游开源致谢：\n" +
-                            "• kid-depress/Mooic（基础工程与 :ncmapi 直连）\n" +
+                            "• kid-depress/Mooic（GPLv3 · 基础工程与 :ncmapi 直连）\n" +
                             "• XiaoMengXinX/NeteaseCloudMusic-Audio-Recognize-Reverse（GPLv3 · shazam_v2 AFP 算法参考）\n" +
                             "• rcmiku/JetMelo、NeteaseCloudMusicApiEnhanced/api-enhanced\n" +
-                            "• Jetpack Compose、Media3、Ktor、Coil、Haze (Apache-2.0)、ZXing Core",
+                            "• Jetpack Compose、Media3、Ktor、Coil、Haze (Apache-2.0)、ZXing (Apache-2.0)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -406,7 +568,8 @@ fun SettingsScreen(navController: NavHostController) {
         UrlEditDialog(
             title = stringResource(R.string.unblock_server),
             currentUrl = unblockBaseUrl,
-            defaultUrl = "https://unm-server.focalors.ltd",
+            defaultUrl = "",
+            placeholder = "可选：填写自建第三方匹配音源地址，留空则不启用",
             onDismiss = { showUnblockUrlDialog = false },
             onConfirm = { unblockBaseUrl = it }
         )
@@ -456,7 +619,7 @@ fun SettingItem(
         Image(
             imageVector = imageVector,
             contentDescription = null,
-            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.surfaceTint),
+            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
             modifier = Modifier.padding(start = 12.dp)
         )
         Column(
@@ -474,7 +637,7 @@ fun SettingItem(
                 Text(
                     text = description,
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.secondary
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

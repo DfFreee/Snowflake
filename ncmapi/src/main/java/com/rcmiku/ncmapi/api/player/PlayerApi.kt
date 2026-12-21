@@ -90,8 +90,22 @@ object PlayerApi {
         return true
     }
 
-    private suspend fun tryUnblockUrl(songId: String): Result<SongUrlResponse> =
-        tryMatchedSources("${UNBLOCK_BASE_URL.trimEnd('/')}/match", songId)
+    fun resolveUnblockMatchEndpoint(baseUrl: String?): String? {
+        val trimmed = baseUrl?.trim()?.trimEnd('/').orEmpty()
+        if (trimmed.isEmpty()) return null
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return null
+        }
+        return "$trimmed/match"
+    }
+
+    private suspend fun tryUnblockUrl(songId: String): Result<SongUrlResponse> {
+        val endpoint = resolveUnblockMatchEndpoint(UNBLOCK_BASE_URL)
+            ?: return Result.failure(Exception("Unblock server URL is not configured"))
+        return tryMatchedSources(endpoint, songId)
+    }
 
     private suspend fun tryMatchedSources(endpoint: String, songId: String): Result<SongUrlResponse> {
         unblockSources.forEach { source ->

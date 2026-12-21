@@ -28,6 +28,7 @@ fun UrlEditDialog(
     title: String,
     currentUrl: String,
     defaultUrl: String,
+    placeholder: String? = null,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
@@ -45,6 +46,7 @@ fun UrlEditDialog(
                     value = editedUrl,
                     onValueChange = { editedUrl = it },
                     label = { Text(stringResource(R.string.server_url)) },
+                    placeholder = placeholder?.let { hint -> { Text(hint) } },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

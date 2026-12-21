@@ -266,7 +266,7 @@ fun DislikedTracksScreen(
                                 Icon(
                                     imageVector = HeartBroken,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                                     modifier = Modifier.size(44.dp)
                                 )
                                 Text(

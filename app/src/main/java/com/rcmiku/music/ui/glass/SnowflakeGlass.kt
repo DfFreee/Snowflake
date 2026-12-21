@@ -123,9 +123,21 @@ fun Modifier.snowflakeGlass(
         } else hazed
     } else {
         // Default 120Hz SMOOTH_PREBLURRED mode: zero offscreen blur, zero per-frame AGSL cost!
-        // Uses cached gradient sheen + delicate crystalline highlight over pre-blurred wallpaper.
-        val fillTopAlpha = (effectiveOpacity + if (isDark) 0.34f else 0.44f).coerceIn(0.28f, 0.88f)
-        val fillBottomAlpha = (effectiveOpacity + if (isDark) 0.22f else 0.30f).coerceIn(0.20f, 0.82f)
+        // Uses cached gradient sheen + crystalline highlight over pre-blurred wallpaper, with
+        // firmer opacity floors on custom wallpapers so text & icons stay razor-sharp (WCAG >= 4.5:1).
+        val usingCustomWallpaper = settings.backdropMode == BackdropMode.CUSTOM_IMAGE && settings.hasCustomWallpaper
+        val topFloor = if (usingCustomWallpaper) {
+            if (isDark) 0.58f else 0.62f
+        } else {
+            if (isDark) 0.34f else 0.44f
+        }
+        val bottomFloor = if (usingCustomWallpaper) {
+            if (isDark) 0.48f else 0.50f
+        } else {
+            if (isDark) 0.22f else 0.30f
+        }
+        val fillTopAlpha = maxOf(topFloor, effectiveOpacity + if (isDark) 0.34f else 0.44f).coerceIn(0.28f, 0.90f)
+        val fillBottomAlpha = maxOf(bottomFloor, effectiveOpacity + if (isDark) 0.22f else 0.30f).coerceIn(0.20f, 0.84f)
         val sheenTop = if (isDark) Color.White.copy(alpha = if (isLiquid) 0.14f else 0.07f)
         else Color.White.copy(alpha = if (isLiquid) 0.38f else 0.20f)
         val bottomShade = Color.Black.copy(alpha = if (isDark) 0.10f else 0.04f)

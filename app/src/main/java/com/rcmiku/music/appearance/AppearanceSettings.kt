@@ -214,9 +214,9 @@ object WallpaperReadability {
     fun recommendedScrimAlpha(wallpaperLuminance: Float, isDarkTheme: Boolean): Float {
         val lum = wallpaperLuminance.coerceIn(0f, 1f)
         return if (isDarkTheme) {
-            (0.24f + lum * 0.44f).coerceIn(0.18f, 0.72f)
+            (0.30f + lum * 0.44f).coerceIn(0.26f, 0.76f)
         } else {
-            (0.66f - lum * 0.40f).coerceIn(0.20f, 0.72f)
+            (0.70f - lum * 0.34f).coerceIn(0.32f, 0.76f)
         }
     }
 

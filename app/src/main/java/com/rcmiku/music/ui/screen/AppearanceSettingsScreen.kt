@@ -1,7 +1,5 @@
 package com.rcmiku.music.ui.screen
 
-import android.content.Intent
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -64,7 +62,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.navigation.NavHostController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
@@ -77,7 +74,6 @@ import com.rcmiku.music.appearance.GlassRenderMode
 import com.rcmiku.music.appearance.GlassStyle
 import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.appearance.WallpaperRepository
-import com.rcmiku.music.island.GlobalDynamicIslandService
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
 import com.rcmiku.music.ui.glass.LocalHazeState
@@ -104,17 +100,6 @@ fun AppearanceSettingsScreen(
     val isDark = isSystemInDarkTheme()
     val hasSource = remember(settings.customWallpaperVersion) {
         WallpaperRepository.hasSourceWallpaper(context)
-    }
-    var canOverlay by remember { mutableStateOf(GlobalDynamicIslandService.canDrawOverlays(context)) }
-
-    // Refresh overlay permission whenever user returns from system settings
-    val overlaySettingsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
-        canOverlay = GlobalDynamicIslandService.canDrawOverlays(context)
-        if (canOverlay && settings.globalIslandEnabled) {
-            GlobalDynamicIslandService.syncRunning(context, true)
-        }
     }
 
     // Debounced offline pre-blur regeneration when blur radius changes
@@ -607,95 +592,6 @@ fun AppearanceSettingsScreen(
                                     }
                                 }
                             )
-                        }
-                    }
-                }
-            }
-
-            // Transient Global Dynamic Island config card (simplified V1.1.1)
-            item {
-                SnowflakeGlassSurface(
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "切歌/识曲瞬时灵动提醒",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (canOverlay) {
-                                        "平时完全隐身零遮挡 · 切歌弹出 4 秒可上滑关闭，轻点展开大卡片"
-                                    } else {
-                                        "需授权「显示在其他应用上层」以在切歌和内录识曲时按需弹出"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = settings.globalIslandEnabled,
-                                onCheckedChange = { checked ->
-                                    scope.launch {
-                                        AppearanceRepository.update(context) {
-                                            it.copy(globalIslandEnabled = checked)
-                                        }
-                                        GlobalDynamicIslandService.syncRunning(context, checked)
-                                    }
-                                }
-                            )
-                        }
-
-                        if (!canOverlay) {
-                            FilledTonalButton(
-                                onClick = {
-                                    val intent = Intent(
-                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                        "package:${context.packageName}".toUri()
-                                    )
-                                    overlaySettingsLauncher.launch(intent)
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("前往授权悬浮窗权限")
-                            }
-                        }
-
-                        if (settings.globalIslandEnabled) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("横屏时不弹出打扰", style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        text = "横屏看视频或打游戏时保持静默",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(
-                                    checked = settings.islandHideInLandscape,
-                                    onCheckedChange = { checked ->
-                                        scope.launch {
-                                            AppearanceRepository.update(context) {
-                                                it.copy(islandHideInLandscape = checked)
-                                            }
-                                        }
-                                    }
-                                )
-                            }
                         }
                     }
                 }

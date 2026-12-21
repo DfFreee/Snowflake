@@ -66,7 +66,7 @@ class JetMeloApp : Application(), SingletonImageLoader.Factory {
                 }
                 .distinctUntilChanged()
                 .collect { unblockUrl ->
-                    if (!unblockUrl.isNullOrEmpty()) UNBLOCK_BASE_URL = unblockUrl
+                    UNBLOCK_BASE_URL = unblockUrl.orEmpty().trim()
                 }
         }
     }
