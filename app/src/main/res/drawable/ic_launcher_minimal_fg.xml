@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft sky-blue elevation shadow for crisp layered feel -->
+    <group android:translateY="1.8">
+        <path
+            android:pathData="M54.00,54.00 L54.00,30.80 M54.00,54.00 L74.09,42.40 M54.00,54.00 L74.09,65.60 M54.00,54.00 L54.00,77.20 M54.00,54.00 L33.91,65.60 M54.00,54.00 L33.91,42.40"
+            android:strokeColor="#2E2B7EC4"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="5.4" />
+        <path
+            android:pathData="M54.00,41.20 L47.38,36.03 M54.00,41.20 L60.62,36.03 M65.09,47.60 L66.25,39.28 M65.09,47.60 L72.87,50.75 M65.09,60.40 L72.87,57.25 M65.09,60.40 L66.25,68.72 M54.00,66.80 L60.62,71.97 M54.00,66.80 L47.38,71.97 M42.91,60.40 L41.75,68.72 M42.91,60.40 L35.13,57.25 M42.91,47.60 L35.13,50.75 M42.91,47.60 L41.75,39.28"
+            android:strokeColor="#2E2B7EC4"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="4.7" />
+    </group>
+
+    <!-- Plump pure-white rounded snowflake matching the mascot emblem -->
+    <path
+        android:pathData="M54.00,54.00 L54.00,30.80 M54.00,54.00 L74.09,42.40 M54.00,54.00 L74.09,65.60 M54.00,54.00 L54.00,77.20 M54.00,54.00 L33.91,65.60 M54.00,54.00 L33.91,42.40"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.2" />
+    <path
+        android:pathData="M54.00,41.20 L47.38,36.03 M54.00,41.20 L60.62,36.03 M65.09,47.60 L66.25,39.28 M65.09,47.60 L72.87,50.75 M65.09,60.40 L72.87,57.25 M65.09,60.40 L66.25,68.72 M54.00,66.80 L60.62,71.97 M54.00,66.80 L47.38,71.97 M42.91,60.40 L41.75,68.72 M42.91,60.40 L35.13,57.25 M42.91,47.60 L35.13,50.75 M42.91,47.60 L41.75,39.28"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.5" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,48.6 A5.4,5.4 0 1,0 54,59.4 A5.4,5.4 0 1,0 54,48.6 Z" />
+</vector>

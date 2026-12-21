@@ -41,4 +41,5 @@ keystore/
 *.jks
 *.keystore
 /*.apk
+/Image/
 
