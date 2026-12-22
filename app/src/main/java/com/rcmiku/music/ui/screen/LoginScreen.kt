@@ -48,6 +48,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -100,10 +101,12 @@ import com.rcmiku.music.utils.QrCodeUtils
 import com.rcmiku.music.utils.getDeviceID
 import com.rcmiku.music.utils.rememberPreference
 import com.rcmiku.ncmapi.api.account.AccountApi
+import com.rcmiku.ncmapi.api.getOrCreatePcDeviceId
 import com.rcmiku.ncmapi.api.setStableDeviceId
 import com.rcmiku.ncmapi.model.QrLoginStatus
 import com.rcmiku.ncmapi.utils.CookieKeys
 import com.rcmiku.ncmapi.utils.CookieProvider
+import com.rcmiku.ncmapi.utils.NeteaseClientConfig
 import com.rcmiku.ncmapi.utils.json
 import com.rcmiku.ncmapi.utils.parseCookieString
 import com.rcmiku.ncmapi.utils.parseUserCookieInput
@@ -268,73 +271,173 @@ private fun WebLoginContent(
     onLoginSuccess: (cookieMap: Map<String, String>, userId: Long, nickname: String?) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var loadProgress by remember { mutableFloatStateOf(0f) }
     var isLoading by remember { mutableStateOf(true) }
+    var isCheckingCookie by remember { mutableStateOf(false) }
     var loginHandled by remember { mutableStateOf(false) }
+    var desktopMode by remember { mutableStateOf(false) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var defaultMobileUa by remember { mutableStateOf<String?>(null) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    webChromeClient = object : WebChromeClient() {
-                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                            loadProgress = (newProgress / 100f).coerceIn(0f, 1f)
-                            isLoading = newProgress < 100
+    val tryReadCookies: (String?, Boolean) -> Unit = { currentUrl, showEmptyHint ->
+        if (!loginHandled && !isCheckingCookie) {
+            val cookieManager = CookieManager.getInstance()
+            val cookieMap = cookieManager.collectLoginCookies(currentUrl ?: "https://music.163.com")
+            if (!cookieMap.containsKey(CookieKeys.MUSIC_U)) {
+                if (showEmptyHint) {
+                    Toast.makeText(
+                        context,
+                        "暂未检测到登录凭证，请先完成登录后再点一次",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } else {
+                isCheckingCookie = true
+                scope.launch {
+                    val previousCookies = CookieProvider.getCookieMap().toMap()
+                    cookieMap.addDeviceInfo()
+                    CookieProvider.init(cookieMap)
+                    val batch = AccountApi.accountInfo().getOrNull()
+                    val verifiedUserId = batch?.let {
+                        it.profile.userId.takeIf { uid -> uid > 0L } ?: it.account.id
+                    } ?: 0L
+                    if (verifiedUserId > 0L) {
+                        loginHandled = true
+                        isCheckingCookie = false
+                        webViewRef?.clearCache(true)
+                        onLoginSuccess(
+                            cookieMap,
+                            verifiedUserId,
+                            batch?.profile?.nickname?.takeIf { it.isNotBlank() }
+                        )
+                    } else {
+                        if (previousCookies.isNotEmpty()) {
+                            CookieProvider.init(previousCookies)
+                        } else {
+                            CookieProvider.clear()
+                        }
+                        isCheckingCookie = false
+                        if (showEmptyHint) {
+                            Toast.makeText(
+                                context,
+                                "检测到 MUSIC_U 但验活失败，请确认登录成功后重试",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     }
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            if (loginHandled) return
-                            if (url?.startsWith("https://y.music.163.com/m") == true) {
-                                val cookieManager = CookieManager.getInstance()
-                                val cookieMap = cookieManager.collectLoginCookies(url)
-                                if (!cookieMap.containsKey(CookieKeys.MUSIC_U)) {
-                                    Toast.makeText(
-                                        context,
-                                        "登录状态尚未生效，请完成登录后稍等片刻",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                    return
-                                }
-                                loginHandled = true
-                                cookieMap.addDeviceInfo()
-                                CookieProvider.init(cookieMap)
-                                view?.clearCache(true)
-                                onLoginSuccess(cookieMap, 0L, null)
-                            }
-                        }
-                    }
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                        // Strip "; wv" WebView marker to reduce false-positive H5 risk blocks.
-                        userAgentString = userAgentString
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(desktopMode, webViewRef) {
+        val view = webViewRef ?: return@LaunchedEffect
+        val targetUrl = if (desktopMode) {
+            "https://music.163.com/#/login"
+        } else {
+            "https://music.163.com/m/login"
+        }
+        view.settings.apply {
+            if (desktopMode) {
+                userAgentString = NeteaseClientConfig.PC_WEB_USER_AGENT
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                setSupportZoom(true)
+                builtInZoomControls = true
+                displayZoomControls = false
+            } else {
+                userAgentString = defaultMobileUa
+                useWideViewPort = false
+                loadWithOverviewMode = false
+                setSupportZoom(false)
+                builtInZoomControls = false
+                displayZoomControls = false
+            }
+        }
+        if (view.url != targetUrl) {
+            view.loadUrl(targetUrl)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = !desktopMode,
+                onClick = { desktopMode = false },
+                label = { Text("手机版", maxLines = 1) }
+            )
+            FilterChip(
+                selected = desktopMode,
+                onClick = { desktopMode = true },
+                label = { Text("官网桌面版", maxLines = 1) }
+            )
+            Spacer(Modifier.weight(1f))
+            FilledTonalButton(
+                enabled = !isCheckingCookie,
+                onClick = { tryReadCookies(webViewRef?.url, true) }
+            ) {
+                Text(if (isCheckingCookie) "读取中…" else "我已登录，读取凭证", maxLines = 1)
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        defaultMobileUa = settings.userAgentString
                             ?.replace("; wv", "")
                             ?.replace("Version/4.0 ", "")
                             .orEmpty()
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                loadProgress = (newProgress / 100f).coerceIn(0f, 1f)
+                                isLoading = newProgress < 100
+                            }
+                        }
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                if (url?.startsWith("https://y.music.163.com/m") == true ||
+                                    url?.startsWith("https://music.163.com") == true
+                                ) {
+                                    tryReadCookies(url, false)
+                                }
+                            }
+                        }
+                        settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                            userAgentString = defaultMobileUa
+                        }
+                        webViewRef = this
+                        onWebViewReady(this)
                     }
-                    onWebViewReady(this)
-                    loadUrl("https://music.163.com/m/login")
                 }
-            }
-        )
-
-        AnimatedVisibility(
-            visible = isLoading,
-            enter = fadeIn(tween(120)),
-            exit = fadeOut(tween(180)),
-            modifier = Modifier.align(Alignment.TopCenter)
-        ) {
-            LinearProgressIndicator(
-                progress = { loadProgress },
-                modifier = Modifier.fillMaxWidth()
             )
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isLoading,
+                enter = fadeIn(tween(120)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier.align(Alignment.TopCenter)
+            ) {
+                LinearProgressIndicator(
+                    progress = { loadProgress },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }
@@ -548,7 +651,7 @@ private fun QrLoginContent(
     }
 
     LaunchedEffect(refreshTrigger) {
-        setStableDeviceId(getDeviceID())
+        val pcDeviceId = getOrCreatePcDeviceId()
         uiState = QrUiState.Loading
         val keyResult = AccountApi.qrKey()
         val unikey = keyResult.getOrNull()?.resolvedUnikey().orEmpty()
@@ -558,7 +661,8 @@ private fun QrLoginContent(
             return@LaunchedEffect
         }
 
-        val qrUrl = QrCodeUtils.buildQrLoginUrl(unikey)
+        // Attach official PC chainId bound to the exact same 52-char uppercase hex pcDeviceId.
+        val qrUrl = QrCodeUtils.buildQrLoginUrl(unikey = unikey, deviceId = pcDeviceId)
         val matrix = runCatching {
             withContext(Dispatchers.Default) { QrCodeUtils.encodeQrMatrix(qrUrl, size = 0) }
         }.getOrElse {
@@ -904,6 +1008,7 @@ private fun CookieManager.collectLoginCookies(currentUrl: String): MutableMap<St
     val cookieUrls = linkedSetOf(
         "https://music.163.com",
         "https://y.music.163.com",
+        "https://interface.music.163.com",
         currentUrl
     )
     return buildMap {

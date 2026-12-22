@@ -25,6 +25,16 @@ object QrCodeUtils {
     fun buildQrLoginUrl(unikey: String): String =
         "https://music.163.com/login?codekey=$unikey"
 
+    fun buildQrChainId(deviceId: String, timestampMs: Long = System.currentTimeMillis()): String =
+        "v1_${deviceId}_pc_login_$timestampMs"
+
+    fun buildQrLoginUrl(
+        unikey: String,
+        deviceId: String,
+        timestampMs: Long = System.currentTimeMillis()
+    ): String =
+        "https://music.163.com/login?codekey=$unikey&chainId=${buildQrChainId(deviceId, timestampMs)}"
+
     fun encodeQrMatrix(content: String, size: Int = 256): BitMatrix {
         val hints = mapOf(
             EncodeHintType.CHARACTER_SET to "UTF-8",

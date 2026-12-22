@@ -2,6 +2,7 @@ package com.rcmiku.ncmapi.api.account
 
 import com.rcmiku.ncmapi.api.apiGet
 import com.rcmiku.ncmapi.api.apiPost
+import com.rcmiku.ncmapi.api.ensurePcAnonymousToken
 import com.rcmiku.ncmapi.api.player.SongLevel
 import com.rcmiku.ncmapi.api.requestNeteaseWithCookies
 import com.rcmiku.ncmapi.model.*
@@ -17,8 +18,11 @@ import kotlinx.serialization.json.longOrNull
 object AccountApi {
     const val DEFAULT_QR_LOGIN_TYPE = 3
 
-    suspend fun qrKey(type: Int = DEFAULT_QR_LOGIN_TYPE): Result<QrKeyResponse> =
-        apiGet("/login/qr/key", mapOf("type" to type))
+    suspend fun qrKey(type: Int = DEFAULT_QR_LOGIN_TYPE): Result<QrKeyResponse> {
+        // Best-effort anonymous PC device registration to acquire official MUSIC_A & server NMTID
+        ensurePcAnonymousToken()
+        return apiGet("/login/qr/key", mapOf("type" to type))
+    }
 
     suspend fun qrCheck(key: String, type: Int = DEFAULT_QR_LOGIN_TYPE): Result<QrCheckResult> = runCatching {
         val raw = requestNeteaseWithCookies(

@@ -4,6 +4,7 @@ import com.rcmiku.ncmapi.utils.CookieKeys
 import com.rcmiku.ncmapi.utils.CookieProvider
 import com.rcmiku.ncmapi.utils.NeteaseClientConfig
 import com.rcmiku.ncmapi.utils.json as apiJson
+import com.rcmiku.ncmapi.utils.parseSetCookieHeaders
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.defaultRequest
@@ -17,14 +18,20 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.contentType
 import io.ktor.http.encodeURLParameter
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
 import java.util.UUID
 
 var UNBLOCK_BASE_URL = ""
@@ -42,20 +49,88 @@ data class NeteaseRouteSpec(
     val uri: String,
     val data: Map<String, Any>,
     val encryption: NeteaseEncryption,
-    val isQrLogin: Boolean = false
+    val isQrLogin: Boolean = false,
+    val domainOverride: String? = null,
+    val userAgentOverride: String? = null
 )
 private typealias Encryption = NeteaseEncryption
 private typealias Route = NeteaseRouteSpec
 private const val WEB_DOMAIN = "https://music.163.com"
 private const val API_DOMAIN = "https://interface.music.163.com"
 private const val CLIENT_LOG_DOMAIN = "https://clientlog.music.163.com"
+private const val ANONYMOUS_ID_XOR_KEY = "3go8&\$8*3*3h0k(2)2"
+private const val MUSIC_A_COOKIE = "MUSIC_A"
+private const val NMTID_COOKIE = "NMTID"
+
+private val secureRandom = SecureRandom()
+private val pcDeviceIdRegex = Regex("^[0-9A-F]{52}$")
+
+private fun randomHex(byteCount: Int, uppercase: Boolean): String {
+    val bytes = ByteArray(byteCount)
+    secureRandom.nextBytes(bytes)
+    val hexChars = if (uppercase) "0123456789ABCDEF" else "0123456789abcdef"
+    val out = CharArray(byteCount * 2)
+    for (i in bytes.indices) {
+        val v = bytes[i].toInt() and 0xFF
+        out[i * 2] = hexChars[v ushr 4]
+        out[i * 2 + 1] = hexChars[v and 0x0F]
+    }
+    return String(out)
+}
+
+private fun randomLowerLetters(count: Int): String {
+    val out = CharArray(count)
+    for (i in 0 until count) {
+        out[i] = ('a' + secureRandom.nextInt(26))
+    }
+    return String(out)
+}
+
+/**
+ * Generates a standard 52-character uppercase hex PC client deviceId (26 random bytes).
+ */
+fun generatePcDeviceId(): String = randomHex(byteCount = 26, uppercase = true)
+
+/**
+ * Encodes a PC deviceId into the NetEase `/api/register/anonimous` `username` parameter.
+ * Matches NeteaseCloudMusicApiEnhanced / SPlayer-Next byte-for-byte.
+ */
+fun encodeAnonymousUsername(deviceId: String): String {
+    val keyBytes = ANONYMOUS_ID_XOR_KEY.toByteArray(Charsets.UTF_8)
+    val idBytes = deviceId.toByteArray(Charsets.UTF_8)
+    val xored = ByteArray(idBytes.size) { i ->
+        (idBytes[i].toInt() xor keyBytes[i % keyBytes.size].toInt()).toByte()
+    }
+    val digest = MessageDigest.getInstance("MD5").digest(xored)
+    val encodedHash = Base64.getEncoder().encodeToString(digest)
+    val payload = "$deviceId $encodedHash".toByteArray(Charsets.UTF_8)
+    return Base64.getEncoder().encodeToString(payload)
+}
 
 @Volatile
 private var stableDeviceId: String = UUID.randomUUID().toString().replace("-", "")
-private val sessionNmtid: String = UUID.randomUUID().toString().replace("-", "")
+
+@Volatile
+private var pcDeviceId: String = generatePcDeviceId()
+
+private val sessionInitTs: Long = System.currentTimeMillis()
+private val sessionNtesNuid: String = randomHex(byteCount = 16, uppercase = false)
+private val sessionWnmcid: String = "${randomLowerLetters(6)}.$sessionInitTs.01.0"
+
+@Volatile
+private var cachedServerNmtid: String? = null
+
+@Volatile
+private var cachedMusicA: String? = null
+
+@Volatile
+private var cachedMusicADeviceId: String? = null
+
+private val anonymousRegisterMutex = Mutex()
 
 /**
- * Injects a persisted device identifier so QR login requests do not rotate IDs on every launch.
+ * Injects a persisted device identifier for non-PC endpoints.
+ * Note: Android IDs are intentionally NOT mixed into the PC QR login chain.
  */
 fun setStableDeviceId(id: String) {
     val normalized = id.trim()
@@ -66,39 +141,126 @@ fun setStableDeviceId(id: String) {
 
 fun getStableDeviceId(): String = stableDeviceId
 
-private val androidOnlyCookieKeys = setOf(
-    CookieKeys.MOBILE_NAME,
-    CookieKeys.CHANNEL,
-    CookieKeys.RESOLUTION,
-    CookieKeys.OS_VER,
-    CookieKeys.VERSION_CODE
-)
+fun getOrCreatePcDeviceId(): String = pcDeviceId
 
-fun buildQrRequestCookieMap(
-    baseCookies: Map<String, String> = CookieProvider.getCookieMap(),
-    deviceId: String = stableDeviceId,
-    nmtid: String = sessionNmtid
-): Map<String, String> = buildMap {
-    baseCookies.forEach { (k, v) ->
-        if (k !in androidOnlyCookieKeys) {
-            put(k, v)
+fun setPcDeviceId(id: String) {
+    val normalized = id.trim().uppercase()
+    if (pcDeviceIdRegex.matches(normalized)) {
+        if (pcDeviceId != normalized) {
+            pcDeviceId = normalized
+            cachedMusicA = null
+            cachedMusicADeviceId = null
         }
     }
-    putAll(NeteaseClientConfig.pcQrCookieOverrides)
-    put(CookieKeys.DEVICE_ID, deviceId)
-    if (!containsKey("NMTID")) {
-        put("NMTID", nmtid)
+}
+
+fun getCachedServerNmtid(): String? = cachedServerNmtid
+
+fun getCachedMusicA(): String? = cachedMusicA
+
+fun cacheServerSessionCookies(setCookieHeaders: List<String>) {
+    if (setCookieHeaders.isEmpty()) return
+    val parsed = parseSetCookieHeaders(setCookieHeaders)
+    parsed[NMTID_COOKIE]?.takeIf { it.isNotBlank() }?.let { cachedServerNmtid = it }
+    parsed[MUSIC_A_COOKIE]?.takeIf { it.isNotBlank() }?.let {
+        cachedMusicA = it
+        cachedMusicADeviceId = pcDeviceId
     }
 }
+
+/**
+ * Builds the complete PC desktop QR login Cookie map using a single consistent 52-char deviceId.
+ * Never fabricates a random UUID `NMTID`: only includes `NMTID` when received from server `Set-Cookie`.
+ */
+fun buildQrRequestCookieMap(
+    baseCookies: Map<String, String> = CookieProvider.getCookieMap(),
+    deviceId: String = pcDeviceId,
+    serverNmtid: String? = cachedServerNmtid,
+    musicA: String? = cachedMusicA,
+    ntesNuid: String = sessionNtesNuid,
+    initTs: Long = sessionInitTs,
+    wnmcid: String = sessionWnmcid
+): Map<String, String> = buildMap {
+    putAll(NeteaseClientConfig.pcQrCookieOverrides)
+    put(CookieKeys.DEVICE_ID, deviceId)
+    put("_ntes_nuid", ntesNuid)
+    put("_ntes_nnid", "$ntesNuid,$initTs")
+    put("WNMCID", wnmcid)
+    put("WEVNSM", "1.0.0")
+    put("__remember_me", "true")
+    baseCookies[CookieKeys.CSRF]?.takeIf { it.isNotBlank() }?.let { put(CookieKeys.CSRF, it) }
+    val resolvedNmtid = serverNmtid?.takeIf { it.isNotBlank() }
+        ?: baseCookies[NMTID_COOKIE]?.takeIf { it.isNotBlank() }
+    if (resolvedNmtid != null) {
+        put(NMTID_COOKIE, resolvedNmtid)
+    }
+    val hasMusicU = !baseCookies[CookieKeys.MUSIC_U].isNullOrBlank()
+    val resolvedMusicA = musicA?.takeIf { it.isNotBlank() }
+        ?: baseCookies[MUSIC_A_COOKIE]?.takeIf { it.isNotBlank() }
+    if (!hasMusicU && resolvedMusicA != null) {
+        put(MUSIC_A_COOKIE, resolvedMusicA)
+    }
+}
+
+/**
+ * Registers an anonymous PC device session via `/weapi/register/anonimous` to obtain the
+ * official `MUSIC_A` token and server-issued `NMTID`. Cached per `pcDeviceId` to avoid spam.
+ */
+suspend fun ensurePcAnonymousToken(forceRefresh: Boolean = false): String? =
+    anonymousRegisterMutex.withLock {
+        val currentId = pcDeviceId
+        if (!forceRefresh && cachedMusicA != null && cachedMusicADeviceId == currentId) {
+            return@withLock cachedMusicA
+        }
+        runCatching {
+            val username = encodeAnonymousUsername(currentId)
+            val raw = sendWithHeaders(route("/register/anonimous", mapOf("username" to username)))
+            // Fallback to JSON `token` field if Set-Cookie omitted MUSIC_A
+            if (cachedMusicA.isNullOrBlank() || cachedMusicADeviceId != currentId) {
+                val jsonToken = runCatching {
+                    (apiJson.parseToJsonElement(raw.body) as? JsonObject)
+                        ?.get("token")?.jsonPrimitive?.contentOrNull
+                }.getOrNull()
+                if (!jsonToken.isNullOrBlank()) {
+                    cachedMusicA = jsonToken
+                    cachedMusicADeviceId = currentId
+                }
+            }
+            cachedMusicA
+        }.getOrNull()
+    }
 
 fun buildNeteaseRouteSpec(path: String, p: Map<String, Any> = emptyMap()): NeteaseRouteSpec =
     route(path, p)
 
 private fun route(path: String, p: Map<String, Any>): Route {
     fun required(key: String): Any = requireNotNull(p[key]) { "Missing $key for $path" }
-    fun weapi(uri: String, data: Map<String, Any> = emptyMap()) = Route(uri, data, Encryption.WEAPI)
-    fun eapi(uri: String, data: Map<String, Any> = emptyMap(), isQrLogin: Boolean = false) =
-        Route(uri, data, Encryption.EAPI, isQrLogin = isQrLogin)
+    fun weapi(
+        uri: String,
+        data: Map<String, Any> = emptyMap(),
+        isQrLogin: Boolean = false,
+        userAgentOverride: String? = null
+    ) = Route(
+        uri = uri,
+        data = data,
+        encryption = Encryption.WEAPI,
+        isQrLogin = isQrLogin,
+        userAgentOverride = userAgentOverride
+    )
+    fun eapi(
+        uri: String,
+        data: Map<String, Any> = emptyMap(),
+        isQrLogin: Boolean = false,
+        domainOverride: String? = null,
+        userAgentOverride: String? = null
+    ) = Route(
+        uri = uri,
+        data = data,
+        encryption = Encryption.EAPI,
+        isQrLogin = isQrLogin,
+        domainOverride = domainOverride,
+        userAgentOverride = userAgentOverride
+    )
     return when (path) {
         "/album" -> weapi("/api/v1/album/${required("id")}")
         "/album/detail/dynamic" -> eapi("/api/album/detail/dynamic", mapOf("id" to required("id")))
@@ -112,19 +274,33 @@ private fun route(path: String, p: Map<String, Any>): Route {
         "/dj/detail" -> weapi("/api/djradio/v2/get", mapOf("id" to required("rid")))
         "/dj/program" -> weapi("/api/dj/program/byradio", mapOf("radioId" to required("rid"), "limit" to (p["limit"] ?: 30), "offset" to (p["offset"] ?: 0), "asc" to false))
         "/likelist" -> eapi("/api/song/like/get", p.filterKeys { it == "uid" })
+        "/register/anonimous" -> weapi(
+            uri = "/api/register/anonimous",
+            data = mapOf("username" to required("username")),
+            isQrLogin = true,
+            userAgentOverride = NeteaseClientConfig.PC_DESKTOP_USER_AGENT
+        )
         "/login/qr/key" -> eapi(
-            "/api/login/qrcode/unikey",
-            mapOf("type" to (p["type"] ?: 3)),
-            isQrLogin = true
+            uri = "/api/login/qrcode/unikey",
+            data = mapOf(
+                "type" to (p["type"] ?: 3),
+                "e_r" to false
+            ),
+            isQrLogin = true,
+            domainOverride = NeteaseClientConfig.EAPI_PC_DOMAIN,
+            userAgentOverride = NeteaseClientConfig.PC_DESKTOP_USER_AGENT
         )
         "/login/qr/check" -> eapi(
-            "/api/login/qrcode/client/login",
-            mapOf(
+            uri = "/api/login/qrcode/client/login",
+            data = mapOf(
                 "key" to required("key"),
                 "type" to (p["type"] ?: 3),
-                "noCheckToken" to true
+                "noCheckToken" to true,
+                "e_r" to false
             ),
-            isQrLogin = true
+            isQrLogin = true,
+            domainOverride = NeteaseClientConfig.EAPI_PC_DOMAIN,
+            userAgentOverride = NeteaseClientConfig.PC_DESKTOP_USER_AGENT
         )
         "/lyric" -> eapi("/api/song/lyric", mapOf("id" to required("id"), "tv" to -1, "lv" to -1, "rv" to -1, "kv" to -1, "_nmclfl" to 1))
         "/lyric/new" -> eapi(
@@ -221,11 +397,7 @@ data class NeteaseRawResponse(
 private suspend fun sendWithHeaders(route: Route, os: String? = null, domain: String? = null): NeteaseRawResponse {
     val cookie = cookieMap(os = os, isQrLogin = route.isQrLogin)
     val csrf = cookie[CookieKeys.CSRF].orEmpty()
-    val headerKeys = if (route.isQrLogin) {
-        listOf("deviceId", "os", "appver")
-    } else {
-        listOf("osver", "deviceId", "os", "appver", "versioncode", "mobilename", "resolution", "channel")
-    }
+    val headerKeys = listOf("osver", "deviceId", "os", "appver", "versioncode", "mobilename", "resolution", "channel")
     val header = buildMap<String, Any> {
         headerKeys.forEach { key ->
             cookie[key]?.let { put(key, it) }
@@ -233,7 +405,10 @@ private suspend fun sendWithHeaders(route: Route, os: String? = null, domain: St
         put("buildver", (System.currentTimeMillis() / 1000).toString())
         put("requestId", "${System.currentTimeMillis()}_${(0..9999).random()}")
         put("__csrf", csrf)
-        if (!route.isQrLogin) {
+        if (route.isQrLogin) {
+            cookie[MUSIC_A_COOKIE]?.takeIf { it.isNotBlank() }?.let { put(MUSIC_A_COOKIE, it) }
+            cookie[NMTID_COOKIE]?.takeIf { it.isNotBlank() }?.let { put(NMTID_COOKIE, it) }
+        } else {
             cookie[CookieKeys.MUSIC_U]?.let { put(CookieKeys.MUSIC_U, it) }
         }
     }
@@ -244,17 +419,20 @@ private suspend fun sendWithHeaders(route: Route, os: String? = null, domain: St
         Encryption.WEAPI -> NeteaseCrypto.weapi(json)
         Encryption.EAPI -> NeteaseCrypto.eapi(route.uri, json)
     }
+    val resolvedDomain = domain ?: route.domainOverride
     val url = when (route.encryption) {
-        Encryption.WEAPI -> (domain ?: WEB_DOMAIN) + "/weapi/" + route.uri.removePrefix("/api/")
-        Encryption.EAPI -> (domain ?: API_DOMAIN) + "/eapi/" + route.uri.removePrefix("/api/")
+        Encryption.WEAPI -> (resolvedDomain ?: WEB_DOMAIN) + "/weapi/" + route.uri.removePrefix("/api/")
+        Encryption.EAPI -> (resolvedDomain ?: API_DOMAIN) + "/eapi/" + route.uri.removePrefix("/api/")
     }
     val response = apiClient.request(url) {
         method = HttpMethod.Post
         contentType(ContentType.Application.FormUrlEncoded)
-        if (route.isQrLogin) {
-            header("User-Agent", NeteaseClientConfig.PC_USER_AGENT)
-        } else if (os == "osx") {
-            header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+        when {
+            route.userAgentOverride != null -> header("User-Agent", route.userAgentOverride)
+            os == "osx" -> header(
+                "User-Agent",
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+            )
         }
         header("Cookie", cookie.entries.joinToString("; ") { "${it.key}=${it.value}" })
         if (route.encryption == Encryption.WEAPI) header("Referer", WEB_DOMAIN)
@@ -262,11 +440,13 @@ private suspend fun sendWithHeaders(route: Route, os: String? = null, domain: St
             "${key.encodeURLParameter()}=${value.encodeURLParameter()}"
         })
     }
+    val setCookies = response.headers.getAll("Set-Cookie").orEmpty()
+    cacheServerSessionCookies(setCookies)
     val body = response.bodyAsText()
     response.requireSuccess(body)
     return NeteaseRawResponse(
         body = body,
-        setCookies = response.headers.getAll("Set-Cookie").orEmpty()
+        setCookies = setCookies
     )
 }
 
