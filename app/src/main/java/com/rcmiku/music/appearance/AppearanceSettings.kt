@@ -103,8 +103,8 @@ object GlobalIslandConfigRules {
     const val EXPAND_DISMISS_LOCK_MS = 250L
     const val RECOGNIZE_MATCHED_DURATION_MS = 6_000L
     const val TRANSITION_DEBOUNCE_MS = 200L
-    const val EXIT_ANIMATION_MS = 170L
-    const val EXIT_TWEEN_MS = 150
+    const val EXIT_ANIMATION_MS = 215L
+    const val EXIT_TWEEN_MS = 190
     const val SWIPE_DISMISS_THRESHOLD_DP = 24f
     const val COMPACT_WINDOW_HEIGHT_DP = 104
     const val EXPANDED_WINDOW_HEIGHT_DP = 236

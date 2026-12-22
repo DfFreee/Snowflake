@@ -1,6 +1,7 @@
 package com.rcmiku.music.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
@@ -139,26 +141,13 @@ fun MiniPlayer(
                     .graphicsLayer { translationX = dragOffsetX * 0.35f }
                     .padding(start = 8.dp, end = 6.dp, bottom = 3.dp),
             ) {
-                Box(Modifier.weight(1f)) {
-                    AnimatedContent(
-                        targetState = Triple(
-                            mediaMetadata.artworkUri?.toString(),
-                            mediaMetadata.title?.toString().orEmpty(),
-                            mediaMetadata.artist?.toString().orEmpty()
-                        ),
-                        transitionSpec = {
-                            (slideInHorizontally(tween(200)) { it / 6 } + fadeIn(tween(200))) togetherWith
-                                (slideOutHorizontally(tween(150)) { -it / 6 } + fadeOut(tween(150)))
-                        },
-                        label = "miniMediaInfoTransition"
-                    ) {
-                        MiniMediaInfo(
-                            mediaMetadata = mediaMetadata,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                            imageModifier = imageModifier
-                        )
-                    }
-                }
+                MiniMediaInfo(
+                    mediaMetadata = mediaMetadata,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp),
+                    imageModifier = imageModifier
+                )
 
                 IconButton(
                     onClick = {
@@ -221,38 +210,63 @@ fun MiniMediaInfo(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
     ) {
-        AsyncImage(
-            model = rememberCrossfadeImageRequest(mediaMetadata.artworkUri),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
+        // Stable outer cover container holds sharedElement modifier OUTSIDE AnimatedContent
+        // so rapid track changes never spawn two nodes competing for the same key.
+        Box(
             modifier = imageModifier
                 .size(46.dp)
                 .clip(RoundedCornerShape(ThumbnailCornerRadius))
-        )
+        ) {
+            Crossfade(
+                targetState = mediaMetadata.artworkUri,
+                animationSpec = tween(200),
+                label = "miniCoverCrossfade"
+            ) { artwork ->
+                AsyncImage(
+                    model = rememberCrossfadeImageRequest(artwork, durationMs = 180),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
 
-        Column(
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 10.dp)
+                .clipToBounds()
         ) {
-            mediaMetadata.title?.let {
-                Text(
-                    text = it.toString(),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            mediaMetadata.artist?.let {
-                Text(
-                    text = it.toString(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            AnimatedContent(
+                targetState = mediaMetadata.title?.toString().orEmpty() to
+                    mediaMetadata.artist?.toString().orEmpty(),
+                transitionSpec = {
+                    (slideInHorizontally(tween(200)) { it / 6 } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(150)) { -it / 6 } + fadeOut(tween(150)))
+                },
+                label = "miniTitleTransition"
+            ) { (title, artist) ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (title.isNotEmpty()) {
+                        Text(
+                            text = title,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (artist.isNotEmpty()) {
+                        Text(
+                            text = artist,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
     }

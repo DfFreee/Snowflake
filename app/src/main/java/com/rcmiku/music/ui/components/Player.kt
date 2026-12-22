@@ -369,22 +369,28 @@ fun Player(
                         }
                         .clickable { onClick() }
                 ) {
-                    AnimatedContent(
-                        targetState = mediaMetadata.artworkUri,
-                        transitionSpec = {
-                            (fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.96f)) togetherWith
-                                (fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 1.02f))
-                        },
-                        label = "playerArtworkTransition"
-                    ) { artwork ->
-                        AsyncImage(
-                            model = rememberCrossfadeImageRequest(artwork, durationMs = 200),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = imageModifier
-                                .clip(MaterialTheme.shapes.medium)
-                                .fillMaxSize()
-                        )
+                    // Shared element modifier sits on stable outer Box outside AnimatedContent
+                    // so exiting & entering covers never contend for the same sharedElement key.
+                    Box(
+                        modifier = imageModifier
+                            .fillMaxSize()
+                            .clip(MaterialTheme.shapes.medium)
+                    ) {
+                        AnimatedContent(
+                            targetState = mediaMetadata.artworkUri,
+                            transitionSpec = {
+                                (fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.96f)) togetherWith
+                                    (fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 1.02f))
+                            },
+                            label = "playerArtworkTransition"
+                        ) { artwork ->
+                            AsyncImage(
+                                model = rememberCrossfadeImageRequest(artwork, durationMs = 200),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 }
 

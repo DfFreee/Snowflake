@@ -63,6 +63,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -614,14 +615,58 @@ object DynamicIslandOverlayController {
         }
     }
 
-    private fun resolveFixedWindowWidthPx(ctx: Context, wm: WindowManager): Int {
-        val widthPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    private fun resolveScreenWidthPx(ctx: Context, wm: WindowManager): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { wm.currentWindowMetrics.bounds.width() }
                 .getOrDefault(ctx.resources.displayMetrics.widthPixels)
         } else {
             ctx.resources.displayMetrics.widthPixels
         }
-        return (widthPx * 0.94f).toInt().coerceAtLeast(1)
+
+    private fun resolveFixedWindowWidthPx(ctx: Context, wm: WindowManager): Int =
+        (resolveScreenWidthPx(ctx, wm) * 0.94f).toInt().coerceAtLeast(1)
+
+    private fun resolveTopCutoutRect(
+        ctx: Context,
+        wm: WindowManager
+    ): DynamicIslandCutoutGeometry.CutoutRect? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return runCatching {
+            val metricsInsets = wm.currentWindowMetrics.windowInsets
+            val cutout = metricsInsets.displayCutout ?: return@runCatching null
+            val statusTop = metricsInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+            val topRect = cutout.boundingRectTop.takeIf { !it.isEmpty }
+                ?: cutout.boundingRects.firstOrNull {
+                    it.top <= maxOf(statusTop, dpToPx(ctx, 24f)) && it.width() > 0 && it.height() > 0
+                }
+            topRect?.let {
+                DynamicIslandCutoutGeometry.CutoutRect(
+                    left = it.left,
+                    top = it.top,
+                    right = it.right,
+                    bottom = it.bottom
+                )
+            }
+        }.getOrNull()
+    }
+
+    private fun resolveCutoutAnchor(ctx: Context, wm: WindowManager): DynamicIslandCutoutGeometry.CutoutAnchor {
+        val screenW = resolveScreenWidthPx(ctx, wm)
+        val windowW = resolveFixedWindowWidthPx(ctx, wm).toFloat()
+        val windowLeft = ((screenW - windowW) * 0.5f).coerceAtLeast(0f)
+        val belowCutoutTopPx = resolveBelowCutoutTopPx(ctx, wm).toFloat()
+        val compactCardW = screenW * 0.84f
+        val compactCardH = dpToPx(ctx, 58f).toFloat()
+        val cutoutRect = resolveTopCutoutRect(ctx, wm)
+        return DynamicIslandCutoutGeometry.computeAnchor(
+            screenWidthPx = screenW,
+            windowLeftPx = windowLeft,
+            windowWidthPx = windowW,
+            belowCutoutTopPx = belowCutoutTopPx,
+            compactCardWidthPx = compactCardW,
+            compactCardHeightPx = compactCardH,
+            cutoutRect = cutoutRect
+        )
     }
 
     private fun attachOverlayIfNeeded() {
@@ -633,16 +678,19 @@ object DynamicIslandOverlayController {
         forceVisibleNonce = 0
         attachGeneration++
 
+        val belowCutoutTopPx = resolveBelowCutoutTopPx(ctx, wm)
         val params = WindowManager.LayoutParams(
             resolveFixedWindowWidthPx(ctx, wm),
-            dpToPx(ctx, GlobalIslandConfigRules.windowHeightDp(isExpanded).toFloat()),
+            // Start window at y=0 with transparent cutout stage above the card so enter/exit
+            // animations travel cleanly to/from the physical camera cutout with ZERO hard clipping!
+            belowCutoutTopPx + dpToPx(ctx, GlobalIslandConfigRules.windowHeightDp(isExpanded).toFloat()),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             buildBaseFlags(watchOutside = isExpanded),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = 0
-            y = resolveBelowCutoutTopPx(ctx, wm)
+            y = 0
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -662,11 +710,15 @@ object DynamicIslandOverlayController {
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
                 val recognizeState by RecognizeCaptureHub.state.collectAsState()
+                val liveBelowCutoutTopPx = resolveBelowCutoutTopPx(ctx, wm)
+                val cutoutAnchor = resolveCutoutAnchor(ctx, wm)
                 TransientDynamicIslandContent(
                     settings = currentSettings,
                     attachGeneration = attachGeneration,
                     isCardVisible = isCardVisible,
                     forceVisibleNonce = forceVisibleNonce,
+                    belowCutoutTopPx = liveBelowCutoutTopPx,
+                    cutoutAnchor = cutoutAnchor,
                     title = trackTitle,
                     artist = trackArtist,
                     artworkUri = trackArtworkUri,
@@ -765,9 +817,10 @@ object DynamicIslandOverlayController {
         val view = overlayView ?: return
         val params = layoutParams ?: return
         val nextFlags = buildBaseFlags(watchOutside = isExpandedNow)
-        val nextY = resolveBelowCutoutTopPx(ctx, wm)
+        val nextY = 0
         val nextW = resolveFixedWindowWidthPx(ctx, wm)
-        val nextH = dpToPx(ctx, GlobalIslandConfigRules.windowHeightDp(isExpandedNow).toFloat())
+        val nextH = resolveBelowCutoutTopPx(ctx, wm) +
+            dpToPx(ctx, GlobalIslandConfigRules.windowHeightDp(isExpandedNow).toFloat())
         if (params.flags != nextFlags || params.y != nextY || params.width != nextW || params.height != nextH) {
             params.flags = nextFlags
             params.y = nextY
@@ -804,6 +857,8 @@ private fun TransientDynamicIslandContent(
     attachGeneration: Int,
     isCardVisible: Boolean,
     forceVisibleNonce: Int,
+    belowCutoutTopPx: Int,
+    cutoutAnchor: DynamicIslandCutoutGeometry.CutoutAnchor,
     title: String,
     artist: String,
     artworkUri: String?,
@@ -845,35 +900,52 @@ private fun TransientDynamicIslandContent(
         }
     }
 
-    val enterSpring = remember { spring<Float>(dampingRatio = 0.84f, stiffness = 1000f) }
-    val exitTween = remember {
+    // Symmetric two-layer GPU Enter & Exit animations anchored to hardware DisplayCutout:
+    // - Shell expands/contracts smoothly between cutout pill & card with zero clipping at y=0.
+    // - Inner content fades in slightly after shell widens & fades out fast before shrink.
+    val shellEnterSpring = remember { spring<Float>(dampingRatio = 0.80f, stiffness = 680f) }
+    val shellExitTween = remember {
         tween<Float>(
-            durationMillis = GlobalIslandConfigRules.EXIT_TWEEN_MS,
+            durationMillis = 185,
             easing = FastOutLinearInEasing
         )
     }
     val cardAlpha by animateFloatAsState(
         targetValue = if (renderedVisible) 1f else 0f,
-        animationSpec = if (renderedVisible) enterSpring else exitTween,
-        label = "islandAlpha"
-    )
-    val cardScale by animateFloatAsState(
-        targetValue = if (renderedVisible) 1f else 0.90f,
-        animationSpec = if (renderedVisible) enterSpring else exitTween,
-        label = "islandScale"
-    )
-    val cardTranslationY by animateDpAsState(
-        targetValue = if (renderedVisible) 0.dp else (-22).dp,
         animationSpec = if (renderedVisible) {
-            spring(dampingRatio = 0.84f, stiffness = 1000f)
+            tween(durationMillis = 85)
         } else {
-            tween(
-                durationMillis = GlobalIslandConfigRules.EXIT_TWEEN_MS,
-                easing = FastOutLinearInEasing
-            )
+            tween(durationMillis = 70, delayMillis = 115, easing = FastOutLinearInEasing)
         },
+        label = "islandShellAlpha"
+    )
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (renderedVisible) 1f else 0f,
+        animationSpec = if (renderedVisible) {
+            tween(durationMillis = 130, delayMillis = 60)
+        } else {
+            tween(durationMillis = 75, easing = FastOutLinearInEasing)
+        },
+        label = "islandContentAlpha"
+    )
+    val cardScaleX by animateFloatAsState(
+        targetValue = if (renderedVisible) 1f else cutoutAnchor.hiddenScaleX,
+        animationSpec = if (renderedVisible) shellEnterSpring else shellExitTween,
+        label = "islandScaleX"
+    )
+    val cardScaleY by animateFloatAsState(
+        targetValue = if (renderedVisible) 1f else cutoutAnchor.hiddenScaleY,
+        animationSpec = if (renderedVisible) shellEnterSpring else shellExitTween,
+        label = "islandScaleY"
+    )
+    val cardTranslationYPx by animateFloatAsState(
+        targetValue = if (renderedVisible) 0f else cutoutAnchor.hiddenTranslationYPx,
+        animationSpec = if (renderedVisible) shellEnterSpring else shellExitTween,
         label = "islandTranslateY"
     )
+    val topStagePaddingDp = remember(belowCutoutTopPx, density) {
+        with(density) { belowCutoutTopPx.toDp() }
+    }
 
     val screenWidthDp = context.resources.configuration.screenWidthDp
     val targetWidth by animateDpAsState(
@@ -1034,17 +1106,19 @@ private fun TransientDynamicIslandContent(
                 } else {
                     Modifier
                 }
-            ),
+            )
+            .padding(top = topStagePaddingDp),
         contentAlignment = Alignment.TopCenter
     ) {
         Box(
             modifier = Modifier
                 .width(targetWidth)
                 .graphicsLayer {
+                    transformOrigin = TransformOrigin(cutoutAnchor.pivotFractionX, 0f)
                     alpha = cardAlpha
-                    scaleX = cardScale
-                    scaleY = cardScale
-                    translationY = cardTranslationY.toPx()
+                    scaleX = cardScaleX
+                    scaleY = cardScaleY
+                    translationY = cardTranslationYPx
                 }
                 .clip(shape)
                 .background(Color(0xF507090F))
@@ -1080,6 +1154,11 @@ private fun TransientDynamicIslandContent(
                 }
                 .padding(horizontal = 14.dp, vertical = if (isExpanded) 14.dp else 10.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = contentAlpha }
+            ) {
             when {
                 isMatchedShowing && matchedCandidate != null -> {
                     Row(
@@ -1355,6 +1434,7 @@ private fun TransientDynamicIslandContent(
                         }
                     }
                 }
+            }
             }
         }
     }
