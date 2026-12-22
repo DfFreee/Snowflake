@@ -13,6 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
@@ -46,6 +48,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -62,29 +65,39 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
+import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
 import com.rcmiku.music.constants.userIdKye
+import com.rcmiku.music.data.BiliFavoriteStore
+import com.rcmiku.music.data.BiliFavoriteTrack
 import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.insertSongsNext
 import com.rcmiku.music.extensions.playMediaAt
-import com.rcmiku.music.extensions.playMediaAtId
+import com.rcmiku.music.extensions.playMediaAtMediaId
 import com.rcmiku.music.extensions.setIntelligencePlaylist
 import com.rcmiku.music.extensions.setPlaylist
+import com.rcmiku.music.extensions.toBiliFavoriteMediaItemList
+import com.rcmiku.music.extensions.toMediaItemList
 import com.rcmiku.music.local.LocalMediaId
+import com.rcmiku.music.playback.BiliMediaId
+import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.ui.components.MultiSelectCheckbox
 import com.rcmiku.music.ui.components.PlaylistThumbnailImage
 import com.rcmiku.music.ui.components.SongListBottomSheet
@@ -122,6 +135,7 @@ fun PlaylistScreen(
     val playerState = LocalPlayerState.current
     val isPlaying = playerState?.isPlaying == true
     val currentMediaId = LocalMediaId.parseOnlineSongId(playerState?.currentMediaItem?.mediaId)
+    val currentRawMediaId = playerState?.currentMediaItem?.mediaId
     val playlistInfoState by playlistScreenViewModel.playlistInfo.collectAsState()
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }
     var selectSong by remember { mutableStateOf<Song?>(null) }
@@ -137,6 +151,7 @@ fun PlaylistScreen(
     val currentUserId by rememberPreference(userIdKye, 0L)
     val bottomContentPadding = LocalBottomContentPadding.current
     val multiSelect = rememberSongMultiSelectState<Long>()
+    var selectedBiliBvids by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val detail = playlistDetailState?.playlist
     val tracks = detail?.tracks.orEmpty()
@@ -150,11 +165,46 @@ fun PlaylistScreen(
             playlistName = detail?.name
         )
     }
+    val biliFavoritesAll by remember { BiliFavoriteStore.observeAll(context) }
+        .collectAsState(initial = emptyList())
+    val biliFavorites = if (isLikedPlaylist) biliFavoritesAll else emptyList()
     val isOwner = remember(detail, currentUserId, isLikedPlaylist) {
         isLikedPlaylist || (currentUserId > 0L && detail?.creator?.userId == currentUserId)
     }
     val selectedSongs = remember(tracks, multiSelect.selectedKeys) {
         tracks.filter { it.id in multiSelect.selectedKeys }
+    }
+    val totalSelectedCount = selectedSongs.size + if (isLikedPlaylist) selectedBiliBvids.size else 0
+    val totalLikedItemCount = tracks.size + biliFavorites.size
+
+    val playMergedLikedQueue: (String?) -> Unit = { targetMediaId ->
+        val controller = mediaController
+        val d = detail
+        if (controller != null && d != null) {
+            if (biliFavorites.isNotEmpty()) {
+                IntelligenceModeState.setActive(false)
+                val merged = biliFavorites.toBiliFavoriteMediaItemList() +
+                    tracks.toMediaItemList(sourceId = d.id)
+                controller.setMediaItems(merged)
+                if (targetMediaId != null) {
+                    controller.playMediaAtMediaId(targetMediaId)
+                } else {
+                    controller.playMediaAt(0)
+                }
+            } else {
+                controller.setPlaylist(tracks, sourceId = d.id)
+                if (targetMediaId != null) {
+                    controller.playMediaAtMediaId(targetMediaId)
+                } else {
+                    controller.playMediaAt()
+                }
+            }
+        }
+    }
+
+    val exitAllMultiSelect: () -> Unit = {
+        multiSelect.exit()
+        selectedBiliBvids = emptySet()
     }
 
     with(sharedTransitionScope) {
@@ -170,10 +220,20 @@ fun PlaylistScreen(
                     ) { selecting ->
                         if (selecting) {
                             SongMultiSelectTopBar(
-                                selectedCount = multiSelect.selectedKeys.size,
-                                allSelected = tracks.isNotEmpty() && multiSelect.selectedKeys.size == tracks.size,
-                                onClose = { multiSelect.exit() },
-                                onToggleSelectAll = { multiSelect.toggleSelectAll(tracks.map { it.id }) }
+                                selectedCount = totalSelectedCount,
+                                allSelected = totalLikedItemCount > 0 && totalSelectedCount == totalLikedItemCount,
+                                onClose = exitAllMultiSelect,
+                                onToggleSelectAll = {
+                                    val allSelected = totalLikedItemCount > 0 &&
+                                        totalSelectedCount == totalLikedItemCount
+                                    if (allSelected) {
+                                        multiSelect.toggleSelectAll(emptyList())
+                                        selectedBiliBvids = emptySet()
+                                    } else {
+                                        multiSelect.toggleSelectAll(tracks.map { it.id })
+                                        selectedBiliBvids = biliFavorites.mapTo(HashSet()) { it.bvid }
+                                    }
+                                }
                             )
                         } else {
                             TopAppBar(
@@ -269,10 +329,14 @@ fun PlaylistScreen(
                                     )
                                     Spacer(Modifier.height(6.dp))
                                     Text(
-                                        text = stringResource(
-                                            R.string.total_play_count,
-                                            formatPlayCount(detail.playCount)
-                                        ) + " " + formatTimestamp(detail.trackUpdateTime),
+                                        text = if (isLikedPlaylist && biliFavorites.isNotEmpty()) {
+                                            "共 $totalLikedItemCount 首（含 ${biliFavorites.size} 首 B站源）"
+                                        } else {
+                                            stringResource(
+                                                R.string.total_play_count,
+                                                formatPlayCount(detail.playCount)
+                                            ) + " " + formatTimestamp(detail.trackUpdateTime)
+                                        },
                                         style = MaterialTheme.typography.labelMedium,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -329,10 +393,7 @@ fun PlaylistScreen(
                                             }
                                         }
                                         Button(
-                                            onClick = {
-                                                mediaController?.setPlaylist(tracks, sourceId = detail.id)
-                                                mediaController?.playMediaAt()
-                                            },
+                                            onClick = { playMergedLikedQueue(null) },
                                             contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                                             modifier = Modifier.weight(1f)
                                         ) {
@@ -391,6 +452,49 @@ fun PlaylistScreen(
                                 }
                             }
 
+                            if (isLikedPlaylist && biliFavorites.isNotEmpty()) {
+                                itemsIndexed(biliFavorites, key = { _, it -> "bili_fav_${it.bvid}" }) { _, biliTrack ->
+                                    val isBiliChecked = biliTrack.bvid in selectedBiliBvids
+                                    val isBiliActive = currentRawMediaId == BiliMediaId.fromBvid(biliTrack.bvid)
+                                    BiliFavoriteRow(
+                                        track = biliTrack,
+                                        isActive = isBiliActive,
+                                        multiSelectActive = multiSelect.isActive,
+                                        checked = isBiliChecked,
+                                        onClick = {
+                                            if (multiSelect.isActive) {
+                                                selectedBiliBvids = if (isBiliChecked) {
+                                                    selectedBiliBvids - biliTrack.bvid
+                                                } else {
+                                                    selectedBiliBvids + biliTrack.bvid
+                                                }
+                                            } else {
+                                                playMergedLikedQueue(BiliMediaId.fromBvid(biliTrack.bvid))
+                                            }
+                                        },
+                                        onLongClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (!multiSelect.isActive) {
+                                                multiSelect.enter()
+                                                selectedBiliBvids = setOf(biliTrack.bvid)
+                                            } else {
+                                                selectedBiliBvids = if (isBiliChecked) {
+                                                    selectedBiliBvids - biliTrack.bvid
+                                                } else {
+                                                    selectedBiliBvids + biliTrack.bvid
+                                                }
+                                            }
+                                        },
+                                        onUnlike = {
+                                            coroutineScope.launch {
+                                                BiliFavoriteStore.removeBvids(context, listOf(biliTrack.bvid))
+                                                Toast.makeText(context, "已取消收藏", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+
                             itemsIndexed(tracks, key = { idx, song -> "pl_${song.id}_$idx" }) { index, song ->
                                 val isChecked = song.id in multiSelect.selectedKeys
                                 Row(
@@ -410,8 +514,7 @@ fun PlaylistScreen(
                                                 if (multiSelect.isActive) {
                                                     multiSelect.toggle(song.id)
                                                 } else {
-                                                    mediaController?.setPlaylist(tracks, sourceId = detail.id)
-                                                    mediaController?.playMediaAtId(song.id)
+                                                    playMergedLikedQueue(song.id.toString())
                                                 }
                                             },
                                             onLongClick = {
@@ -461,16 +564,16 @@ fun PlaylistScreen(
 
             SongMultiSelectActionBar(
                 visible = multiSelect.isActive,
-                selectedCount = selectedSongs.size,
+                selectedCount = totalSelectedCount,
                 bottomPadding = bottomContentPadding,
-                showAddToPlaylist = true,
+                showAddToPlaylist = selectedSongs.isNotEmpty(),
                 showRemoveFromPlaylist = isOwner,
                 removeFromPlaylistLabel = if (isLikedPlaylist) "取消红心" else "移出歌单",
                 onAddToPlaylist = { openBatchAddSheet = true },
                 onPlayNext = {
                     mediaController?.insertSongsNext(selectedSongs)
                     Toast.makeText(context, "已添加 ${selectedSongs.size} 首到下一首播放", Toast.LENGTH_SHORT).show()
-                    multiSelect.exit()
+                    exitAllMultiSelect()
                 },
                 onRemoveFromPlaylist = { showRemoveSelectedConfirm = true },
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -530,7 +633,7 @@ fun PlaylistScreen(
             text = {
                 Text(
                     if (isLikedPlaylist) {
-                        "确定取消红心所选 ${selectedSongs.size} 首歌曲吗？"
+                        "确定取消红心所选 $totalSelectedCount 首歌曲吗？"
                     } else {
                         "确定将所选 ${selectedSongs.size} 首歌曲移出当前歌单吗？"
                     }
@@ -545,21 +648,30 @@ fun PlaylistScreen(
                 TextButton(onClick = {
                     showRemoveSelectedConfirm = false
                     val ids = selectedSongs.map { it.id }
+                    val bvids = selectedBiliBvids.toList()
                     coroutineScope.launch {
                         if (isLikedPlaylist) {
-                            playlistScreenViewModel.unlikeTracks(ids, currentUserId)
-                                .onSuccess { count ->
-                                    Toast.makeText(context, "已取消红心 $count 首歌曲", Toast.LENGTH_SHORT).show()
-                                    multiSelect.exit()
-                                }
-                                .onFailure { err ->
-                                    Toast.makeText(context, err.message ?: "取消红心失败", Toast.LENGTH_SHORT).show()
-                                }
+                            var removedCount = 0
+                            if (bvids.isNotEmpty()) {
+                                BiliFavoriteStore.removeBvids(context, bvids)
+                                removedCount += bvids.size
+                            }
+                            if (ids.isNotEmpty()) {
+                                playlistScreenViewModel.unlikeTracks(ids, currentUserId)
+                                    .onSuccess { count -> removedCount += count }
+                                    .onFailure { err ->
+                                        Toast.makeText(context, err.message ?: "部分取消红心失败", Toast.LENGTH_SHORT).show()
+                                    }
+                            }
+                            if (removedCount > 0) {
+                                Toast.makeText(context, "已取消红心 $removedCount 首歌曲", Toast.LENGTH_SHORT).show()
+                            }
+                            exitAllMultiSelect()
                         } else {
                             playlistScreenViewModel.removeTracks(ids)
                                 .onSuccess {
                                     Toast.makeText(context, "已移出 ${ids.size} 首歌曲", Toast.LENGTH_SHORT).show()
-                                    multiSelect.exit()
+                                    exitAllMultiSelect()
                                 }
                                 .onFailure { err ->
                                     Toast.makeText(context, err.message ?: "移出失败", Toast.LENGTH_SHORT).show()
@@ -574,5 +686,101 @@ fun PlaylistScreen(
                 }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BiliFavoriteRow(
+    track: BiliFavoriteTrack,
+    isActive: Boolean,
+    multiSelectActive: Boolean,
+    checked: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onUnlike: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                when {
+                    checked -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                    isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.20f)
+                    else -> Color.Transparent
+                }
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(
+                start = if (multiSelectActive) 8.dp else 12.dp,
+                end = 4.dp,
+                top = 8.dp,
+                bottom = 8.dp
+            ),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        MultiSelectCheckbox(
+            visible = multiSelectActive,
+            checked = checked,
+            onToggle = onClick
+        )
+        AsyncImage(
+            model = track.coverUrl,
+            contentDescription = track.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(8.dp))
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer
+                ) {
+                    Text(
+                        text = "B站源",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+                val durStr = if (track.durationSec > 0) {
+                    " · %02d:%02d".format(track.durationSec / 60, track.durationSec % 60)
+                } else ""
+                Text(
+                    text = "${track.author}$durStr",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (!multiSelectActive) {
+            IconButton(onClick = onUnlike) {
+                Icon(
+                    imageVector = FavoriteFill,
+                    contentDescription = "取消红心",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
     }
 }

@@ -19,20 +19,27 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SearchBar
 import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,13 +49,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -56,15 +64,24 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
+import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
+import com.rcmiku.music.data.BiliFavoriteStore
+import com.rcmiku.music.data.BiliFavoriteTrack
 import com.rcmiku.music.extensions.addSong
 import com.rcmiku.music.extensions.insertSongsNext
+import com.rcmiku.music.extensions.playMediaAt
+import com.rcmiku.music.extensions.toBiliMediaItemList
+import com.rcmiku.music.playback.BiliCandidate
+import com.rcmiku.music.playback.BiliMediaId
+import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.ui.components.AlbumListItem
 import com.rcmiku.music.ui.components.ArtistListItem
 import com.rcmiku.music.ui.components.MultiSelectCheckbox
@@ -77,6 +94,8 @@ import com.rcmiku.music.ui.components.SongMultiSelectTopBar
 import com.rcmiku.music.ui.components.VoiceListItem
 import com.rcmiku.music.ui.components.rememberSongMultiSelectState
 import com.rcmiku.music.ui.icons.ArrowInsert
+import com.rcmiku.music.ui.icons.Favorite
+import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.GraphicEq
 import com.rcmiku.music.ui.icons.History
 import com.rcmiku.music.ui.icons.Remove
@@ -86,7 +105,9 @@ import com.rcmiku.music.ui.navigation.ArtistNav
 import com.rcmiku.music.ui.navigation.PlaylistNav
 import com.rcmiku.music.ui.navigation.RadioNav
 import com.rcmiku.music.ui.navigation.Screen
+import com.rcmiku.music.viewModel.SearchSource
 import com.rcmiku.music.viewModel.SearchViewModel
+import kotlinx.coroutines.launch
 import com.rcmiku.ncmapi.api.search.SearchType
 import com.rcmiku.ncmapi.model.Song
 import com.rcmiku.ncmapi.model.toAlbumList
@@ -103,12 +124,17 @@ fun SearchScreen(
 
     var searchValue by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val searchSource by searchViewModel.searchSource.collectAsState()
     val searchType by searchViewModel.searchType.collectAsState()
     val searchResults by searchViewModel.searchResults.collectAsState()
+    val biliResults by searchViewModel.biliResults.collectAsState()
+    val biliLoading by searchViewModel.biliLoading.collectAsState()
+    val biliError by searchViewModel.biliError.collectAsState()
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
     val isPlaying = playerState?.isPlaying == true
     val currentMediaId = playerState?.currentMediaItem?.mediaId?.toLongOrNull()
+    val currentRawMediaId = playerState?.currentMediaItem?.mediaId
     val searchHistoryState by searchViewModel.searchHistory.collectAsState(initial = emptyList())
     val suggestKeywordResponseState by searchViewModel.suggestKeywordResponse.collectAsState()
     val focusManager = LocalFocusManager.current
@@ -127,6 +153,9 @@ fun SearchScreen(
     var openBatchAddSheet by remember { mutableStateOf(false) }
     val multiSelect = rememberSongMultiSelectState<Long>()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val biliFavBvids by remember { BiliFavoriteStore.observeBvids(context) }
+        .collectAsState(initial = emptySet())
     val songResults = remember(searchResults) { searchResults.mapNotNull { it.song } }
     val selectedSongs = remember(songResults, multiSelect.selectedKeys) {
         songResults.filter { it.id in multiSelect.selectedKeys }
@@ -215,33 +244,159 @@ fun SearchScreen(
 
                 Spacer(Modifier.height(6.dp))
 
-                SecondaryTabRow(
-                    selectedTabIndex = state,
-                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    indicator = {
-                        FancyIndicator(
-                            MaterialTheme.colorScheme.primary,
-                            Modifier.tabIndicatorOffset(state)
-                        )
-                    }
-                ) {
-                    tab.forEachIndexed { index, item ->
-                        Tab(
-                            modifier = Modifier.clip(MaterialTheme.shapes.small),
-                            selected = state == index,
-                            onClick = {
-                                state = index
-                                if (item.first != SearchType.Song && multiSelect.isActive) {
-                                    multiSelect.exit()
-                                }
-                                searchViewModel.updateSearchType(item.first)
-                            },
-                            text = { Text(item.second) }
-                        )
+                SearchSourceSelectorRow(
+                    selected = searchSource,
+                    onSelect = { source ->
+                        if (source == SearchSource.BILIBILI && multiSelect.isActive) {
+                            multiSelect.exit()
+                        }
+                        searchViewModel.updateSearchSource(source)
+                    },
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
+
+                if (searchSource == SearchSource.NETEASE) {
+                    SecondaryTabRow(
+                        selectedTabIndex = state,
+                        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                        indicator = {
+                            FancyIndicator(
+                                MaterialTheme.colorScheme.primary,
+                                Modifier.tabIndicatorOffset(state)
+                            )
+                        }
+                    ) {
+                        tab.forEachIndexed { index, item ->
+                            Tab(
+                                modifier = Modifier.clip(MaterialTheme.shapes.small),
+                                selected = state == index,
+                                onClick = {
+                                    state = index
+                                    if (item.first != SearchType.Song && multiSelect.isActive) {
+                                        multiSelect.exit()
+                                    }
+                                    searchViewModel.updateSearchType(item.first)
+                                },
+                                text = { Text(item.second) }
+                            )
+                        }
                     }
                 }
 
-                AnimatedContent(
+                if (searchSource == SearchSource.BILIBILI) {
+                    when {
+                        biliLoading -> {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(30.dp))
+                                    Text(
+                                        text = "正在搜索 B 站音频...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        biliError != null -> {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = biliError.orEmpty(),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                    OutlinedButton(onClick = { searchViewModel.retryBiliSearch() }) {
+                                        Text("重试搜索")
+                                    }
+                                }
+                            }
+                        }
+
+                        biliResults.isEmpty() -> {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (searchValue.isBlank()) "输入关键词搜索 B 站音频" else "未找到相关 B 站结果",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        else -> {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                    start = 12.dp,
+                                    end = 12.dp,
+                                    top = 6.dp,
+                                    bottom = bottomContentPadding
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                itemsIndexed(biliResults, key = { _, it -> "bili_res_${it.bvid}" }) { idx, item ->
+                                    val isLiked = item.bvid.lowercase() in biliFavBvids
+                                    val isActive = currentRawMediaId == BiliMediaId.fromBvid(item.bvid)
+                                    BiliSearchResultRow(
+                                        item = item,
+                                        isActive = isActive,
+                                        isLiked = isLiked,
+                                        onPlay = {
+                                            IntelligenceModeState.setActive(false)
+                                            mediaController?.let { controller ->
+                                                controller.setMediaItems(biliResults.toBiliMediaItemList())
+                                                controller.playMediaAt(idx)
+                                            }
+                                        },
+                                        onToggleLike = {
+                                            scope.launch {
+                                                val liked = BiliFavoriteStore.toggle(
+                                                    context = context,
+                                                    track = BiliFavoriteTrack(
+                                                        bvid = item.bvid,
+                                                        title = item.title,
+                                                        author = item.author,
+                                                        coverUrl = item.coverUrl,
+                                                        durationSec = item.durationSec
+                                                    )
+                                                )
+                                                Toast.makeText(
+                                                    context,
+                                                    if (liked) "已收藏至我喜欢的音乐（B站源）" else "已取消收藏",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else AnimatedContent(
                     targetState = searchType,
                     transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(130)) },
                     modifier = Modifier.weight(1f),
@@ -432,6 +587,16 @@ fun SearchScreen(
                 LazyColumn(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomContentPadding)
                 ) {
+                    item(key = "expanded_source_row") {
+                        SearchSourceSelectorRow(
+                            selected = searchSource,
+                            onSelect = { source ->
+                                searchViewModel.updateSearchSource(source)
+                            },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
+
                     suggestKeywordResponseState?.data?.suggests?.let {
                         items(it) { item ->
                             SuggestItem(history = false, query = item.keyword, onInsert = {
@@ -483,9 +648,9 @@ fun SearchScreen(
                         }, onClick = {
                             searchValue = it
                             expanded = false
-                            searchViewModel.updateSearchValue(it)
-                            focusManager.moveFocus(FocusDirection.Right)
+                            focusManager.clearFocus(force = true)
                             keyboardController?.hide()
+                            searchViewModel.updateSearchValue(it)
                         }, onDelete = {
                             searchViewModel.deleteSearchQuery(it)
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -495,7 +660,7 @@ fun SearchScreen(
             }
         }
         SongMultiSelectActionBar(
-            visible = multiSelect.isActive && searchType == SearchType.Song && !expanded,
+            visible = multiSelect.isActive && searchSource == SearchSource.NETEASE && searchType == SearchType.Song && !expanded,
             selectedCount = selectedSongs.size,
             bottomPadding = bottomContentPadding,
             showAddToPlaylist = true,
@@ -570,4 +735,118 @@ fun SuggestItem(
             )
         }
     }
+}
+
+@Composable
+private fun SearchSourceSelectorRow(
+    selected: SearchSource,
+    onSelect: (SearchSource) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        FilterChip(
+            selected = selected == SearchSource.NETEASE,
+            onClick = { onSelect(SearchSource.NETEASE) },
+            label = { Text("网易云") }
+        )
+        FilterChip(
+            selected = selected == SearchSource.BILIBILI,
+            onClick = { onSelect(SearchSource.BILIBILI) },
+            label = { Text("B站") }
+        )
+    }
+}
+
+@Composable
+private fun BiliSearchResultRow(
+    item: BiliCandidate,
+    isActive: Boolean,
+    isLiked: Boolean,
+    onPlay: () -> Unit,
+    onToggleLike: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isActive) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.65f)
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onPlay)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            AsyncImage(
+                model = item.coverUrl,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(64.dp, 46.dp)
+                    .clip(RoundedCornerShape(8.dp))
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer
+                    ) {
+                        Text(
+                            text = "B站",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                    Text(
+                        text = "${item.author} · ${formatBiliDuration(item.durationSec)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            IconButton(onClick = onToggleLike) {
+                Icon(
+                    imageVector = if (isLiked) FavoriteFill else Favorite,
+                    contentDescription = if (isLiked) "取消收藏" else "收藏到我喜欢的音乐",
+                    tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+private fun formatBiliDuration(seconds: Int): String {
+    if (seconds <= 0) return "--:--"
+    val m = seconds / 60
+    val s = seconds % 60
+    return "%02d:%02d".format(m, s)
 }

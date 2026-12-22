@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rcmiku.music.data.searchHistoryDataStore
+import com.rcmiku.music.playback.BiliAudioFallbackClient
+import com.rcmiku.music.playback.BiliCandidate
 import com.rcmiku.ncmapi.api.search.SearchApi
 import com.rcmiku.ncmapi.api.search.SearchType
 import com.rcmiku.ncmapi.model.SearchResources
@@ -22,10 +24,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+enum class SearchSource {
+    NETEASE,
+    BILIBILI
+}
+
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     @ApplicationContext private val context: Context
 ) : ViewModel() {
+    private val _searchSource = MutableStateFlow(SearchSource.NETEASE)
+    val searchSource: StateFlow<SearchSource> = _searchSource.asStateFlow()
+
     private val _searchType = MutableStateFlow(SearchType.Song)
     val searchType: StateFlow<SearchType> = _searchType.asStateFlow()
 
@@ -33,20 +43,44 @@ class SearchViewModel @Inject constructor(
     private val _searchResults = MutableStateFlow<List<SearchResources>>(emptyList())
     val searchResults: StateFlow<List<SearchResources>> = _searchResults.asStateFlow()
 
+    private val _biliResults = MutableStateFlow<List<BiliCandidate>>(emptyList())
+    val biliResults: StateFlow<List<BiliCandidate>> = _biliResults.asStateFlow()
+
+    private val _biliLoading = MutableStateFlow(false)
+    val biliLoading: StateFlow<Boolean> = _biliLoading.asStateFlow()
+
+    private val _biliError = MutableStateFlow<String?>(null)
+    val biliError: StateFlow<String?> = _biliError.asStateFlow()
+
     private val _suggestKeywordResponse = MutableStateFlow<SearchSuggestKeywordResponse?>(null)
     val suggestKeywordResponse: StateFlow<SearchSuggestKeywordResponse?> =
         _suggestKeywordResponse.asStateFlow()
     private var suggestJob: Job? = null
+    private var biliSearchJob: Job? = null
+
+    fun updateSearchSource(source: SearchSource) {
+        if (_searchSource.value == source) return
+        _searchSource.value = source
+        fetchSearchResults()
+    }
 
     fun updateSearchType(searchType: SearchType) {
         _searchType.value = searchType
-        fetchSearchResults()
+        if (_searchSource.value == SearchSource.NETEASE) {
+            fetchSearchResults()
+        }
     }
 
     fun updateSearchValue(searchValue: String) {
         _searchValue.value = searchValue
-        saveSearch(searchValue)
+        if (searchValue.isNotBlank()) {
+            saveSearch(searchValue)
+        }
         fetchSearchResults()
+    }
+
+    fun retryBiliSearch() {
+        fetchBiliResults()
     }
 
     fun fetchSearchKeyword(searchValue: String) {
@@ -61,6 +95,14 @@ class SearchViewModel @Inject constructor(
         val keyword = _searchValue.value.trim()
         if (keyword.isEmpty()) {
             _searchResults.value = emptyList()
+            _biliResults.value = emptyList()
+            _biliError.value = null
+            _biliLoading.value = false
+            return
+        }
+
+        if (_searchSource.value == SearchSource.BILIBILI) {
+            fetchBiliResults()
             return
         }
 
@@ -71,6 +113,31 @@ class SearchViewModel @Inject constructor(
                 keyword = keyword,
                 type = _searchType.value
             ).getOrNull()?.data?.resources.orEmpty()
+        }
+    }
+
+    private fun fetchBiliResults() {
+        val keyword = _searchValue.value.trim()
+        if (keyword.isEmpty()) {
+            _biliResults.value = emptyList()
+            _biliError.value = null
+            _biliLoading.value = false
+            return
+        }
+        biliSearchJob?.cancel()
+        _biliLoading.value = true
+        _biliError.value = null
+        biliSearchJob = viewModelScope.launch {
+            BiliAudioFallbackClient.searchVideos(keyword = keyword, limit = 20)
+                .onSuccess { list ->
+                    _biliResults.value = list
+                    _biliError.value = null
+                }
+                .onFailure { err ->
+                    _biliResults.value = emptyList()
+                    _biliError.value = err.message ?: "B 站搜索失败，请重试"
+                }
+            _biliLoading.value = false
         }
     }
 

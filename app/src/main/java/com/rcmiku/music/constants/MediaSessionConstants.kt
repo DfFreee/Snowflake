@@ -12,7 +12,9 @@ object MediaSessionConstants {
     const val EXTRA_BILI_BVID = "bili_bvid"
     const val EXTRA_BILI_TITLE = "bili_title"
     const val EXTRA_BILI_AUTHOR = "bili_author"
+    const val EXTRA_BILI_COVER = "bili_cover"
     const val EXTRA_BILI_DURATION_SEC = "bili_duration_sec"
+    const val EXTRA_IS_BILI = "is_bili"
     const val EXTRA_SOURCE_ID = "source_id"
     const val EXTRA_SOURCE_NAME = "source_name"
     const val EXTRA_DURATION_MS = "duration_ms"
@@ -25,6 +27,7 @@ object MediaSessionConstants {
     const val SOURCE_LOCAL = "local"
     const val SOURCE_CLOUD = "cloud"
     const val SOURCE_RADIO = "radio"
+    const val SOURCE_BILIBILI = "bilibili"
     val CommandToggleLike = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
     val CommandToggleShuffle = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
     val CommandDislikeTrack = SessionCommand(ACTION_DISLIKE_TRACK, Bundle.EMPTY)

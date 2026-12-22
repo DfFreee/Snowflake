@@ -69,9 +69,11 @@ fun AudioSourcePickerBottomSheet(
     songId: Long = song?.id ?: 0L,
     songTitle: String = song?.name.orEmpty(),
     artistName: String = song?.ar?.joinToString(" / ") { it.name }.orEmpty(),
-    durationMs: Long = song?.dt ?: 0L
+    durationMs: Long = song?.dt ?: 0L,
+    activeBiliBvid: String? = null,
+    onPickBiliCandidate: ((BiliCandidate) -> Unit)? = null
 ) {
-    if (!openBottomSheet || songId <= 0L) return
+    if (!openBottomSheet || (songId <= 0L && onPickBiliCandidate == null)) return
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -79,7 +81,8 @@ fun AudioSourcePickerBottomSheet(
     val controller = LocalPlayerController.current.controller
     val customSources by remember { CustomAudioSourceStore.observeAll(context) }
         .collectAsState(initial = emptyMap())
-    val activeOverride = customSources[songId]
+    val activeOverride = if (songId > 0L) customSources[songId] else null
+    val highlightedBvid = activeBiliBvid ?: activeOverride?.bvid
 
     val defaultKeyword = remember(songTitle, artistName) {
         listOf(songTitle.trim(), artistName.trim()).filter { it.isNotEmpty() }.joinToString(" ")
@@ -116,7 +119,11 @@ fun AudioSourcePickerBottomSheet(
     }
 
     val applySource: (BiliCandidate?) -> Unit = { candidate ->
-        scope.launch {
+        if (onPickBiliCandidate != null && candidate != null) {
+            onPickBiliCandidate(candidate)
+            Toast.makeText(context, "已切换 B 站版本：${candidate.author}", Toast.LENGTH_SHORT).show()
+            onDismiss()
+        } else scope.launch {
             val activeController = controller
             if (activeController != null) {
                 val args = Bundle().apply {
@@ -292,7 +299,7 @@ fun AudioSourcePickerBottomSheet(
                             .heightIn(max = 380.dp)
                     ) {
                         items(candidates, key = { it.bvid }) { item ->
-                            val isSelected = activeOverride?.bvid == item.bvid
+                            val isSelected = highlightedBvid?.equals(item.bvid, ignoreCase = true) == true
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = if (isSelected) {

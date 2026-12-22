@@ -88,6 +88,8 @@ import com.rcmiku.music.R
 import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.LibraryPlaylistRules
+import com.rcmiku.music.data.LocalListeningStats
+import com.rcmiku.music.data.LocalListeningStatsStore
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.setPlaylist
@@ -98,6 +100,7 @@ import com.rcmiku.music.ui.components.rememberCrossfadeImageRequest
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.icons.Favorite
 import com.rcmiku.music.ui.icons.FavoriteFill
+import com.rcmiku.music.ui.icons.GraphicEq
 import com.rcmiku.music.ui.icons.HeartBroken
 import com.rcmiku.music.ui.icons.LibraryMusic
 import com.rcmiku.music.ui.icons.Login
@@ -126,6 +129,14 @@ fun LibraryScreen(
     val userInfoBatchState by libraryScreenViewModel.userInfo.collectAsState()
     val favoriteSongState by libraryScreenViewModel.favoriteSong.collectAsState()
     val userPlaylists by libraryScreenViewModel.userPlaylists.collectAsState()
+    val listeningStats by remember { LocalListeningStatsStore.observe(context) }
+        .collectAsState(initial = LocalListeningStats())
+    val todayKey = LocalListeningStatsStore.todayDateKey()
+    val statsSubtitle = remember(listeningStats, todayKey) {
+        val todayStr = LocalListeningStatsStore.formatDurationZh(listeningStats.dailySeconds[todayKey] ?: 0L)
+        val totalStr = LocalListeningStatsStore.formatDurationZh(listeningStats.totalSeconds)
+        "今日 $todayStr · 累计 $totalStr"
+    }
     val localLikedIds by remember {
         context.favoriteSongIdsDatastore.data.map { it.songIdsList }
     }.collectAsState(initial = emptyList())
@@ -217,6 +228,13 @@ fun LibraryScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                CompactLibraryTile(
+                    title = "听歌统计",
+                    subtitle = statsSubtitle,
+                    icon = GraphicEq,
+                    onClick = { navController.navigate(Screen.ListeningStats.route) },
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 Box(
                     modifier = Modifier
@@ -368,6 +386,13 @@ fun LibraryScreen(
                                 subtitle = "已订阅与我创建的播客电台",
                                 icon = LibraryMusic,
                                 onClick = { navController.navigate(Screen.PodcastLibrary.route) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            CompactLibraryTile(
+                                title = "听歌统计",
+                                subtitle = statsSubtitle,
+                                icon = GraphicEq,
+                                onClick = { navController.navigate(Screen.ListeningStats.route) },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }

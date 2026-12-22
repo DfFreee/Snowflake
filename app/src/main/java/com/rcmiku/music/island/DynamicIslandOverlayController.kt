@@ -96,7 +96,9 @@ import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.appearance.GlobalIslandConfigRules
 import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.data.DislikedTrackRepository
+import com.rcmiku.music.data.BiliFavoriteStore
 import com.rcmiku.music.data.favoriteSongIdsDatastore
+import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.extensions.addSong
 import com.rcmiku.music.extensions.removeSongAndAdvance
 import com.rcmiku.music.local.LocalAudioScanner
@@ -883,6 +885,8 @@ private fun TransientDynamicIslandContent(
     val favoriteIds by context.favoriteSongIdsDatastore.data
         .map { it.songIdsList }
         .collectAsState(initial = emptyList())
+    val biliFavBvids by remember { BiliFavoriteStore.observeBvids(context) }
+        .collectAsState(initial = emptySet())
     val isIntelligence by IntelligenceModeState.active.collectAsState()
 
     // Guarantee enter animation runs cleanly after first composed frame, with forced fallback.
@@ -1046,7 +1050,12 @@ private fun TransientDynamicIslandContent(
     }
     val shape = RoundedCornerShape(targetCorner)
     val onlineId = LocalMediaId.parseOnlineSongId(mediaId)
-    val isLiked = onlineId != null && favoriteIds.contains(onlineId)
+    val biliBvid = BiliMediaId.parseBvid(mediaId)
+    val isLiked = when {
+        biliBvid != null -> biliBvid.lowercase() in biliFavBvids
+        onlineId != null -> favoriteIds.contains(onlineId)
+        else -> false
+    }
     val matchedCandidate = (recognizeState as? RecognizeUiState.Matched)?.candidates?.firstOrNull()
 
     val performDislike: () -> Unit = {
@@ -1079,7 +1088,13 @@ private fun TransientDynamicIslandContent(
     }
 
     val performToggleLike: () -> Unit = {
-        if (onlineId != null) {
+        if (biliBvid != null) {
+            PlayerController.controller?.sendCustomCommand(
+                MediaSessionConstants.CommandToggleLike,
+                Bundle.EMPTY
+            )
+            onInteraction()
+        } else if (onlineId != null) {
             val actions = hostActionsProvider()
             if (actions != null) {
                 actions.toggleLike(onlineId, isLiked)
@@ -1312,6 +1327,8 @@ private fun TransientDynamicIslandContent(
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
+                            }
+                            if (onlineId != null || biliBvid != null) {
                                 IconButton(
                                     onClick = performToggleLike,
                                     modifier = Modifier.size(34.dp)

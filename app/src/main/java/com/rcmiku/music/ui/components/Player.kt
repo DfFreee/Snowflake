@@ -94,11 +94,14 @@ import com.rcmiku.music.R
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.music.data.BiliFavoriteStore
 import com.rcmiku.music.data.CustomAudioSourceStore
 import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.removeSongAndAdvance
+import com.rcmiku.music.extensions.toMediaItem
 import com.rcmiku.music.local.LocalMediaId
+import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
@@ -160,10 +163,12 @@ fun Player(
     val shuffleMode = playerState?.shuffleModeEnabled == true
     val mediaId = playerState?.currentMediaItem?.mediaId
     val isLocalTrack = LocalMediaId.isLocal(mediaId)
+    val biliBvid = BiliMediaId.parseBvid(mediaId)
+    val isBiliTrack = biliBvid != null
     val onlineSongId = LocalMediaId.parseOnlineSongId(mediaId)
     val isIntelligenceMode by IntelligenceModeState.active.collectAsState()
     val currentSong = remember(mediaId) {
-        if (isLocalTrack) null else {
+        if (isLocalTrack || isBiliTrack) null else {
             playerState?.currentMediaItem?.mediaMetadata?.extras?.getString("song")?.let { raw ->
                 runCatching { json.decodeFromString<Song>(raw) }.getOrNull()
             }
@@ -176,12 +181,18 @@ fun Player(
     val context = LocalContext.current
     val customSources by remember { CustomAudioSourceStore.observeAll(context) }
         .collectAsState(initial = emptyMap())
+    val biliFavBvids by remember { BiliFavoriteStore.observeBvids(context) }
+        .collectAsState(initial = emptySet())
     val activeBiliOverride = onlineSongId?.let { customSources[it] }
     val coroutineScope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
         .collectAsState(emptyList())
-    val isLiked = onlineSongId != null && songIds.contains(onlineSongId)
+    val isLiked = when {
+        biliBvid != null -> biliBvid.lowercase() in biliFavBvids
+        onlineSongId != null -> songIds.contains(onlineSongId)
+        else -> false
+    }
 
     val screenHeight = LocalConfiguration.current.screenHeightDp
     val density = LocalDensity.current
@@ -292,12 +303,12 @@ fun Player(
                         }
                     }
 
-                    if (!isLocalTrack && onlineSongId != null) {
+                    if (!isLocalTrack && (onlineSongId != null || isBiliTrack)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (isIntelligenceMode) {
+                            if (isIntelligenceMode && !isBiliTrack) {
                                 Surface(
                                     shape = RoundedCornerShape(50),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
@@ -324,7 +335,7 @@ fun Player(
                                     }
                                 }
                             }
-                            val usingBili = activeBiliOverride != null
+                            val usingBili = isBiliTrack || activeBiliOverride != null
                             Surface(
                                 shape = RoundedCornerShape(50),
                                 color = if (usingBili) {
@@ -356,7 +367,11 @@ fun Player(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = if (usingBili) "B站音频 · 换源 ▾" else "网易云 · 换源 ▾",
+                                        text = when {
+                                            isBiliTrack -> "B站直连 · 换源 ▾"
+                                            activeBiliOverride != null -> "B站音频 · 换源 ▾"
+                                            else -> "网易云 · 换源 ▾"
+                                        },
                                         style = MaterialTheme.typography.labelMedium,
                                         color = if (usingBili) {
                                             MaterialTheme.colorScheme.onPrimaryContainer
@@ -854,16 +869,28 @@ fun Player(
             }
         )
 
-        if (!isLocalTrack && onlineSongId != null) {
+        if (!isLocalTrack && (onlineSongId != null || isBiliTrack)) {
             AudioSourcePickerBottomSheet(
                 song = currentSong,
-                songId = onlineSongId,
+                songId = onlineSongId ?: 0L,
                 songTitle = currentSong?.name ?: mediaMetadata.title?.toString().orEmpty(),
                 artistName = currentSong?.ar?.joinToString(" / ") { it.name }
                     ?: mediaMetadata.artist?.toString().orEmpty(),
                 durationMs = currentSong?.dt
                     ?: mediaMetadata.extras?.getLong(MediaSessionConstants.EXTRA_DURATION_MS)
                     ?: duration.coerceAtLeast(0L),
+                activeBiliBvid = biliBvid,
+                onPickBiliCandidate = if (isBiliTrack) { candidate ->
+                    mediaController?.let { controller ->
+                        val idx = controller.currentMediaItemIndex
+                        if (idx >= 0) {
+                            controller.replaceMediaItem(idx, candidate.toMediaItem())
+                            controller.seekTo(idx, 0L)
+                            controller.prepare()
+                            controller.play()
+                        }
+                    }
+                } else null,
                 openBottomSheet = openSourcePicker,
                 onDismiss = { openSourcePicker = false }
             )

@@ -28,6 +28,7 @@ import com.rcmiku.music.ui.screen.ExploreScreen
 import com.rcmiku.music.ui.screen.HomeScreen
 import com.rcmiku.music.ui.screen.LibraryScreen
 import com.rcmiku.music.ui.screen.ListScreen
+import com.rcmiku.music.ui.screen.ListeningStatsScreen
 import com.rcmiku.music.ui.screen.LocalMusicScreen
 import com.rcmiku.music.ui.screen.LoginScreen
 import com.rcmiku.music.ui.screen.PlaylistScreen
@@ -116,6 +117,7 @@ fun NavGraph(
             composable(Screen.Appearance.route) { AppearanceSettingsScreen(navController = navController) }
             composable(Screen.WallpaperCrop.route) { WallpaperCropScreen(navController = navController) }
             composable(Screen.DislikedTracks.route) { DislikedTracksScreen(navController = navController) }
+            composable(Screen.ListeningStats.route) { ListeningStatsScreen(navController = navController) }
             composable<PlaylistNav> {
                 PlaylistScreen(
                     navController = navController,

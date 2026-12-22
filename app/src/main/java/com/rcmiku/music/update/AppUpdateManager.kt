@@ -58,7 +58,7 @@ object AppUpdateManager {
 
     fun currentVersionName(context: Context): String = runCatching {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
-    }.getOrDefault("1.3.1")
+    }.getOrDefault("1.3.2")
 
     private fun checkViaLatestRedirect(current: String, ignoredTag: String, silent: Boolean): AvailableUpdate? {
         val conn = (URL(RELEASES_LATEST_WEB).openConnection() as HttpURLConnection).apply {

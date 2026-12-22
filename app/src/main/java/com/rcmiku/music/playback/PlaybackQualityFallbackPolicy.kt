@@ -46,6 +46,9 @@ object PlaybackQualityFallbackPolicy {
         if (url.isNullOrBlank()) return false
         val lower = url.lowercase()
         return lower.contains("bilivideo.") ||
+            lower.contains("szbdyd.") ||
+            lower.contains("hdslb.") ||
+            lower.contains("biliapi.") ||
             lower.contains("akamaized.") ||
             lower.contains("bilibili.com")
     }

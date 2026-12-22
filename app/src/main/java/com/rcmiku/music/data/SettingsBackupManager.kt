@@ -48,7 +48,9 @@ data class SnowflakeBackupPayload(
     val biliAudioFallbackEnabled: Boolean = false,
     val lyricFontScale: Float = 1.0f,
     val lyricOffsets: Map<String, Long> = emptyMap(),
-    val customAudioSources: Map<Long, BiliSourceOverride> = emptyMap()
+    val customAudioSources: Map<Long, BiliSourceOverride> = emptyMap(),
+    val biliFavorites: List<BiliFavoriteTrack> = emptyList(),
+    val localListeningStats: LocalListeningStats = LocalListeningStats()
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1
@@ -86,6 +88,8 @@ object SettingsBackupManager {
         val artists = DislikedTrackRepository.observeArtists(context).first()
         val offsets = LyricOffsetStore.observeAll(context).first()
         val sources = CustomAudioSourceStore.observeAll(context).first()
+        val biliFavorites = BiliFavoriteStore.getAll(context)
+        val listeningStats = LocalListeningStatsStore.get(context)
 
         val payload = SnowflakeBackupPayload(
             schemaVersion = SnowflakeBackupPayload.CURRENT_SCHEMA_VERSION,
@@ -108,7 +112,9 @@ object SettingsBackupManager {
             biliAudioFallbackEnabled = prefs[biliAudioFallbackKey] ?: false,
             lyricFontScale = (prefs[lyricFontScaleKey] ?: 1.0f).coerceIn(0.8f, 1.4f),
             lyricOffsets = offsets,
-            customAudioSources = sources
+            customAudioSources = sources,
+            biliFavorites = biliFavorites,
+            localListeningStats = listeningStats
         )
         return encodePayload(payload)
     }
@@ -149,6 +155,8 @@ object SettingsBackupManager {
         }
         LyricOffsetStore.replaceAll(context, payload.lyricOffsets)
         CustomAudioSourceStore.replaceAll(context, payload.customAudioSources)
+        BiliFavoriteStore.replaceAll(context, payload.biliFavorites)
+        LocalListeningStatsStore.replaceAll(context, payload.localListeningStats)
         withContext(Dispatchers.Main) {
             DynamicIslandOverlayController.onSettingsOrPermissionChanged(context)
         }

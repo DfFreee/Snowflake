@@ -9,6 +9,7 @@ import android.content.res.Configuration
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -64,11 +65,14 @@ import com.rcmiku.music.constants.audioQualityKey
 import com.rcmiku.music.constants.autoSkipNextOnErrorKey
 import com.rcmiku.music.constants.use40DpIconKey
 import com.rcmiku.music.constants.userIdKye
+import com.rcmiku.music.data.BiliFavoriteStore
+import com.rcmiku.music.data.BiliFavoriteTrack
 import com.rcmiku.music.data.BiliSourceOverride
 import com.rcmiku.music.data.CustomAudioSourceStore
 import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.LibraryRefreshBus
+import com.rcmiku.music.data.LocalListeningStatsStore
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.removeSongAndAdvance
 import com.rcmiku.music.extensions.resolveSmartPlaybackUri
@@ -106,6 +110,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 @UnstableApi
@@ -113,17 +118,21 @@ class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private var favoriteSongIds: List<Long> by mutableStateOf(emptyList())
+    private var biliFavoriteBvids: Set<String> = emptySet()
     private val use40DpIcon by preference(this, use40DpIconKey, false)
     private val userId by preference(this, userIdKye, 0L)
     private val audioQuality by enumPreference(this, audioQualityKey, SongLevel.STANDARD)
     private var scrobbleJob: Job? = null
     private var scrobbleState: ScrobbleState? = null
+    private var statsJob: Job? = null
+    private var statsSession: ListeningStatsSession? = null
     private var audioManager: AudioManager? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var noisyReceiverRegistered = false
     private val alwaysSkipPrevious = AtomicBoolean(true)
     private val autoSkipNextOnError by preference(this, autoSkipNextOnErrorKey, false)
     private val customSourcesRef = AtomicReference<Map<Long, BiliSourceOverride>>(emptyMap())
+    private val sourceReloadRev = AtomicLong(0L)
     private val trackMetaCache = ConcurrentHashMap<String, Triple<String, String, Long>>()
     private var consecutiveFailures = 0
     @Volatile
@@ -250,14 +259,37 @@ class PlaybackService : MediaSessionService() {
                             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
                         )
                     }
+                    // Native Bilibili audio track: bili://<bvid>
+                    if (dataSpec.uri.scheme.equals(BiliMediaId.URI_SCHEME, ignoreCase = true)) {
+                        val bvid = dataSpec.uri.host?.takeIf { it.isNotBlank() }
+                            ?: dataSpec.uri.path?.trimStart('/').orEmpty()
+                        val biliUrl = runBlocking {
+                            BiliAudioFallbackClient.resolveAudioUrlByBvid(bvid)
+                        }.getOrNull() ?: throw PlaybackException(
+                            "B 站音频解析失败",
+                            null,
+                            PlaybackException.ERROR_CODE_REMOTE_ERROR
+                        )
+                        return@Factory dataSpec.withUri(Uri.parse(biliUrl)).withRequestHeaders(
+                            mapOf(
+                                "Referer" to BiliAudioFallbackClient.REFERER,
+                                "Origin" to BiliAudioFallbackClient.ORIGIN,
+                                "User-Agent" to BiliAudioFallbackClient.DESKTOP_USER_AGENT
+                            )
+                        )
+                    }
                     val rawPath = dataSpec.uri.path.orEmpty()
                     val songIdStr = rawPath.trimStart('/').substringBefore('?')
+                    val cleanQuery = SourceReloadUriBuilder.stripSourceReloadParams(dataSpec.uri.query)
+                    val numericSongId = songIdStr.toLongOrNull()
+                    val hasManualBiliOverride = numericSongId != null &&
+                        customSourcesRef.get().containsKey(numericSongId)
                     val cachedMeta = trackMetaCache[songIdStr] ?: lookupTrackMetaOnMain(songIdStr)
                     val resolvedUri = runBlocking {
                         resolveSmartPlaybackUri(
                             context = applicationContext,
                             path = rawPath,
-                            query = dataSpec.uri.query,
+                            query = cleanQuery,
                             preferredLevel = audioQuality,
                             songTitle = cachedMeta?.first.orEmpty(),
                             artistName = cachedMeta?.second.orEmpty(),
@@ -276,7 +308,7 @@ class PlaybackService : MediaSessionService() {
                         PlaybackException.ERROR_CODE_REMOTE_ERROR
                     )
                     val resolvedStr = resolvedUri.toString()
-                    if (PlaybackQualityFallbackPolicy.isBilibiliCdnUrl(resolvedStr)) {
+                    if (hasManualBiliOverride || PlaybackQualityFallbackPolicy.isBilibiliCdnUrl(resolvedStr)) {
                         dataSpec.withUri(resolvedUri).withRequestHeaders(
                             mapOf(
                                 "Referer" to BiliAudioFallbackClient.REFERER,
@@ -292,9 +324,17 @@ class PlaybackService : MediaSessionService() {
                     .setCache(AudioCache.get(this@PlaybackService))
                     .setUpstreamDataSourceFactory(resolvingDataSourceFactory)
                     .setCacheKeyFactory { dataSpec ->
+                        if (dataSpec.uri.scheme.equals(BiliMediaId.URI_SCHEME, ignoreCase = true)) {
+                            val bvid = dataSpec.uri.host?.takeIf { it.isNotBlank() }
+                                ?: dataSpec.uri.path?.trimStart('/').orEmpty()
+                            return@setCacheKeyFactory "bili#${bvid.lowercase()}#v4"
+                        }
+                        if (!dataSpec.key.isNullOrBlank()) {
+                            return@setCacheKeyFactory dataSpec.key!!
+                        }
                         val songId = dataSpec.uri.path.orEmpty().trimStart('/').substringBefore('?').toLongOrNull()
                         val overrideTag = songId?.let { customSourcesRef.get()[it]?.bvid } ?: "ncm"
-                        "${dataSpec.key ?: dataSpec.uri}#${audioQuality.value}#$overrideTag#v3"
+                        "${dataSpec.uri.path.orEmpty()}#${audioQuality.value}#$overrideTag#v4"
                     }
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 val localDataSourceFactory = DefaultDataSource.Factory(this@PlaybackService)
@@ -339,7 +379,7 @@ class PlaybackService : MediaSessionService() {
         val audioOffloadPreferences =
             TrackSelectionParameters.AudioOffloadPreferences.Builder()
                 .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED)
-                .setIsGaplessSupportRequired(true)
+                .setIsGaplessSupportRequired(false)
                 .build()
         player.trackSelectionParameters =
             player.trackSelectionParameters
@@ -376,6 +416,7 @@ class PlaybackService : MediaSessionService() {
         observeIconPreference()
         observeAlwaysSkipPrevious()
         observeCustomAudioSources()
+        observeBiliFavorites()
         observeFavoriteSongIds()
         observeScrobble(player)
         registerOutputDisconnectGuards()
@@ -441,6 +482,8 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         DynamicIslandOverlayController.unbindPlaybackHost(this)
         unregisterOutputDisconnectGuards()
+        flushListeningStatsAsync()
+        statsJob?.cancel()
         scrobbleJob?.cancel()
         scope.cancel()
         boundExoPlayer = null
@@ -461,7 +504,16 @@ class PlaybackService : MediaSessionService() {
         mediaSession
 
     fun updateCustomLayout() {
-        val onlineId = LocalMediaId.parseOnlineSongId(mediaSession?.player?.currentMediaItem?.mediaId)
+        val currentMediaId = mediaSession?.player?.currentMediaItem?.mediaId
+        val biliBvid = BiliMediaId.parseBvid(currentMediaId)
+        if (biliBvid != null) {
+            val isBiliLiked = biliBvid.lowercase() in biliFavoriteBvids
+            mediaSession?.setCustomLayout(
+                ImmutableList.of(if (isBiliLiked) favoriteButtonOn else favoriteButton)
+            )
+            return
+        }
+        val onlineId = LocalMediaId.parseOnlineSongId(currentMediaId)
         if (onlineId == null) {
             // Hide online-only actions (Like / Dislike) when playing local audio
             mediaSession?.setCustomLayout(ImmutableList.of())
@@ -501,6 +553,18 @@ class PlaybackService : MediaSessionService() {
         val mediaItemIndex: Int,
         var playedSeconds: Int = 0,
         var reported: Boolean = false
+    )
+
+    private data class ListeningStatsSession(
+        val mediaId: String,
+        val title: String,
+        val artist: String,
+        val coverUrl: String,
+        val sourceType: String,
+        var pendingSeconds: Long = 0L,
+        var sessionSeconds: Long = 0L,
+        var playCountRecorded: Boolean = false,
+        var pendingNewPlay: Boolean = false
     )
 
     private fun observeScrobble(player: Player) {
@@ -571,10 +635,16 @@ class PlaybackService : MediaSessionService() {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
                     consecutiveFailures = 0
                 }
+                flushListeningStatsAsync()
+                statsSession = mediaItem?.let { buildListeningSession(it) }
+                syncAudioOffloadForItem(player, mediaItem)
                 cacheTrackMeta(mediaItem)
                 resetScrobble(player)
                 updateCustomLayout()
-                if (player.isPlaying) startScrobbleTicker(player)
+                if (player.isPlaying) {
+                    startScrobbleTicker(player)
+                    startStatsTicker(player)
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -582,8 +652,10 @@ class PlaybackService : MediaSessionService() {
                     consecutiveFailures = 0
                     cacheTrackMeta(player.currentMediaItem)
                     startScrobbleTicker(player)
+                    startStatsTicker(player)
                 } else {
                     stopScrobbleTicker()
+                    stopStatsTickerAndFlush()
                 }
             }
 
@@ -597,6 +669,7 @@ class PlaybackService : MediaSessionService() {
                 }
                 if (playbackState == Player.STATE_ENDED) {
                     stopScrobbleTicker()
+                    stopStatsTickerAndFlush()
                 }
             }
         })
@@ -806,6 +879,160 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun observeBiliFavorites() {
+        scope.launch {
+            BiliFavoriteStore.observeBvids(applicationContext)
+                .distinctUntilChanged()
+                .collect { bvids ->
+                    biliFavoriteBvids = bvids
+                    updateCustomLayout()
+                }
+        }
+    }
+
+    private fun syncAudioOffloadForItem(player: Player, mediaItem: MediaItem?) {
+        val mediaId = mediaItem?.mediaId
+        val onlineId = LocalMediaId.parseOnlineSongId(mediaId)
+        val isBiliActive = BiliMediaId.isBili(mediaId) ||
+            (onlineId != null && customSourcesRef.get().containsKey(onlineId))
+        val targetMode = if (isBiliActive) {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+        } else {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+        }
+        val currentParams = player.trackSelectionParameters
+        if (currentParams.audioOffloadPreferences.audioOffloadMode != targetMode) {
+            player.trackSelectionParameters = currentParams.buildUpon()
+                .setAudioOffloadPreferences(
+                    TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                        .setAudioOffloadMode(targetMode)
+                        .setIsGaplessSupportRequired(false)
+                        .build()
+                )
+                .build()
+        }
+    }
+
+    private fun buildListeningSession(mediaItem: MediaItem): ListeningStatsSession {
+        val mediaId = mediaItem.mediaId
+        val meta = mediaItem.mediaMetadata
+        val onlineId = LocalMediaId.parseOnlineSongId(mediaId)
+        val sourceType = when {
+            LocalMediaId.isLocal(mediaId) -> LocalListeningStatsStore.SOURCE_LOCAL
+            BiliMediaId.isBili(mediaId) ||
+                (onlineId != null && customSourcesRef.get().containsKey(onlineId)) ->
+                LocalListeningStatsStore.SOURCE_BILIBILI
+            else -> LocalListeningStatsStore.SOURCE_NETEASE
+        }
+        return ListeningStatsSession(
+            mediaId = mediaId,
+            title = meta.title?.toString().orEmpty(),
+            artist = meta.artist?.toString().orEmpty(),
+            coverUrl = meta.artworkUri?.toString().orEmpty(),
+            sourceType = sourceType
+        )
+    }
+
+    private fun startStatsTicker(player: Player) {
+        val item = player.currentMediaItem ?: return
+        if (statsSession?.mediaId != item.mediaId) {
+            flushListeningStatsAsync()
+            statsSession = buildListeningSession(item)
+        }
+        if (statsJob?.isActive == true) return
+        statsJob = scope.launch {
+            while (isActive) {
+                delay(1000L)
+                if (!player.isPlaying) break
+                val s = statsSession ?: player.currentMediaItem?.let(::buildListeningSession)?.also {
+                    statsSession = it
+                } ?: continue
+                s.pendingSeconds += 1L
+                s.sessionSeconds += 1L
+                if (!s.playCountRecorded && s.sessionSeconds >= 15L) {
+                    s.playCountRecorded = true
+                    s.pendingNewPlay = true
+                }
+                if (s.pendingSeconds >= 10L) {
+                    flushListeningStatsAsync()
+                }
+            }
+        }
+    }
+
+    private fun stopStatsTickerAndFlush() {
+        statsJob?.cancel()
+        statsJob = null
+        flushListeningStatsAsync()
+    }
+
+    private fun flushListeningStatsAsync() {
+        val s = statsSession ?: return
+        val delta = s.pendingSeconds
+        val newPlay = s.pendingNewPlay
+        if (delta <= 0L && !newPlay) return
+        s.pendingSeconds = 0L
+        s.pendingNewPlay = false
+        val dateKey = LocalListeningStatsStore.todayDateKey()
+        val nowMs = System.currentTimeMillis()
+        val snapshotId = s.mediaId
+        val snapshotTitle = s.title
+        val snapshotArtist = s.artist
+        val snapshotCover = s.coverUrl
+        val snapshotSource = s.sourceType
+        scope.launch(Dispatchers.IO) {
+            LocalListeningStatsStore.record(
+                context = applicationContext,
+                dateKey = dateKey,
+                mediaId = snapshotId,
+                title = snapshotTitle,
+                artist = snapshotArtist,
+                coverUrl = snapshotCover,
+                sourceType = snapshotSource,
+                deltaSec = delta,
+                isNewSession = newPlay,
+                nowMs = nowMs
+            )
+        }
+    }
+
+    private fun toggleBiliLike(currentItem: MediaItem, bvid: String) {
+        val meta = currentItem.mediaMetadata
+        val durationSec = ((meta.extras?.getLong(MediaSessionConstants.EXTRA_DURATION_MS) ?: 0L) / 1000L)
+            .toInt().coerceAtLeast(0)
+        val track = BiliFavoriteTrack(
+            bvid = bvid,
+            title = meta.title?.toString().orEmpty(),
+            author = meta.extras?.getString(MediaSessionConstants.EXTRA_BILI_AUTHOR)
+                ?: meta.artist?.toString().orEmpty(),
+            coverUrl = meta.extras?.getString(MediaSessionConstants.EXTRA_BILI_COVER)
+                ?: meta.artworkUri?.toString().orEmpty(),
+            durationSec = durationSec
+        )
+        scope.launch {
+            val liked = BiliFavoriteStore.toggle(applicationContext, track)
+            DislikeFeedbackBus.showMessage(
+                if (liked) "已收藏至我喜欢的音乐（B站源）" else "已取消收藏"
+            )
+        }
+    }
+
+    private fun buildReloadedSourceMediaItem(
+        currentItem: MediaItem,
+        overrideBvid: String?,
+        rev: Long
+    ): MediaItem {
+        val rawUri = currentItem.localConfiguration?.uri?.toString()
+            ?: currentItem.mediaId
+        val newUriStr = SourceReloadUriBuilder.buildReloadedSourceUriString(rawUri, overrideBvid, rev)
+        val songKey = currentItem.mediaId.trimStart('/').substringBefore('?')
+        val tag = overrideBvid?.trim()?.takeIf { it.isNotEmpty() } ?: "ncm"
+        return currentItem.buildUpon()
+            .setUri(Uri.parse(newUriStr))
+            .setCustomCacheKey("$songKey#${audioQuality.value}#$tag#v4")
+            .build()
+    }
+
     @kotlin.OptIn(FlowPreview::class)
     private fun observeFavoriteSongIds() {
         scope.launch {
@@ -847,8 +1074,14 @@ class PlaybackService : MediaSessionService() {
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             if (customCommand.customAction == MediaSessionConstants.ACTION_TOGGLE_LIKE) {
-                LocalMediaId.parseOnlineSongId(session.player.currentMediaItem?.mediaId)?.let {
-                    toggleLike(it !in favoriteSongIds, it)
+                val currentItem = session.player.currentMediaItem
+                val biliBvid = BiliMediaId.parseBvid(currentItem?.mediaId)
+                if (currentItem != null && biliBvid != null) {
+                    toggleBiliLike(currentItem, biliBvid)
+                } else {
+                    LocalMediaId.parseOnlineSongId(currentItem?.mediaId)?.let {
+                        toggleLike(it !in favoriteSongIds, it)
+                    }
                 }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
@@ -915,7 +1148,14 @@ class PlaybackService : MediaSessionService() {
                         val idx = currentPlayer.currentMediaItemIndex
                         if (idx >= 0) {
                             consecutiveFailures = 0
-                            currentPlayer.replaceMediaItem(idx, currentItem)
+                            val rev = sourceReloadRev.incrementAndGet()
+                            val reloadedItem = buildReloadedSourceMediaItem(
+                                currentItem = currentItem,
+                                overrideBvid = newOverride?.bvid,
+                                rev = rev
+                            )
+                            syncAudioOffloadForItem(currentPlayer, reloadedItem)
+                            currentPlayer.replaceMediaItem(idx, reloadedItem)
                             currentPlayer.seekTo(idx, 0L)
                             currentPlayer.prepare()
                             currentPlayer.play()

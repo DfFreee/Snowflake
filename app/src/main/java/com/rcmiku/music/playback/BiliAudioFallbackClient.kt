@@ -5,6 +5,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -31,6 +32,10 @@ object BiliAudioFallbackClient {
     private const val STREAM_CACHE_TTL_MS = 45 * 60 * 1000L
     private const val CONNECT_TIMEOUT_MS = 8_000
     private const val READ_TIMEOUT_MS = 10_000
+    private const val PROBE_TIMEOUT_MS = 3_500
+    private const val MAX_PROBED_URLS = 4
+    private val htmlTagRegex = Regex("<[^>]+>")
+    private val PREFERRED_AAC_IDS = listOf(30280, 30232, 30216)
 
     private data class CachedStream(val url: String, val expiresAtMs: Long)
 
@@ -81,6 +86,138 @@ object BiliAudioFallbackClient {
         if ((root["code"]?.jsonPrimitive?.intOrNull ?: -1) != 0) return@runCatching null
         root["data"]?.jsonObject?.get("cid")?.jsonPrimitive?.longOrNull
     }.getOrNull()
+
+    /**
+     * Ranks Bilibili DASH audio URLs so Android-friendly AAC tracks (`mp4a` / 30280→30232→30216)
+     * precede Dolby/FLAC, and official `upos-*` mirrors precede fragile PCDN nodes (`mcdn`/`szbdyd`).
+     */
+    fun selectOrderedAudioUrls(playRootJson: String): List<String> = runCatching {
+        val root = jsonParser.parseToJsonElement(playRootJson).jsonObject
+        if ((root["code"]?.jsonPrimitive?.intOrNull ?: -1) != 0) return@runCatching emptyList()
+        val dashAudios = root["data"]?.jsonObject
+            ?.get("dash")?.jsonObject
+            ?.get("audio")?.jsonArray
+            .orEmpty()
+            .map { it.jsonObject }
+        if (dashAudios.isEmpty()) return@runCatching emptyList()
+
+        val isAacTrack: (JsonObject) -> Boolean = { obj ->
+            val codecs = obj["codecs"]?.jsonPrimitive?.contentOrNull.orEmpty().lowercase()
+            val id = obj["id"]?.jsonPrimitive?.intOrNull ?: 0
+            codecs.startsWith("mp4a") || id in PREFERRED_AAC_IDS
+        }
+
+        val orderedTracks = dashAudios.sortedWith(
+            compareBy<JsonObject> { if (isAacTrack(it)) 0 else 1 }
+                .thenBy { obj ->
+                    val id = obj["id"]?.jsonPrimitive?.intOrNull ?: 0
+                    val rank = PREFERRED_AAC_IDS.indexOf(id)
+                    if (rank >= 0) rank else PREFERRED_AAC_IDS.size
+                }
+                .thenByDescending { it["bandwidth"]?.jsonPrimitive?.longOrNull ?: 0L }
+        )
+
+        val candidatesWithTier = mutableListOf<Triple<Int, Int, String>>()
+        orderedTracks.forEachIndexed { trackIdx, obj ->
+            val urls = buildList {
+                (obj["baseUrl"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["base_url"]?.jsonPrimitive?.contentOrNull)
+                    ?.takeIf { it.isNotBlank() }?.let(::add)
+                (obj["backupUrl"]?.jsonArray ?: obj["backup_url"]?.jsonArray)
+                    ?.mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf(String::isNotBlank) }
+                    ?.let(::addAll)
+            }
+            urls.forEach { url ->
+                val tier = if (isAacTrack(obj)) 0 else 1
+                val hostRank = classifyMirrorHostRank(url)
+                candidatesWithTier.add(Triple(tier, hostRank * 100 + trackIdx, url))
+            }
+        }
+
+        candidatesWithTier
+            .sortedWith(compareBy({ it.first }, { it.second }))
+            .map { it.third }
+            .distinct()
+    }.getOrDefault(emptyList())
+
+    private fun classifyMirrorHostRank(url: String): Int {
+        val lower = url.lowercase()
+        return when {
+            lower.contains("mcdn.bilivideo.") || lower.contains("szbdyd.com") -> 2
+            lower.contains("upos-") -> 0
+            lower.contains("bilivideo.com") -> 0
+            else -> 1
+        }
+    }
+
+    fun extractDurlUrls(playRootJson: String): List<String> = runCatching {
+        val root = jsonParser.parseToJsonElement(playRootJson).jsonObject
+        if ((root["code"]?.jsonPrimitive?.intOrNull ?: -1) != 0) return@runCatching emptyList()
+        val durl = root["data"]?.jsonObject?.get("durl")?.jsonArray.orEmpty()
+        buildList {
+            durl.forEach { el ->
+                val obj = el.jsonObject
+                obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let(::add)
+                obj["backup_url"]?.jsonArray
+                    ?.mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf(String::isNotBlank) }
+                    ?.let(::addAll)
+            }
+        }.distinct()
+    }.getOrDefault(emptyList())
+
+    private fun normalizeCoverUrl(raw: String): String {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.startsWith("//") -> "https:$trimmed"
+            trimmed.startsWith("http://") -> "https://${trimmed.removePrefix("http://")}"
+            else -> trimmed
+        }
+    }
+
+    private fun cleanSearchTitle(raw: String): String =
+        raw.replace(htmlTagRegex, "")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .trim()
+
+    private fun parseDurationSeconds(raw: String): Int {
+        val parts = raw.trim().split(":").mapNotNull { it.toIntOrNull() }
+        return when (parts.size) {
+            2 -> parts[0] * 60 + parts[1]
+            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+            1 -> parts[0]
+            else -> 0
+        }
+    }
+
+    private suspend fun probeUrlAlive(url: String, cookie: String?): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = PROBE_TIMEOUT_MS
+                readTimeout = PROBE_TIMEOUT_MS
+                instanceFollowRedirects = true
+                buildStandardHeaders(cookie).forEach { (k, v) ->
+                    setRequestProperty(k, v)
+                }
+                setRequestProperty("Range", "bytes=0-1023")
+            }
+            try {
+                val code = conn.responseCode
+                if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+                    return@runCatching false
+                }
+                val buf = ByteArray(16)
+                val read = conn.inputStream.use { it.read(buf) }
+                read > 0
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(false)
+    }
 
     private suspend fun ensureBiliCookies(): String? {
         cachedBiliCookies?.let { return it }
@@ -180,6 +317,40 @@ object BiliAudioFallbackClient {
         )
     }
 
+    suspend fun searchVideos(
+        keyword: String,
+        limit: Int = 20
+    ): Result<List<BiliCandidate>> = runCatching {
+        val cleanKeyword = keyword.trim()
+        check(cleanKeyword.isNotEmpty()) { "请输入搜索关键词" }
+        val encoded = withContext(Dispatchers.IO) {
+            URLEncoder.encode(cleanKeyword, Charsets.UTF_8.name())
+        }
+        val cookies = ensureBiliCookies()
+        val pageSize = limit.coerceIn(1, 50)
+        val body = httpGetText(
+            "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=$encoded&page_size=$pageSize",
+            cookies
+        )
+        val root = jsonParser.parseToJsonElement(body).jsonObject
+        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+        check(code == 0) { "B 站搜索接口返回异常 ($code)" }
+        val results = root["data"]?.jsonObject?.get("result")?.jsonArray.orEmpty()
+        results.mapNotNull { el ->
+            val obj = el.jsonObject
+            val bvid = obj["bvid"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (bvid.isBlank()) return@mapNotNull null
+            BiliCandidate(
+                bvid = bvid,
+                title = cleanSearchTitle(obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()),
+                author = obj["author"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
+                coverUrl = normalizeCoverUrl(obj["pic"]?.jsonPrimitive?.contentOrNull.orEmpty()),
+                durationSec = parseDurationSeconds(obj["duration"]?.jsonPrimitive?.contentOrNull.orEmpty()),
+                score = 0
+            )
+        }.take(limit)
+    }
+
     suspend fun resolveAudioUrlByBvid(bvid: String): Result<String> = runCatching {
         val cleanBvid = bvid.trim()
         check(cleanBvid.startsWith("BV", ignoreCase = true)) { "无效的 B站 BV 号" }
@@ -209,33 +380,44 @@ object BiliAudioFallbackClient {
             parseCidFromViewJson(viewBody)
         } ?: error("未找到视频 cid")
 
-        val playBody = httpGetText(
-            "https://api.bilibili.com/x/player/playurl?bvid=$encodedBvid&cid=$cid&fnval=16",
-            cookies
-        )
-        val playRoot = jsonParser.parseToJsonElement(playBody).jsonObject
-        check((playRoot["code"]?.jsonPrimitive?.intOrNull ?: -1) == 0) { "获取音频流失败" }
-        val dashAudios = playRoot["data"]?.jsonObject
-            ?.get("dash")?.jsonObject
-            ?.get("audio")?.jsonArray
-            .orEmpty()
+        val playBody = runCatching {
+            httpGetText(
+                "https://api.bilibili.com/x/player/playurl?bvid=$encodedBvid&cid=$cid&fnval=16",
+                cookies
+            )
+        }.getOrNull().orEmpty()
 
-        val bestAudio = dashAudios
-            .map { it.jsonObject }
-            .sortedByDescending { it["bandwidth"]?.jsonPrimitive?.longOrNull ?: 0L }
-            .firstNotNullOfOrNull { obj ->
-                val base = obj["baseUrl"]?.jsonPrimitive?.contentOrNull
-                    ?: obj["base_url"]?.jsonPrimitive?.contentOrNull
-                val backup = obj["backupUrl"]?.jsonArray?.firstOrNull()?.jsonPrimitive?.contentOrNull
-                    ?: obj["backup_url"]?.jsonArray?.firstOrNull()?.jsonPrimitive?.contentOrNull
-                base?.takeIf { it.isNotBlank() } ?: backup?.takeIf { it.isNotBlank() }
-            } ?: error("该视频不包含可用 DASH 音频流")
+        val dashCandidates = selectOrderedAudioUrls(playBody)
+        val aliveDashUrl = dashCandidates.take(MAX_PROBED_URLS).firstOrNull { candidate ->
+            probeUrlAlive(candidate, cookies)
+        }
+        if (!aliveDashUrl.isNullOrBlank()) {
+            streamCache[cleanBvid] = CachedStream(
+                url = aliveDashUrl,
+                expiresAtMs = now + STREAM_CACHE_TTL_MS
+            )
+            return@runCatching aliveDashUrl
+        }
+
+        // Fallback: standard HTML5 MP4 durl (fnval=1) when DASH audio fails or is blocked by PCDN.
+        val durlBody = runCatching {
+            httpGetText(
+                "https://api.bilibili.com/x/player/playurl?bvid=$encodedBvid&cid=$cid&qn=32&fnval=1&platform=html5",
+                cookies
+            )
+        }.getOrNull().orEmpty()
+        val durlCandidates = extractDurlUrls(durlBody)
+        val aliveDurl = durlCandidates.take(3).firstOrNull { candidate ->
+            probeUrlAlive(candidate, cookies)
+        } ?: durlCandidates.firstOrNull()
+            ?: dashCandidates.firstOrNull()
+            ?: error("该视频不包含可用音频流")
 
         streamCache[cleanBvid] = CachedStream(
-            url = bestAudio,
+            url = aliveDurl,
             expiresAtMs = now + STREAM_CACHE_TTL_MS
         )
-        bestAudio
+        aliveDurl
     }
 
     suspend fun resolveBestAudio(

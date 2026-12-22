@@ -8,11 +8,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.constants.biliAudioFallbackKey
+import com.rcmiku.music.data.BiliFavoriteTrack
 import com.rcmiku.music.data.BiliSourceOverride
 import com.rcmiku.music.data.CustomAudioSourceStore
 import com.rcmiku.music.local.LocalAudioTrack
 import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.playback.BiliAudioFallbackClient
+import com.rcmiku.music.playback.BiliCandidate
+import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.playback.PlaybackQualityFallbackPolicy
 import com.rcmiku.music.utils.CoverImageSize
 import com.rcmiku.music.utils.dataStore
@@ -98,6 +101,60 @@ fun LocalAudioTrack.toMediaItem(
     .build()
 
 fun List<LocalAudioTrack>.toLocalMediaItemList() =
+    this.map { it.toMediaItem() }
+
+fun BiliCandidate.toMediaItem(
+    sourceName: String = MediaSessionConstants.SOURCE_BILIBILI
+): MediaItem = MediaItem.Builder()
+    .setUri(BiliMediaId.fromUri(bvid))
+    .setMediaId(BiliMediaId.fromBvid(bvid))
+    .setCustomCacheKey("bili#${bvid.trim().lowercase()}#v4")
+    .setMediaMetadata(
+        MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(author)
+            .setArtworkUri(coverUrl.takeIf { it.isNotBlank() }?.toUri())
+            .setExtras(Bundle().apply {
+                putBoolean(MediaSessionConstants.EXTRA_IS_BILI, true)
+                putBoolean(MediaSessionConstants.EXTRA_IS_LOCAL, false)
+                putString(MediaSessionConstants.EXTRA_SOURCE_NAME, sourceName)
+                putString(MediaSessionConstants.EXTRA_BILI_BVID, bvid.trim())
+                putString(MediaSessionConstants.EXTRA_BILI_AUTHOR, author)
+                putString(MediaSessionConstants.EXTRA_BILI_COVER, coverUrl)
+                putLong(MediaSessionConstants.EXTRA_DURATION_MS, durationSec.coerceAtLeast(0) * 1000L)
+            })
+            .build()
+    )
+    .build()
+
+fun BiliFavoriteTrack.toMediaItem(
+    sourceName: String = MediaSessionConstants.SOURCE_BILIBILI
+): MediaItem = MediaItem.Builder()
+    .setUri(BiliMediaId.fromUri(bvid))
+    .setMediaId(BiliMediaId.fromBvid(bvid))
+    .setCustomCacheKey("bili#${bvid.trim().lowercase()}#v4")
+    .setMediaMetadata(
+        MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(author)
+            .setArtworkUri(coverUrl.takeIf { it.isNotBlank() }?.toUri())
+            .setExtras(Bundle().apply {
+                putBoolean(MediaSessionConstants.EXTRA_IS_BILI, true)
+                putBoolean(MediaSessionConstants.EXTRA_IS_LOCAL, false)
+                putString(MediaSessionConstants.EXTRA_SOURCE_NAME, sourceName)
+                putString(MediaSessionConstants.EXTRA_BILI_BVID, bvid.trim())
+                putString(MediaSessionConstants.EXTRA_BILI_AUTHOR, author)
+                putString(MediaSessionConstants.EXTRA_BILI_COVER, coverUrl)
+                putLong(MediaSessionConstants.EXTRA_DURATION_MS, durationSec.coerceAtLeast(0) * 1000L)
+            })
+            .build()
+    )
+    .build()
+
+fun List<BiliCandidate>.toBiliMediaItemList(): List<MediaItem> =
+    this.map { it.toMediaItem() }
+
+fun List<BiliFavoriteTrack>.toBiliFavoriteMediaItemList(): List<MediaItem> =
     this.map { it.toMediaItem() }
 
 fun List<CloudSong>.toCloudSongMediaItemList(uid: Long) =

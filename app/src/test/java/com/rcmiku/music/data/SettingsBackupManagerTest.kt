@@ -25,6 +25,36 @@ class SettingsBackupManagerTest {
             lyricOffsets = mapOf("1001" to -500L),
             customAudioSources = mapOf(
                 3003L to BiliSourceOverride("BV1xx411c7mD", "Test Bili", "UP", 240)
+            ),
+            biliFavorites = listOf(
+                BiliFavoriteTrack(
+                    bvid = "BV1fav123",
+                    title = "Fav Bili Track",
+                    author = "UP Fav",
+                    coverUrl = "https://i0.hdslb.com/fav.jpg",
+                    durationSec = 210,
+                    addedAtMs = 1_700_000_000_123L
+                )
+            ),
+            localListeningStats = LocalListeningStats(
+                totalSeconds = 600L,
+                totalPlays = 3,
+                dailySeconds = mapOf("2026-12-22" to 600L),
+                sourceSeconds = mapOf(
+                    LocalListeningStatsStore.SOURCE_BILIBILI to 400L,
+                    LocalListeningStatsStore.SOURCE_NETEASE to 200L
+                ),
+                tracks = mapOf(
+                    "bili:BV1fav123" to ListeningTrackStat(
+                        mediaId = "bili:BV1fav123",
+                        title = "Fav Bili Track",
+                        artist = "UP Fav",
+                        sourceType = LocalListeningStatsStore.SOURCE_BILIBILI,
+                        totalSeconds = 400L,
+                        playCount = 2,
+                        lastPlayedAtMs = 1_700_000_000_123L
+                    )
+                )
             )
         )
 
@@ -42,5 +72,7 @@ class SettingsBackupManagerTest {
         assertTrue(decoded.isSuccess)
         val restored = decoded.getOrThrow()
         assertEquals(original, restored)
+        assertEquals(1, restored.biliFavorites.size)
+        assertEquals(600L, restored.localListeningStats.totalSeconds)
     }
 }
