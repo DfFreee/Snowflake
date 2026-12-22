@@ -25,6 +25,9 @@ object BiliAudioFallbackClient {
     const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     const val REFERER = "https://www.bilibili.com/"
+    const val ORIGIN = "https://www.bilibili.com"
+    const val ACCEPT_HEADER = "application/json, text/plain, */*"
+    const val ACCEPT_LANGUAGE_HEADER = "zh-CN,zh;q=0.9,en;q=0.8"
     private const val STREAM_CACHE_TTL_MS = 45 * 60 * 1000L
     private const val CONNECT_TIMEOUT_MS = 8_000
     private const val READ_TIMEOUT_MS = 10_000
@@ -36,15 +39,53 @@ object BiliAudioFallbackClient {
         isLenient = true
     }
 
-    private val buvidMutex = Mutex()
+    private val cookieMutex = Mutex()
     @Volatile
-    private var cachedBuvid3: String? = null
+    private var cachedBiliCookies: String? = null
     private val streamCache = ConcurrentHashMap<String, CachedStream>()
 
-    private suspend fun ensureBuvid3(): String? {
-        cachedBuvid3?.let { return it }
-        return buvidMutex.withLock {
-            cachedBuvid3?.let { return@withLock it }
+    fun buildStandardHeaders(cookie: String? = null): Map<String, String> = buildMap {
+        put("User-Agent", DESKTOP_USER_AGENT)
+        put("Referer", REFERER)
+        put("Origin", ORIGIN)
+        put("Accept", ACCEPT_HEADER)
+        put("Accept-Language", ACCEPT_LANGUAGE_HEADER)
+        if (!cookie.isNullOrBlank()) {
+            put("Cookie", cookie)
+        }
+    }
+
+    fun extractSessionCookies(setCookieHeaders: List<String>): String? {
+        val parts = linkedMapOf<String, String>()
+        setCookieHeaders.forEach { header ->
+            val firstSegment = header.substringBefore(";").trim()
+            val eqIdx = firstSegment.indexOf('=')
+            if (eqIdx <= 0) return@forEach
+            val name = firstSegment.substring(0, eqIdx).trim()
+            if (name == "buvid3" || name == "b_nut") {
+                parts[name] = firstSegment
+            }
+        }
+        return parts.values.takeIf { it.isNotEmpty() }?.joinToString("; ")
+    }
+
+    fun parseCidFromPagelistJson(body: String): Long? = runCatching {
+        val root = jsonParser.parseToJsonElement(body).jsonObject
+        if ((root["code"]?.jsonPrimitive?.intOrNull ?: -1) != 0) return@runCatching null
+        root["data"]?.jsonArray?.firstOrNull()?.jsonObject
+            ?.get("cid")?.jsonPrimitive?.longOrNull
+    }.getOrNull()
+
+    fun parseCidFromViewJson(body: String): Long? = runCatching {
+        val root = jsonParser.parseToJsonElement(body).jsonObject
+        if ((root["code"]?.jsonPrimitive?.intOrNull ?: -1) != 0) return@runCatching null
+        root["data"]?.jsonObject?.get("cid")?.jsonPrimitive?.longOrNull
+    }.getOrNull()
+
+    private suspend fun ensureBiliCookies(): String? {
+        cachedBiliCookies?.let { return it }
+        return cookieMutex.withLock {
+            cachedBiliCookies?.let { return@withLock it }
             val fetched = withContext(Dispatchers.IO) {
                 runCatching {
                     val conn = (URL(REFERER).openConnection() as HttpURLConnection).apply {
@@ -52,35 +93,34 @@ object BiliAudioFallbackClient {
                         connectTimeout = CONNECT_TIMEOUT_MS
                         readTimeout = READ_TIMEOUT_MS
                         setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
+                        setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                        setRequestProperty("Accept-Language", ACCEPT_LANGUAGE_HEADER)
                     }
                     try {
                         conn.responseCode
-                        val setCookies = conn.headerFields["Set-Cookie"]
-                            ?: conn.headerFields["set-cookie"]
-                            ?: emptyList()
-                        setCookies.firstNotNullOfOrNull { header ->
-                            header.split(";").firstOrNull { it.trim().startsWith("buvid3=") }?.trim()
+                        val setCookies = buildList {
+                            conn.headerFields["Set-Cookie"]?.let(::addAll)
+                            conn.headerFields["set-cookie"]?.let(::addAll)
                         }
+                        extractSessionCookies(setCookies)
                     } finally {
                         conn.disconnect()
                     }
                 }.getOrNull()
             }
-            cachedBuvid3 = fetched
+            cachedBiliCookies = fetched
             fetched
         }
     }
 
-    private suspend fun httpGetText(url: String, buvid: String?): String = withContext(Dispatchers.IO) {
+    private suspend fun httpGetText(url: String, cookie: String?): String = withContext(Dispatchers.IO) {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
-            setRequestProperty("Referer", REFERER)
-            if (!buvid.isNullOrBlank()) {
-                setRequestProperty("Cookie", buvid)
+            buildStandardHeaders(cookie).forEach { (k, v) ->
+                setRequestProperty(k, v)
             }
         }
         try {
@@ -98,19 +138,21 @@ object BiliAudioFallbackClient {
         songTitle: String,
         artistName: String,
         targetDurationSec: Int,
-        maxResults: Int = 5
+        maxResults: Int = 5,
+        keywordOverride: String? = null
     ): Result<List<BiliCandidate>> = runCatching {
-        val keyword = listOf(songTitle.trim(), artistName.trim())
-            .filter { it.isNotEmpty() }
-            .joinToString(" ")
+        val keyword = keywordOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: listOf(songTitle.trim(), artistName.trim())
+                .filter { it.isNotEmpty() }
+                .joinToString(" ")
         check(keyword.isNotEmpty()) { "歌曲标题为空" }
         val encoded = withContext(Dispatchers.IO) {
             URLEncoder.encode(keyword, Charsets.UTF_8.name())
         }
-        val buvid = ensureBuvid3()
+        val cookies = ensureBiliCookies()
         val body = httpGetText(
             "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=$encoded",
-            buvid
+            cookies
         )
 
         val root = jsonParser.parseToJsonElement(body).jsonObject
@@ -147,22 +189,29 @@ object BiliAudioFallbackClient {
             return@runCatching it.url
         }
 
-        val buvid = ensureBuvid3()
+        val cookies = ensureBiliCookies()
         val encodedBvid = withContext(Dispatchers.IO) {
             URLEncoder.encode(cleanBvid, Charsets.UTF_8.name())
         }
-        val viewBody = httpGetText(
-            "https://api.bilibili.com/x/web-interface/view?bvid=$encodedBvid",
-            buvid
-        )
-        val viewRoot = jsonParser.parseToJsonElement(viewBody).jsonObject
-        check((viewRoot["code"]?.jsonPrimitive?.intOrNull ?: -1) == 0) { "获取视频信息失败" }
-        val cid = viewRoot["data"]?.jsonObject?.get("cid")?.jsonPrimitive?.longOrNull
-            ?: error("未找到视频 cid")
+        // Prefer lightweight pagelist endpoint (less prone to HTTP 412 risk control) and
+        // fall back to /x/web-interface/view if pagelist fails.
+        val cid = runCatching {
+            val pagelistBody = httpGetText(
+                "https://api.bilibili.com/x/player/pagelist?bvid=$encodedBvid",
+                cookies
+            )
+            parseCidFromPagelistJson(pagelistBody)
+        }.getOrNull() ?: run {
+            val viewBody = httpGetText(
+                "https://api.bilibili.com/x/web-interface/view?bvid=$encodedBvid",
+                cookies
+            )
+            parseCidFromViewJson(viewBody)
+        } ?: error("未找到视频 cid")
 
         val playBody = httpGetText(
             "https://api.bilibili.com/x/player/playurl?bvid=$encodedBvid&cid=$cid&fnval=16",
-            buvid
+            cookies
         )
         val playRoot = jsonParser.parseToJsonElement(playBody).jsonObject
         check((playRoot["code"]?.jsonPrimitive?.intOrNull ?: -1) == 0) { "获取音频流失败" }

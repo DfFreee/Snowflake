@@ -374,9 +374,13 @@ private fun route(path: String, p: Map<String, Any>): Route {
         "/playlist/detail/dynamic" -> eapi("/api/playlist/detail/dynamic", mapOf("id" to required("id")))
         "/playlist/subscribe" -> eapi("/api/playlist/${if (p["t"].toString() == "1") "subscribe" else "unsubscribe"}", mapOf("id" to required("id")))
         "/playlist/track/add", "/playlist/track/delete" -> {
-            val ids = (p["tracks"] ?: p["ids"] ?: "").toString().split(',').filter { it.isNotBlank() }
-            val tracks = apiJson.encodeToString(JsonArray.serializer(), JsonArray(ids.map { buildJsonObject { put("type", JsonPrimitive(3)); put("id", JsonPrimitive(it)) } }))
-            weapi("/api/playlist/track/${if (path.endsWith("add")) "add" else "delete"}", mapOf("id" to (p["pid"] ?: p["id"] ?: error("Missing playlist ID")), "tracks" to tracks))
+            val op = if (path.endsWith("add")) "add" else "del"
+            val pid = (p["pid"] ?: p["id"] ?: error("Missing playlist ID")).toString()
+            val ids = (p["tracks"] ?: p["ids"] ?: "").toString().split(',').map { it.trim() }.filter { it.isNotBlank() }
+            weapi(
+                "/api/playlist/manipulate/tracks",
+                buildPlaylistManipulateParams(op = op, pid = pid, trackIds = ids)
+            )
         }
         "/recommend/songs" -> weapi("/api/v3/discovery/recommend/songs")
         "/search/suggest" -> weapi("/api/search/suggest/web", mapOf("s" to required("keywords")))
@@ -389,6 +393,20 @@ private fun route(path: String, p: Map<String, Any>): Route {
         "/user/record" -> weapi("/api/v1/play/record", mapOf("uid" to required("uid"), "type" to (p["type"] ?: 0)))
         else -> error("Unsupported NetEase route: $path")
     }
+}
+
+fun buildPlaylistManipulateParams(
+    op: String,
+    pid: String,
+    trackIds: List<String>
+): Map<String, Any> {
+    val cleanIds = trackIds.map { it.trim() }.filter { it.isNotBlank() }
+    return mapOf(
+        "op" to op,
+        "pid" to pid,
+        "trackIds" to "[${cleanIds.joinToString(",")}]",
+        "imme" to "true"
+    )
 }
 
 private fun Any?.toJsonElement(): JsonElement = when (this) {

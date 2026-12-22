@@ -1,6 +1,7 @@
 package com.rcmiku.music.ui.screen
 
-import android.widget.Toast
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -27,8 +28,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,16 +83,39 @@ fun PodcastLibraryScreen(navController: NavController) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var isRefreshing by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var subscribed by remember { mutableStateOf<List<DjRadioItem>>(emptyList()) }
     var created by remember { mutableStateOf<List<DjRadioItem>>(emptyList()) }
 
+    val openNeteaseOrCreator: () -> Unit = {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage("com.netease.cloudmusic")
+        if (launchIntent != null) {
+            runCatching { context.startActivity(launchIntent) }
+        } else {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://music.163.com/st/creator"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
+    }
+
     val loadAll: suspend () -> Unit = {
+        loadError = null
         val subResult = RadioApi.djSublist(limit = 100, offset = 0)
         subResult.onSuccess { subscribed = it.items }
-            .onFailure { Toast.makeText(context, "加载订阅播客失败", Toast.LENGTH_SHORT).show() }
+            .onFailure { err ->
+                loadError = err.message ?: "加载订阅播客失败"
+            }
         if (userId > 0L) {
             val createdResult = RadioApi.userCreatedRadios(userId)
             createdResult.onSuccess { created = it.items }
+                .onFailure { err ->
+                    if (loadError == null) {
+                        loadError = err.message ?: "加载创建播客失败"
+                    }
+                }
         }
     }
 
@@ -183,13 +209,81 @@ fun PodcastLibraryScreen(navController: NavController) {
                         modifier = Modifier.weight(1f)
                     ) { tab ->
                         val itemsList = if (tab == 0) subscribed else created
-                        if (itemsList.isEmpty()) {
+                        val errMsg = loadError
+                        if (itemsList.isEmpty() && errMsg != null) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(24.dp)
+                                ) {
+                                    Text(
+                                        text = errMsg,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Button(onClick = {
+                                        isRefreshing = true
+                                        scope.launch {
+                                            loadAll()
+                                            isRefreshing = false
+                                        }
+                                    }) { Text("重试") }
+                                }
+                            }
+                        } else if (itemsList.isEmpty() && tab == 1) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                SnowflakeGlassSurface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = "暂无创建的播客",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "网易云未向第三方开放创建播客接口，需先在网易云官方客户端或创作者中心开通并创建播客，创建后点击刷新即可在此同步收听与管理。",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Button(onClick = openNeteaseOrCreator) {
+                                                Text("打开网易云音乐")
+                                            }
+                                            FilledTonalButton(onClick = {
+                                                isRefreshing = true
+                                                scope.launch {
+                                                    loadAll()
+                                                    isRefreshing = false
+                                                }
+                                            }) {
+                                                Text("刷新同步")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (itemsList.isEmpty()) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = if (tab == 0) "暂无订阅的播客" else "暂无创建的播客",
+                                    text = "暂无订阅的播客",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -200,6 +294,39 @@ fun PodcastLibraryScreen(navController: NavController) {
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxSize()
                             ) {
+                                if (tab == 1) {
+                                    item(key = "creator_guide_banner") {
+                                        SnowflakeGlassSurface(
+                                            shape = RoundedCornerShape(18.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "网易云未向第三方开放创建播客接口，需在官方客户端或创作者中心创建后点击刷新同步。",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    FilledTonalButton(onClick = openNeteaseOrCreator) {
+                                                        Text("打开网易云音乐")
+                                                    }
+                                                    FilledTonalButton(onClick = {
+                                                        isRefreshing = true
+                                                        scope.launch {
+                                                            loadAll()
+                                                            isRefreshing = false
+                                                        }
+                                                    }) {
+                                                        Text("刷新同步")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 items(itemsList, key = { it.id }) { radio ->
                                     SnowflakeGlassSurface(
                                         shape = RoundedCornerShape(18.dp),

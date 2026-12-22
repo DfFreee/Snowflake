@@ -1,5 +1,6 @@
 package com.rcmiku.music.ui.components
 
+import android.os.Bundle
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -10,16 +11,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -27,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,10 +47,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
+import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.data.BiliSourceOverride
 import com.rcmiku.music.data.CustomAudioSourceStore
 import com.rcmiku.music.playback.BiliAudioFallbackClient
@@ -51,11 +63,15 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AudioSourcePickerBottomSheet(
-    song: Song,
+    song: Song? = null,
     openBottomSheet: Boolean,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    songId: Long = song?.id ?: 0L,
+    songTitle: String = song?.name.orEmpty(),
+    artistName: String = song?.ar?.joinToString(" / ") { it.name }.orEmpty(),
+    durationMs: Long = song?.dt ?: 0L
 ) {
-    if (!openBottomSheet) return
+    if (!openBottomSheet || songId <= 0L) return
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -63,22 +79,33 @@ fun AudioSourcePickerBottomSheet(
     val controller = LocalPlayerController.current.controller
     val customSources by remember { CustomAudioSourceStore.observeAll(context) }
         .collectAsState(initial = emptyMap())
-    val activeOverride = customSources[song.id]
+    val activeOverride = customSources[songId]
 
+    val defaultKeyword = remember(songTitle, artistName) {
+        listOf(songTitle.trim(), artistName.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+    }
+    var searchKeyword by remember(songId, defaultKeyword) { mutableStateOf(defaultKeyword) }
+    var searchTrigger by remember(songId) { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var candidates by remember { mutableStateOf<List<BiliCandidate>>(emptyList()) }
 
-    val artistName = remember(song) { song.ar.joinToString(" / ") { it.name } }
-
-    LaunchedEffect(openBottomSheet, song.id) {
+    LaunchedEffect(openBottomSheet, songId, searchTrigger) {
+        val query = searchKeyword.trim().ifBlank { defaultKeyword }
+        if (query.isBlank()) {
+            candidates = emptyList()
+            errorMsg = "请输入关键词搜索 B 站候选"
+            isLoading = false
+            return@LaunchedEffect
+        }
         isLoading = true
         errorMsg = null
         BiliAudioFallbackClient.searchCandidates(
-            songTitle = song.name,
+            songTitle = songTitle.ifBlank { query },
             artistName = artistName,
-            targetDurationSec = (song.dt / 1000L).toInt().coerceAtLeast(0),
-            maxResults = 5
+            targetDurationSec = (durationMs / 1000L).toInt().coerceAtLeast(0),
+            maxResults = 6,
+            keywordOverride = query
         ).onSuccess { list ->
             candidates = list
             isLoading = false
@@ -88,16 +115,44 @@ fun AudioSourcePickerBottomSheet(
         }
     }
 
-    val reloadCurrentTrack: () -> Unit = {
-        controller?.let { c ->
-            val currentIdx = c.currentMediaItemIndex
-            val pos = c.currentPosition.coerceAtLeast(0L)
-            val wasPlaying = c.isPlaying || c.playWhenReady
-            if (currentIdx >= 0 && c.currentMediaItem?.mediaId == song.id.toString()) {
-                c.seekTo(currentIdx, pos)
-                c.prepare()
-                if (wasPlaying) c.play()
+    val applySource: (BiliCandidate?) -> Unit = { candidate ->
+        scope.launch {
+            val activeController = controller
+            if (activeController != null) {
+                val args = Bundle().apply {
+                    putLong(MediaSessionConstants.EXTRA_SONG_ID, songId)
+                    if (candidate != null) {
+                        putString(MediaSessionConstants.EXTRA_BILI_BVID, candidate.bvid)
+                        putString(MediaSessionConstants.EXTRA_BILI_TITLE, candidate.title)
+                        putString(MediaSessionConstants.EXTRA_BILI_AUTHOR, candidate.author)
+                        putInt(MediaSessionConstants.EXTRA_BILI_DURATION_SEC, candidate.durationSec)
+                    }
+                }
+                activeController.sendCustomCommand(MediaSessionConstants.CommandApplyAudioSource, args)
+            } else {
+                // Fallback when MediaController is momentarily disconnected
+                if (candidate != null) {
+                    CustomAudioSourceStore.setOverride(
+                        context = context,
+                        songId = songId,
+                        override = BiliSourceOverride(
+                            bvid = candidate.bvid,
+                            title = candidate.title,
+                            author = candidate.author,
+                            durationSec = candidate.durationSec
+                        )
+                    )
+                } else {
+                    CustomAudioSourceStore.clearOverride(context, songId)
+                }
             }
+            val msg = if (candidate != null) {
+                "已切换至 B 站音源：${candidate.author}"
+            } else {
+                "已恢复默认网易云源"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            onDismiss()
         }
     }
 
@@ -123,7 +178,7 @@ fun AudioSourcePickerBottomSheet(
                     text = if (activeOverride != null) {
                         "当前已使用：${activeOverride.title}"
                     } else {
-                        "当前歌曲：${song.name} · 默认网易云源"
+                        "当前歌曲：${songTitle.ifBlank { "未知歌曲" }} · 默认网易云源"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -132,16 +187,37 @@ fun AudioSourcePickerBottomSheet(
                 )
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchKeyword,
+                    onValueChange = { searchKeyword = it },
+                    placeholder = { Text("自定义搜索关键词（如歌名/现场版）") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { searchTrigger += 1 }
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                FilledTonalIconButton(
+                    onClick = { searchTrigger += 1 },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = "重新搜索"
+                    )
+                }
+            }
+
             if (activeOverride != null) {
                 OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            CustomAudioSourceStore.clearOverride(context, song.id)
-                            reloadCurrentTrack()
-                            Toast.makeText(context, "已恢复默认网易云源", Toast.LENGTH_SHORT).show()
-                            onDismiss()
-                        }
-                    },
+                    onClick = { applySource(null) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("恢复默认网易云源")
@@ -177,11 +253,19 @@ fun AudioSourcePickerBottomSheet(
                             .padding(vertical = 28.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = errorMsg.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = errorMsg.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            OutlinedButton(onClick = { searchTrigger += 1 }) {
+                                Text("重试搜索")
+                            }
+                        }
                     }
                 }
 
@@ -193,7 +277,7 @@ fun AudioSourcePickerBottomSheet(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "未找到合适的 B 站音频候选",
+                            text = "未找到合适的 B 站音频候选，试试修改关键词",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -203,7 +287,9 @@ fun AudioSourcePickerBottomSheet(
                 else -> {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 380.dp)
                     ) {
                         items(candidates, key = { it.bvid }) { item ->
                             val isSelected = activeOverride?.bvid == item.bvid
@@ -220,27 +306,7 @@ fun AudioSourcePickerBottomSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
-                                    .clickable {
-                                        scope.launch {
-                                            CustomAudioSourceStore.setOverride(
-                                                context = context,
-                                                songId = song.id,
-                                                override = BiliSourceOverride(
-                                                    bvid = item.bvid,
-                                                    title = item.title,
-                                                    author = item.author,
-                                                    durationSec = item.durationSec
-                                                )
-                                            )
-                                            reloadCurrentTrack()
-                                            Toast.makeText(
-                                                context,
-                                                "已切换至 B 站音源：${item.author}",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                            onDismiss()
-                                        }
-                                    }
+                                    .clickable { applySource(item) }
                             ) {
                                 Row(
                                     modifier = Modifier

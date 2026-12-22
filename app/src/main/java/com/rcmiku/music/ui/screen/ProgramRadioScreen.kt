@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
+import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
@@ -74,6 +76,7 @@ fun ProgramRadioScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val radioInfo by programRadioScreenViewModel.radioInfo.collectAsState()
+    val infoError by programRadioScreenViewModel.infoError.collectAsState()
     val isSubscribed by programRadioScreenViewModel.isSubscribed.collectAsState()
     val sortAsc by programRadioScreenViewModel.sortAsc.collectAsState()
     val isRefreshing by programRadioScreenViewModel.isRefreshing.collectAsState()
@@ -122,141 +125,242 @@ fun ProgramRadioScreen(
                 .fillMaxSize()
                 .padding(top = padding.calculateTopPadding())
         ) {
-            radioInfo?.let {
-                LazyColumn(
-                    contentPadding = PaddingValues(bottom = bottomContentPadding),
-                    state = listState,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    item {
+            val info = radioInfo
+            when {
+                info == null && infoError != null -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Column(
-                            modifier = Modifier
-                                .padding(horizontal = 12.dp)
-                                .fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(24.dp)
                         ) {
-                            Box(contentAlignment = Alignment.BottomEnd) {
-                                RadioThumbnailImage(url = it.data.picUrl)
-                                FilledIconButton(
-                                    modifier = Modifier.size(48.dp),
-                                    onClick = {
-                                        radioList.itemSnapshotList.items.let { items ->
-                                            mediaController?.setRadioPlaylist(items)
-                                            mediaController?.playMediaAt()
-                                        }
-                                    }
-                                ) {
-                                    Icon(PlayArrow, contentDescription = null)
-                                }
-                            }
-
-                            Spacer(Modifier.height(12.dp))
                             Text(
-                                text = it.data.name,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                textAlign = TextAlign.Center,
-                                overflow = TextOverflow.Ellipsis,
-                                maxLines = 2,
-                                modifier = Modifier.padding(horizontal = 10.dp)
+                                text = infoError.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = stringResource(
-                                    R.string.total_play_count,
-                                    formatPlayCount(it.data.playCount)
-                                ),
-                                style = MaterialTheme.typography.labelMedium,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            it.data.desc?.let { description ->
-                                Text(
-                                    text = description,
-                                    textAlign = TextAlign.Center,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    overflow = TextOverflow.Ellipsis,
-                                    maxLines = 4,
-                                    modifier = Modifier.padding(horizontal = 20.dp)
-                                )
-                            }
-
-                            Spacer(Modifier.height(10.dp))
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (isSubscribed) {
-                                    FilledTonalButton(
-                                        onClick = {
-                                            scope.launch {
-                                                programRadioScreenViewModel.toggleSubscribe()
-                                                    .onSuccess { sub ->
-                                                        Toast.makeText(
-                                                            context,
-                                                            if (sub) "已订阅播客" else "已取消订阅",
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
-                                                    }
-                                                    .onFailure {
-                                                        Toast.makeText(context, "操作失败，请先登录", Toast.LENGTH_SHORT).show()
-                                                    }
-                                            }
-                                        }
-                                    ) {
-                                        Text("已订阅")
-                                    }
-                                } else {
-                                    Button(
-                                        onClick = {
-                                            scope.launch {
-                                                programRadioScreenViewModel.toggleSubscribe()
-                                                    .onSuccess { sub ->
-                                                        Toast.makeText(
-                                                            context,
-                                                            if (sub) "已订阅播客" else "已取消订阅",
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
-                                                    }
-                                                    .onFailure {
-                                                        Toast.makeText(context, "操作失败，请先登录", Toast.LENGTH_SHORT).show()
-                                                    }
-                                            }
-                                        }
-                                    ) {
-                                        Text("订阅")
-                                    }
-                                }
-                                FilledTonalButton(
-                                    onClick = { programRadioScreenViewModel.toggleSortOrder() }
-                                ) {
-                                    Icon(
-                                        imageVector = DragHandle,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.size(4.dp))
-                                    Text(if (sortAsc) "正序" else "倒序")
-                                }
-                            }
-
-                            Spacer(Modifier.height(10.dp))
+                            Button(onClick = {
+                                programRadioScreenViewModel.refreshInfo()
+                                radioList.refresh()
+                            }) { Text("重试") }
                         }
                     }
+                }
 
-                    items(radioList.itemCount) { index ->
-                        radioList[index]?.let { item ->
-                            RadioListItem(
-                                radio = item,
-                                isPlaying = isPlaying,
-                                isActive = currentMediaId == item.mainSong.id,
-                                modifier = Modifier.clickable {
-                                    radioList.itemSnapshotList.items.let { items ->
-                                        mediaController?.setRadioPlaylist(items)
-                                        mediaController?.playMediaAtId(item.mainSong.id)
+                info == null -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+
+                else -> {
+                    val subtitle = buildString {
+                        append("共 ${info.data.programCount} 期")
+                        if (info.data.subCount > 0L) {
+                            append(" · ${formatPlayCount(info.data.subCount.toDouble())} 人订阅")
+                        }
+                        if (info.data.playCount > 0.0) {
+                            append(" · ${formatPlayCount(info.data.playCount)} 次播放")
+                        }
+                    }
+                    LazyColumn(
+                        contentPadding = PaddingValues(bottom = bottomContentPadding),
+                        state = listState,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp)
+                                    .fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(contentAlignment = Alignment.BottomEnd) {
+                                    RadioThumbnailImage(url = info.data.picUrl)
+                                    FilledIconButton(
+                                        modifier = Modifier.size(48.dp),
+                                        onClick = {
+                                            radioList.itemSnapshotList.items.let { items ->
+                                                if (items.isNotEmpty()) {
+                                                    mediaController?.setRadioPlaylist(items)
+                                                    mediaController?.playMediaAt()
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(PlayArrow, contentDescription = null)
                                     }
                                 }
-                            )
+
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    text = info.data.name,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    textAlign = TextAlign.Center,
+                                    overflow = TextOverflow.Ellipsis,
+                                    maxLines = 2,
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                info.data.desc?.takeIf { it.isNotBlank() }?.let { description ->
+                                    Text(
+                                        text = description,
+                                        textAlign = TextAlign.Center,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        overflow = TextOverflow.Ellipsis,
+                                        maxLines = 4,
+                                        modifier = Modifier.padding(horizontal = 20.dp)
+                                    )
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (isSubscribed) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    programRadioScreenViewModel.toggleSubscribe()
+                                                        .onSuccess { sub ->
+                                                            Toast.makeText(
+                                                                context,
+                                                                if (sub) "已订阅播客" else "已取消订阅",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                        .onFailure {
+                                                            Toast.makeText(context, "操作失败，请先登录", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                }
+                                            }
+                                        ) {
+                                            Text("已订阅")
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    programRadioScreenViewModel.toggleSubscribe()
+                                                        .onSuccess { sub ->
+                                                            Toast.makeText(
+                                                                context,
+                                                                if (sub) "已订阅播客" else "已取消订阅",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                        .onFailure {
+                                                            Toast.makeText(context, "操作失败，请先登录", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                }
+                                            }
+                                        ) {
+                                            Text("订阅")
+                                        }
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { programRadioScreenViewModel.toggleSortOrder() }
+                                    ) {
+                                        Icon(
+                                            imageVector = DragHandle,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.size(4.dp))
+                                        Text(if (sortAsc) "正序" else "倒序")
+                                    }
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+                            }
+                        }
+
+                        when (val refreshState = radioList.loadState.refresh) {
+                            is LoadState.Loading -> {
+                                if (radioList.itemCount == 0) {
+                                    item {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 36.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) { CircularProgressIndicator() }
+                                    }
+                                }
+                            }
+
+                            is LoadState.Error -> {
+                                if (radioList.itemCount == 0) {
+                                    item {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 32.dp, horizontal = 24.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Text(
+                                                text = refreshState.error.message ?: "加载节目列表失败",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                textAlign = TextAlign.Center
+                                            )
+                                            Button(onClick = { radioList.retry() }) { Text("重试") }
+                                        }
+                                    }
+                                }
+                            }
+
+                            is LoadState.NotLoading -> {
+                                if (radioList.itemCount == 0) {
+                                    item {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 36.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "暂无可播放节目",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        items(radioList.itemCount) { index ->
+                            radioList[index]?.let { item ->
+                                RadioListItem(
+                                    radio = item,
+                                    isPlaying = isPlaying,
+                                    isActive = currentMediaId == item.mainSong.id,
+                                    modifier = Modifier.clickable {
+                                        radioList.itemSnapshotList.items.let { items ->
+                                            mediaController?.setRadioPlaylist(items)
+                                            mediaController?.playMediaAtId(item.mainSong.id)
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }

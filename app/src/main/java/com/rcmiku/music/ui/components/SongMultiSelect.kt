@@ -187,6 +187,7 @@ fun SongMultiSelectActionBar(
     bottomPadding: Dp,
     showAddToPlaylist: Boolean = true,
     showRemoveFromPlaylist: Boolean = false,
+    removeFromPlaylistLabel: String = "移出歌单",
     onAddToPlaylist: () -> Unit = {},
     onPlayNext: () -> Unit = {},
     onRemoveFromPlaylist: () -> Unit = {},
@@ -234,7 +235,7 @@ fun SongMultiSelectActionBar(
                 if (showRemoveFromPlaylist) {
                     MultiSelectBarAction(
                         icon = Icons.Outlined.Delete,
-                        label = "移出歌单",
+                        label = removeFromPlaylistLabel,
                         enabled = enabled,
                         tint = MaterialTheme.colorScheme.error,
                         onClick = onRemoveFromPlaylist,

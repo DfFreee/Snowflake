@@ -196,6 +196,12 @@ object AccountApi {
         }
     }
 
+    fun mapPlaylistManipulateError(code: Int, rawMessage: String?): String = when (code) {
+        502 -> "歌曲已在歌单中"
+        1016 -> "该歌单为系统只读歌单或无编辑权限"
+        else -> rawMessage?.takeIf { it.isNotBlank() } ?: "操作失败（code=$code）"
+    }
+
     suspend fun playlistManipulate(
         playlistId: Long,
         songIds: List<Long>,
@@ -219,13 +225,15 @@ object AccountApi {
             ))
         }
         return response.mapCatching {
-            if (it.code == 200 || it.code == 502) {
+            val effectiveCode = it.body?.code ?: it.code
+            val effectiveStatus = it.status
+            if (effectiveCode == 200 || (effectiveCode == 0 && effectiveStatus == 200)) {
                 it
             } else {
-                val reason = it.message?.takeIf(String::isNotBlank)
+                val rawReason = it.message?.takeIf(String::isNotBlank)
                     ?: it.msg?.takeIf(String::isNotBlank)
-                    ?: "操作失败（code=${it.code}）"
-                throw IllegalStateException(reason)
+                    ?: it.body?.message?.takeIf(String::isNotBlank)
+                throw IllegalStateException(mapPlaylistManipulateError(effectiveCode, rawReason))
             }
         }
     }

@@ -28,8 +28,8 @@ class RadioPagingSource(
             )
             if (response.isSuccess) {
                 val radio = response.getOrThrow()
-                val data = radio.data.programs
-                val nextKey = if (radio.data.more) offset + limit else null
+                val data = radio.resolvedPrograms
+                val nextKey = if (radio.resolvedMore) offset + limit else null
                 LoadResult.Page(
                     data = data,
                     prevKey = if (offset == 0) null else offset - limit,

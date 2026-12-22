@@ -132,6 +132,7 @@ data class Radio(
     @SerialName("mainSong") val mainSong: RadioMainSong = RadioMainSong(),
     val dj: RadioDj? = null,
     @SerialName("programCount") val programCount: Int = 0,
+    @SerialName("listenerCount") val listenerCount: Long = 0,
     @SerialName("createTime") val createTime: Long = 0
 ) {
     val picUrl: String get() = coverUrl
@@ -335,6 +336,7 @@ data class RadioInfoResponse(
 data class RadioInfoData(
     val id: Long = 0,
     val name: String = "",
+    @SerialName("picUrl") val rawPicUrl: String = "",
     @SerialName("coverUrl") val coverUrl: String = "",
     val dj: RadioDj? = null,
     @SerialName("programCount") val programCount: Int = 0,
@@ -343,7 +345,7 @@ data class RadioInfoData(
     val desc: String? = null,
     val subed: Boolean = false
 ) {
-    val picUrl: String get() = coverUrl
+    val picUrl: String get() = coverUrl.ifBlank { rawPicUrl }
 }
 
 @Serializable
@@ -393,8 +395,15 @@ data class DjSubResponse(
 
 @Serializable
 data class ProgramRadioResponse(
-    val data: ProgramRadioData = ProgramRadioData()
-)
+    val code: Int = 200,
+    val count: Int = 0,
+    val programs: List<Radio> = emptyList(),
+    val more: Boolean = false,
+    val data: ProgramRadioData? = null
+) {
+    val resolvedPrograms: List<Radio> get() = programs.ifEmpty { data?.programs.orEmpty() }
+    val resolvedMore: Boolean get() = more || (data?.more == true)
+}
 
 @Serializable
 data class ProgramRadioData(
@@ -530,10 +539,19 @@ data class UserPlaylistV1Response(
 )
 
 @Serializable
-data class ApiCodeResponse(
+data class ApiCodeBody(
     val code: Int = 0,
     val message: String? = null,
     val msg: String? = null
+)
+
+@Serializable
+data class ApiCodeResponse(
+    val code: Int = 0,
+    val status: Int = 0,
+    val message: String? = null,
+    val msg: String? = null,
+    val body: ApiCodeBody? = null
 )
 
 // ========== QR Login models ==========

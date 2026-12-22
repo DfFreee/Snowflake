@@ -39,17 +39,57 @@ data class AvailableUpdate(
 object AppUpdateManager {
 
     const val RELEASES_LATEST_API = "https://api.github.com/repos/DfFreee/Snowflake/releases/latest"
+    const val RELEASES_LATEST_WEB = "https://github.com/DfFreee/Snowflake/releases/latest"
     const val RELEASES_PAGE_URL = "https://github.com/DfFreee/Snowflake/releases"
+    private const val RELEASES_DOWNLOAD_BASE = "https://github.com/DfFreee/Snowflake/releases/download"
     private const val SILENT_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
+    private val tagFromLocationRegex = Regex("""/releases/tag/([^/?#]+)""")
 
     private val jsonParser = Json {
         ignoreUnknownKeys = true
         isLenient = true
     }
 
+    fun extractTagFromRedirectLocation(location: String?): String? {
+        if (location.isNullOrBlank()) return null
+        return tagFromLocationRegex.find(location)?.groupValues?.getOrNull(1)?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }
+
     fun currentVersionName(context: Context): String = runCatching {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
-    }.getOrDefault("1.3.0")
+    }.getOrDefault("1.3.1")
+
+    private fun checkViaLatestRedirect(current: String, ignoredTag: String, silent: Boolean): AvailableUpdate? {
+        val conn = (URL(RELEASES_LATEST_WEB).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8_000
+            readTimeout = 10_000
+            instanceFollowRedirects = false
+            setRequestProperty("User-Agent", "Snowflake-Android")
+        }
+        val location = try {
+            val code = conn.responseCode
+            check(code in 300..399) { "GitHub API 已限流且页面跳转异常 (HTTP $code)" }
+            conn.getHeaderField("Location")
+        } finally {
+            conn.disconnect()
+        }
+        val tag = extractTagFromRedirectLocation(location)
+            ?: error("未能从跳转地址解析最新版本号")
+        if (!SemVerComparator.isNewer(tag, current)) return null
+        if (silent && tag.equals(ignoredTag, ignoreCase = true)) return null
+        val apkName = "Snowflake-$tag-release.apk"
+        return AvailableUpdate(
+            tagName = tag,
+            title = "Snowflake $tag",
+            changelog = "当前 GitHub API 触发访问限流，已通过发布页跳转检测到新版本，可点击直接下载或前往浏览器查看更新日志。",
+            htmlUrl = "$RELEASES_PAGE_URL/tag/$tag",
+            apkName = apkName,
+            apkSizeBytes = 0L,
+            rawDownloadUrl = "$RELEASES_DOWNLOAD_BASE/$tag/$apkName"
+        )
+    }
 
     suspend fun checkForUpdate(
         context: Context,
@@ -63,6 +103,9 @@ object AppUpdateManager {
                 if (now - lastCheck < SILENT_CHECK_INTERVAL_MS) return@runCatching null
             }
 
+            val current = currentVersionName(context)
+            val ignoredTag = prefs[ignoredUpdateTagKey].orEmpty()
+
             val conn = (URL(RELEASES_LATEST_API).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8_000
@@ -71,19 +114,25 @@ object AppUpdateManager {
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "Snowflake-Android")
             }
-            val body = try {
-                val code = conn.responseCode
-                check(code in 200..299) { "检查更新失败 (HTTP $code)" }
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val (code, body) = try {
+                val respCode = conn.responseCode
+                val respBody = if (respCode in 200..299) {
+                    conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                } else ""
+                respCode to respBody
             } finally {
                 conn.disconnect()
             }
 
+            if (code == HttpURLConnection.HTTP_FORBIDDEN) {
+                context.dataStore.edit { it[lastUpdateCheckMsKey] = now }
+                return@runCatching checkViaLatestRedirect(current, ignoredTag, silent)
+            }
+            check(code in 200..299) { "检查更新失败 (HTTP $code)" }
+
             context.dataStore.edit { it[lastUpdateCheckMsKey] = now }
 
             val release = jsonParser.decodeFromString<GitHubReleaseInfo>(body)
-            val current = currentVersionName(context)
-            val ignoredTag = prefs[ignoredUpdateTagKey].orEmpty()
             if (!SemVerComparator.isNewer(release.tagName, current)) {
                 return@runCatching null
             }
@@ -138,6 +187,7 @@ object AppUpdateManager {
                 val totalBytes = if (contentLength > 0L) contentLength else update.apkSizeBytes
                 val buffer = ByteArray(16 * 1024)
                 var downloaded = 0L
+                var lastReported = -1f
                 conn.inputStream.use { input ->
                     FileOutputStream(tempFile).use { output ->
                         while (true) {
@@ -147,7 +197,13 @@ object AppUpdateManager {
                             output.write(buffer, 0, read)
                             downloaded += read
                             if (totalBytes > 0L) {
-                                onProgress((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+                                val fraction = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                if (fraction - lastReported >= 0.01f || fraction >= 1f) {
+                                    lastReported = fraction
+                                    withContext(Dispatchers.Main) {
+                                        onProgress(fraction)
+                                    }
+                                }
                             }
                         }
                     }
@@ -159,7 +215,9 @@ object AppUpdateManager {
             check(tempFile.isFile && tempFile.length() > 100_000L) { "下载的安装包不完整" }
             if (targetFile.exists()) targetFile.delete()
             check(tempFile.renameTo(targetFile)) { "保存安装包失败" }
-            onProgress(1f)
+            withContext(Dispatchers.Main) {
+                onProgress(1f)
+            }
             targetFile
         }
     }

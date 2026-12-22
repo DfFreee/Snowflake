@@ -20,6 +20,27 @@ object NetworkConnectivityMonitor {
     @Volatile
     private var registered = false
 
+    private fun hasInternet(cm: ConnectivityManager, network: Network?): Boolean {
+        if (network == null) return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /**
+     * Synchronous real-time connectivity probe safe to call from background IO threads.
+     * Returns false when activeNetwork is null or lacks NET_CAPABILITY_INTERNET;
+     * falls back to true only if ConnectivityManager itself is unavailable.
+     */
+    fun checkOnlineNow(context: Context): Boolean {
+        val cm = context.applicationContext
+            .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        return runCatching {
+            val active = cm.activeNetwork ?: return@runCatching false
+            hasInternet(cm, active)
+        }.getOrDefault(false)
+    }
+
     fun init(context: Context) {
         if (registered) return
         val appContext = context.applicationContext
@@ -28,21 +49,22 @@ object NetworkConnectivityMonitor {
 
         fun queryOnline(): Boolean = runCatching {
             val active = cm.activeNetwork ?: return@runCatching false
-            val caps = cm.getNetworkCapabilities(active) ?: return@runCatching false
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        }.getOrDefault(true)
+            hasInternet(cm, active)
+        }.getOrDefault(false)
 
         _isOnline.value = queryOnline()
 
         runCatching {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    _isOnline.value = queryOnline()
+                    _isOnline.value = hasInternet(cm, network) || queryOnline()
                 }
 
                 override fun onLost(network: Network) {
-                    _isOnline.value = queryOnline()
+                    val active = runCatching { cm.activeNetwork }.getOrNull()
+                    _isOnline.value = active != null &&
+                        active != network &&
+                        runCatching { hasInternet(cm, active) }.getOrDefault(false)
                 }
 
                 override fun onCapabilitiesChanged(
@@ -50,8 +72,7 @@ object NetworkConnectivityMonitor {
                     networkCapabilities: NetworkCapabilities
                 ) {
                     _isOnline.value =
-                        networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                        networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                        networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 }
             })
             registered = true

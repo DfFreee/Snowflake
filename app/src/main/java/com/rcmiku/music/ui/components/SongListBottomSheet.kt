@@ -53,6 +53,7 @@ import com.rcmiku.music.R
 import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.data.LibraryPlaylistRules
 import com.rcmiku.music.data.LibraryRefreshBus
+import com.rcmiku.music.utils.FavoriteSongIdsUtil
 import com.rcmiku.music.utils.rememberPreference
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.api.account.PlayManipulateType
@@ -79,6 +80,7 @@ fun SongListBottomSheet(
     songs: List<Song>,
     openBottomSheet: Boolean,
     onDismiss: () -> Unit,
+    currentPlaylistId: Long? = null,
     onCompleted: (() -> Unit)? = null,
 ) {
     val bottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -219,10 +221,18 @@ fun SongListBottomSheet(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             items(playlists, key = { it.id }) { target ->
+                                val isLikedTarget = target.specialType == 5 ||
+                                    (target.creator?.userId == userId && target.name.endsWith("喜欢的音乐"))
+                                val isCurrentPlaylist = currentPlaylistId != null && target.id == currentPlaylistId
+                                val isSystemReadOnly = target.specialType != 0 && target.specialType != 5
                                 Card(
                                     shape = RoundedCornerShape(16.dp),
                                     colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f)
+                                        containerColor = if (isCurrentPlaylist) {
+                                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f)
+                                        }
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -231,6 +241,27 @@ fun SongListBottomSheet(
                                             if (songIds.isEmpty()) return@clickable
                                             if (!isBatch && target.containsTracks) {
                                                 removeTargetPlaylistId = target.id
+                                            } else if (isLikedTarget) {
+                                                isSubmitting = true
+                                                scope.launch {
+                                                    var okCount = 0
+                                                    songIds.forEach { sid ->
+                                                        AccountApi.songLike(like = true, songId = sid, userId = userId)
+                                                            .onSuccess {
+                                                                FavoriteSongIdsUtil.addSongId(context, sid)
+                                                                okCount++
+                                                            }
+                                                    }
+                                                    LibraryRefreshBus.notifyChanged()
+                                                    val msg = if (okCount > 0) {
+                                                        "已红心喜欢 $okCount 首歌曲"
+                                                    } else {
+                                                        "红心收藏失败，请检查登录状态"
+                                                    }
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                    isSubmitting = false
+                                                    hideAndDismiss(okCount > 0)
+                                                }
                                             } else {
                                                 isSubmitting = true
                                                 scope.launch {
@@ -263,12 +294,28 @@ fun SongListBottomSheet(
                                     PlaylistV1ListItem(
                                         playlist = target,
                                         trailingContent = {
-                                            if (!isBatch && target.containsTracks) {
-                                                Badge(
-                                                    containerColor = MaterialTheme.colorScheme.tertiary,
-                                                    modifier = Modifier.padding(end = 6.dp)
-                                                ) {
-                                                    Text(text = stringResource(R.string.collected))
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                if (isCurrentPlaylist) {
+                                                    Badge(
+                                                        containerColor = MaterialTheme.colorScheme.secondary,
+                                                        modifier = Modifier.padding(end = 2.dp)
+                                                    ) { Text("当前歌单") }
+                                                } else if (isSystemReadOnly) {
+                                                    Badge(
+                                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                                        modifier = Modifier.padding(end = 2.dp)
+                                                    ) { Text("系统歌单") }
+                                                }
+                                                if (!isBatch && target.containsTracks) {
+                                                    Badge(
+                                                        containerColor = MaterialTheme.colorScheme.tertiary,
+                                                        modifier = Modifier.padding(end = 6.dp)
+                                                    ) {
+                                                        Text(text = stringResource(R.string.collected))
+                                                    }
                                                 }
                                             }
                                         }

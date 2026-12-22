@@ -94,6 +94,7 @@ import com.rcmiku.music.R
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.music.data.CustomAudioSourceStore
 import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.removeSongAndAdvance
@@ -106,6 +107,7 @@ import com.rcmiku.music.ui.icons.Album
 import com.rcmiku.music.ui.icons.Artist
 import com.rcmiku.music.ui.icons.AudioLines
 import com.rcmiku.music.ui.icons.ChevronDown
+import com.rcmiku.music.ui.icons.Cloud
 import com.rcmiku.music.ui.icons.Favorite
 import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.HeartBroken
@@ -170,7 +172,11 @@ fun Player(
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }
     var openPlayerBottomSheet by rememberSaveable { mutableStateOf(false) }
     var openAddToPlaylistSheet by rememberSaveable { mutableStateOf(false) }
+    var openSourcePicker by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
+    val customSources by remember { CustomAudioSourceStore.observeAll(context) }
+        .collectAsState(initial = emptyMap())
+    val activeBiliOverride = onlineSongId?.let { customSources[it] }
     val coroutineScope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
@@ -286,30 +292,80 @@ fun Player(
                         }
                     }
 
-                    if (isIntelligenceMode) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
-                            border = subtleChromeBorder,
-                            shadowElevation = 2.dp
+                    if (!isLocalTrack && onlineSongId != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            if (isIntelligenceMode) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
+                                    border = subtleChromeBorder,
+                                    shadowElevation = 2.dp
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = FavoriteFill,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "心动",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                            val usingBili = activeBiliOverride != null
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (usingBili) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.96f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f)
+                                },
+                                border = if (usingBili) {
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                                } else subtleChromeBorder,
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { openSourcePicker = true }
                             ) {
-                                Icon(
-                                    imageVector = FavoriteFill,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.intelligence_mode),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Cloud,
+                                        contentDescription = null,
+                                        tint = if (usingBili) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (usingBili) "B站音频 · 换源 ▾" else "网易云 · 换源 ▾",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (usingBili) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         }
                     } else if (isLocalTrack) {
@@ -797,6 +853,21 @@ fun Player(
                 }
             }
         )
+
+        if (!isLocalTrack && onlineSongId != null) {
+            AudioSourcePickerBottomSheet(
+                song = currentSong,
+                songId = onlineSongId,
+                songTitle = currentSong?.name ?: mediaMetadata.title?.toString().orEmpty(),
+                artistName = currentSong?.ar?.joinToString(" / ") { it.name }
+                    ?: mediaMetadata.artist?.toString().orEmpty(),
+                durationMs = currentSong?.dt
+                    ?: mediaMetadata.extras?.getLong(MediaSessionConstants.EXTRA_DURATION_MS)
+                    ?: duration.coerceAtLeast(0L),
+                openBottomSheet = openSourcePicker,
+                onDismiss = { openSourcePicker = false }
+            )
+        }
     }
 }
 

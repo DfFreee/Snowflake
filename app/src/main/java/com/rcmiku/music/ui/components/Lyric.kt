@@ -112,6 +112,14 @@ import com.rcmiku.music.viewModel.LyricViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/**
+ * Pure helper aligning lyric tap-to-seek with the active per-track lyric offset.
+ * Display computes `effective = position + offset`, so tapping a line at `lineTimeMs`
+ * must seek back to `(lineTimeMs - offsetMs).coerceAtLeast(0L)`.
+ */
+fun computeLyricSeekPositionMs(lineTimeMs: Long, offsetMs: Long): Long =
+    (lineTimeMs - offsetMs).coerceAtLeast(0L)
+
 @Composable
 fun Lyric(
     position: Long,
@@ -390,8 +398,9 @@ fun Lyric(
                                         showTranslation = showTranslation,
                                         showRomaji = showRomaji,
                                         onClick = {
-                                            mediaController?.seekTo(line.startMs)
-                                            smoothPositionMs = line.startMs
+                                            val targetPos = computeLyricSeekPositionMs(line.startMs, lyricOffsetMs)
+                                            mediaController?.seekTo(targetPos)
+                                            smoothPositionMs = targetPos
                                             currentIndex = index
                                             autoScrollEnabled = true
                                         }
@@ -442,8 +451,9 @@ fun Lyric(
                                         showTranslation = showTranslation,
                                         showRomaji = showRomaji,
                                         onClick = {
-                                            mediaController?.seekTo(line.time)
-                                            smoothPositionMs = line.time
+                                            val targetPos = computeLyricSeekPositionMs(line.time, lyricOffsetMs)
+                                            mediaController?.seekTo(targetPos)
+                                            smoothPositionMs = targetPos
                                             currentIndex = index
                                             autoScrollEnabled = true
                                         }

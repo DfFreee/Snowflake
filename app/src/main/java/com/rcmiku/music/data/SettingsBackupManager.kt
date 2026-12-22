@@ -10,8 +10,11 @@ import com.rcmiku.music.appearance.GlassStyle
 import com.rcmiku.music.constants.alwaysSkipPreviousKey
 import com.rcmiku.music.constants.biliAudioFallbackKey
 import com.rcmiku.music.constants.lyricFontScaleKey
+import com.rcmiku.music.island.DynamicIslandOverlayController
 import com.rcmiku.music.utils.dataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -146,6 +149,9 @@ object SettingsBackupManager {
         }
         LyricOffsetStore.replaceAll(context, payload.lyricOffsets)
         CustomAudioSourceStore.replaceAll(context, payload.customAudioSources)
+        withContext(Dispatchers.Main) {
+            DynamicIslandOverlayController.onSettingsOrPermissionChanged(context)
+        }
 
         BackupRestoreSummary(
             dislikedTracksCount = payload.dislikedTracks.size,

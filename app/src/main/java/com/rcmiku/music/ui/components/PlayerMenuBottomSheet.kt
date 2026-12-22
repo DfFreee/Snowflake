@@ -23,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,9 @@ import androidx.compose.ui.unit.dp
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
+import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.music.data.CustomAudioSourceStore
+import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.ui.icons.Album
 import com.rcmiku.music.ui.icons.Artist
 import com.rcmiku.music.ui.icons.Cloud
@@ -69,6 +73,22 @@ fun PlayerMenuBottomSheet(
     var openSongListBottomSheet by rememberSaveable { mutableStateOf(false) }
     var openSourcePicker by rememberSaveable { mutableStateOf(false) }
     val controller = LocalPlayerController.current.controller
+    val currentMediaItem = playerState?.currentMediaItem
+    val currentMediaId = currentMediaItem?.mediaId
+    val isLocalTrack = LocalMediaId.isLocal(currentMediaId)
+    val onlineSongId = if (isLocalTrack) null else (
+        LocalMediaId.parseOnlineSongId(currentMediaId) ?: currentSong?.id
+    )
+    val fallbackTitle = currentSong?.name
+        ?: currentMediaItem?.mediaMetadata?.title?.toString().orEmpty()
+    val fallbackArtist = currentSong?.ar?.joinToString(" / ") { it.name }
+        ?: currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty()
+    val fallbackDurationMs = currentSong?.dt
+        ?: currentMediaItem?.mediaMetadata?.extras?.getLong(MediaSessionConstants.EXTRA_DURATION_MS)
+        ?: 0L
+    val customSources by remember { CustomAudioSourceStore.observeAll(context) }
+        .collectAsState(initial = emptyMap())
+    val activeOverride = onlineSongId?.let { customSources[it] }
     var playbackSpeed by remember(openBottomSheet) {
         mutableFloatStateOf(controller?.playbackParameters?.speed ?: 1.0f)
     }
@@ -134,6 +154,39 @@ fun PlayerMenuBottomSheet(
                                         style = MaterialTheme.typography.titleMedium
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (onlineSongId != null) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(8.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (activeOverride != null) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                }
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(64.dp)
+                                    .clickable { hideThen { openSourcePicker = true } },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Cloud,
+                                    contentDescription = null,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                                Text(
+                                    text = "切换音源（当前：${if (activeOverride != null) "B 站音频" else "网易云"}）",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
                             }
                         }
                     }
@@ -249,33 +302,6 @@ fun PlayerMenuBottomSheet(
                     }
                 }
 
-                if (currentSong != null) {
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(8.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(64.dp)
-                                    .clickable { hideThen { openSourcePicker = true } },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Cloud,
-                                    contentDescription = null,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                )
-                                Text(
-                                    text = "切换音源（B 站候选）",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                            }
-                        }
-                    }
-                }
-
                 item {
                     Card(
                         shape = RoundedCornerShape(8.dp),
@@ -383,9 +409,13 @@ fun PlayerMenuBottomSheet(
         openBottomSheet = openSongListBottomSheet
     )
 
-    currentSong?.let { song ->
+    if (onlineSongId != null) {
         AudioSourcePickerBottomSheet(
-            song = song,
+            song = currentSong,
+            songId = onlineSongId,
+            songTitle = fallbackTitle,
+            artistName = fallbackArtist,
+            durationMs = fallbackDurationMs,
             openBottomSheet = openSourcePicker,
             onDismiss = { openSourcePicker = false }
         )

@@ -12,6 +12,7 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +25,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Player.REPEAT_MODE_ALL
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -101,6 +103,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -122,6 +126,10 @@ class PlaybackService : MediaSessionService() {
     private val customSourcesRef = AtomicReference<Map<Long, BiliSourceOverride>>(emptyMap())
     private val trackMetaCache = ConcurrentHashMap<String, Triple<String, String, Long>>()
     private var consecutiveFailures = 0
+    @Volatile
+    private var lastOfflineToastElapsedMs = 0L
+    @Volatile
+    private var boundExoPlayer: ExoPlayer? = null
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -233,9 +241,18 @@ class PlaybackService : MediaSessionService() {
                     DefaultHttpDataSource.Factory()
                         .setAllowCrossProtocolRedirects(true)
                 ) { dataSpec ->
+                    // 0ms short-circuit when offline so we never hang across 5 network retries.
+                    // CacheDataSource wraps outside, so cached bytes still play to completion.
+                    if (!NetworkConnectivityMonitor.checkOnlineNow(applicationContext)) {
+                        throw PlaybackException(
+                            "当前无网络",
+                            null,
+                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                        )
+                    }
                     val rawPath = dataSpec.uri.path.orEmpty()
                     val songIdStr = rawPath.trimStart('/').substringBefore('?')
-                    val cachedMeta = trackMetaCache[songIdStr]
+                    val cachedMeta = trackMetaCache[songIdStr] ?: lookupTrackMetaOnMain(songIdStr)
                     val resolvedUri = runBlocking {
                         resolveSmartPlaybackUri(
                             context = applicationContext,
@@ -245,6 +262,10 @@ class PlaybackService : MediaSessionService() {
                             songTitle = cachedMeta?.first.orEmpty(),
                             artistName = cachedMeta?.second.orEmpty(),
                             durationMs = cachedMeta?.third ?: 0L,
+                            overrideLookup = { id ->
+                                customSourcesRef.get()[id]
+                                    ?: CustomAudioSourceStore.getOverride(applicationContext, id)
+                            },
                             onUsedBiliFallback = {
                                 DislikeFeedbackBus.showMessage("已通过 B 站公开音频兜底播放")
                             }
@@ -259,6 +280,7 @@ class PlaybackService : MediaSessionService() {
                         dataSpec.withUri(resolvedUri).withRequestHeaders(
                             mapOf(
                                 "Referer" to BiliAudioFallbackClient.REFERER,
+                                "Origin" to BiliAudioFallbackClient.ORIGIN,
                                 "User-Agent" to BiliAudioFallbackClient.DESKTOP_USER_AGENT
                             )
                         )
@@ -324,6 +346,7 @@ class PlaybackService : MediaSessionService() {
                 .buildUpon()
                 .setAudioOffloadPreferences(audioOffloadPreferences)
                 .build()
+        boundExoPlayer = player
         player.repeatMode = REPEAT_MODE_ALL
         val sessionPlayer = object : ForwardingPlayer(player) {
             override fun seekToPrevious() {
@@ -420,6 +443,7 @@ class PlaybackService : MediaSessionService() {
         unregisterOutputDisconnectGuards()
         scrobbleJob?.cancel()
         scope.cancel()
+        boundExoPlayer = null
         mediaSession?.run {
             player.release()
             release()
@@ -489,24 +513,34 @@ class PlaybackService : MediaSessionService() {
                         "message=${error.message?.take(240)} cause=${error.cause?.javaClass?.simpleName}:" +
                         "${error.cause?.message?.take(180)}"
                 )
-                val isOnline = NetworkConnectivityMonitor.isOnline.value
+                val onlineNow = NetworkConnectivityMonitor.checkOnlineNow(applicationContext) &&
+                    NetworkConnectivityMonitor.isOnline.value
                 val isHttpCause = error.cause is HttpDataSource.HttpDataSourceException
+                val isLocalCurrent = LocalMediaId.isLocal(player.currentMediaItem?.mediaId)
                 if (OfflinePauseGuard.shouldPauseOfflineInsteadOfSkipping(
-                        isOnline = isOnline,
+                        isOnline = onlineNow,
                         errorCode = error.errorCode,
-                        isHttpDataSourceCause = isHttpCause
+                        isHttpDataSourceCause = isHttpCause,
+                        isLocalTrack = isLocalCurrent
                     )
                 ) {
-                    // Strictly pause & preserve position; NEVER auto-skip or jump to local music.
+                    // Strictly pause & preserve position; NEVER auto-skip or call prepare().
+                    player.playWhenReady = false
                     player.pause()
-                    DislikeFeedbackBus.showMessage("网络已断开，已播完缓存内容并暂停")
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    if (nowElapsed - lastOfflineToastElapsedMs >= 3_000L) {
+                        lastOfflineToastElapsedMs = nowElapsed
+                        DislikeFeedbackBus.showMessage("当前无网络，已缓存部分播放完毕，已暂停播放")
+                    }
                     return
                 }
 
                 consecutiveFailures += 1
                 if (PlaybackQualityFallbackPolicy.shouldTripCircuitBreaker(consecutiveFailures)) {
+                    player.playWhenReady = false
                     player.pause()
-                    consecutiveFailures = 0
+                    // Keep consecutiveFailures non-zero until user manually resumes/seeks
+                    // or playback actually starts to prevent repeat skip loops.
                     DislikeFeedbackBus.showMessage("连续 3 首歌曲播放失败，已暂停以防无限跳过")
                     return
                 }
@@ -522,11 +556,21 @@ class PlaybackService : MediaSessionService() {
                 }
             }
 
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                val count = minOf(player.mediaItemCount, 24)
+                for (i in 0 until count) {
+                    cacheTrackMeta(player.getMediaItemAt(i))
+                }
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 DebugLog.append(
                     "media transition mediaId=${mediaItem?.mediaId} reason=$reason " +
                         "state=${player.playbackState} isPlaying=${player.isPlaying}"
                 )
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
+                    consecutiveFailures = 0
+                }
                 cacheTrackMeta(mediaItem)
                 resetScrobble(player)
                 updateCustomLayout()
@@ -535,6 +579,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    consecutiveFailures = 0
                     cacheTrackMeta(player.currentMediaItem)
                     startScrobbleTicker(player)
                 } else {
@@ -548,7 +593,6 @@ class PlaybackService : MediaSessionService() {
                         "state=$playbackState isPlaying=${player.isPlaying}"
                 )
                 if (playbackState == Player.STATE_READY) {
-                    consecutiveFailures = 0
                     cacheTrackMeta(player.currentMediaItem)
                 }
                 if (playbackState == Player.STATE_ENDED) {
@@ -556,6 +600,42 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         })
+    }
+
+    private fun lookupTrackMetaOnMain(songIdStr: String): Triple<String, String, Long>? {
+        if (songIdStr.isBlank()) return null
+        val p = boundExoPlayer ?: return null
+        fun readFromPlayer(): Triple<String, String, Long>? {
+            val current = p.currentMediaItem
+            if (current != null) {
+                cacheTrackMeta(current)
+                trackMetaCache[songIdStr]?.let { return it }
+            }
+            val limit = minOf(p.mediaItemCount, 60)
+            for (i in 0 until limit) {
+                val item = p.getMediaItemAt(i)
+                val key = item.mediaId.trimStart('/').substringBefore('?')
+                if (key == songIdStr) {
+                    cacheTrackMeta(item)
+                    return trackMetaCache[songIdStr]
+                }
+            }
+            return null
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return readFromPlayer()
+        }
+        val latch = CountDownLatch(1)
+        var result: Triple<String, String, Long>? = null
+        mainHandler.post {
+            try {
+                result = runCatching { readFromPlayer() }.getOrNull()
+            } finally {
+                latch.countDown()
+            }
+        }
+        runCatching { latch.await(250L, TimeUnit.MILLISECONDS) }
+        return result
     }
 
     private fun cacheTrackMeta(mediaItem: MediaItem?) {
@@ -749,6 +829,7 @@ class PlaybackService : MediaSessionService() {
                         .add(MediaSessionConstants.CommandToggleLike)
                         .add(MediaSessionConstants.CommandToggleShuffle)
                         .add(MediaSessionConstants.CommandDislikeTrack)
+                        .add(MediaSessionConstants.CommandApplyAudioSource)
                         .build()
                 )
                 .build()
@@ -795,6 +876,51 @@ class PlaybackService : MediaSessionService() {
                     }
                     session.player.removeSongAndAdvance(currentItem.mediaId)
                     updateCustomLayout()
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            if (customCommand.customAction == MediaSessionConstants.ACTION_APPLY_AUDIO_SOURCE) {
+                val songId = args.getLong(MediaSessionConstants.EXTRA_SONG_ID, 0L)
+                if (songId > 0L) {
+                    val bvid = args.getString(MediaSessionConstants.EXTRA_BILI_BVID)?.trim()
+                    val title = args.getString(MediaSessionConstants.EXTRA_BILI_TITLE).orEmpty()
+                    val author = args.getString(MediaSessionConstants.EXTRA_BILI_AUTHOR).orEmpty()
+                    val durationSec = args.getInt(MediaSessionConstants.EXTRA_BILI_DURATION_SEC, 0)
+                    val updatedMap = customSourcesRef.get().toMutableMap()
+                    val newOverride = if (!bvid.isNullOrBlank()) {
+                        BiliSourceOverride(
+                            bvid = bvid,
+                            title = title,
+                            author = author,
+                            durationSec = durationSec
+                        ).also { updatedMap[songId] = it }
+                    } else {
+                        updatedMap.remove(songId)
+                        null
+                    }
+                    // Update in-memory ref synchronously BEFORE replacing the MediaItem so
+                    // cacheKeyFactory and ResolvingDataSource see the new source immediately.
+                    customSourcesRef.set(updatedMap)
+                    scope.launch {
+                        if (newOverride != null) {
+                            CustomAudioSourceStore.setOverride(applicationContext, songId, newOverride)
+                        } else {
+                            CustomAudioSourceStore.clearOverride(applicationContext, songId)
+                        }
+                    }
+                    val currentPlayer = session.player
+                    val currentItem = currentPlayer.currentMediaItem
+                    val currentId = LocalMediaId.parseOnlineSongId(currentItem?.mediaId)
+                    if (currentItem != null && currentId == songId) {
+                        val idx = currentPlayer.currentMediaItemIndex
+                        if (idx >= 0) {
+                            consecutiveFailures = 0
+                            currentPlayer.replaceMediaItem(idx, currentItem)
+                            currentPlayer.seekTo(idx, 0L)
+                            currentPlayer.prepare()
+                            currentPlayer.play()
+                        }
+                    }
                 }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }

@@ -25,6 +25,13 @@ class OfflinePauseGuardTest {
         assertTrue(
             OfflinePauseGuard.shouldPauseOfflineInsteadOfSkipping(
                 isOnline = false,
+                errorCode = OfflinePauseGuard.ERROR_CODE_REMOTE_ERROR,
+                isHttpDataSourceCause = false
+            )
+        )
+        assertTrue(
+            OfflinePauseGuard.shouldPauseOfflineInsteadOfSkipping(
+                isOnline = false,
                 errorCode = 1000,
                 isHttpDataSourceCause = true
             )
@@ -32,7 +39,19 @@ class OfflinePauseGuardTest {
     }
 
     @Test
-    fun doesNotTriggerOfflinePauseWhenOnlineOrNonNetworkError() {
+    fun pausesEvenOnUnknownErrorCodeWhenOfflineOnlineTrack() {
+        assertTrue(
+            OfflinePauseGuard.shouldPauseOfflineInsteadOfSkipping(
+                isOnline = false,
+                errorCode = 4001,
+                isHttpDataSourceCause = false,
+                isLocalTrack = false
+            )
+        )
+    }
+
+    @Test
+    fun doesNotTriggerOfflinePauseWhenOnlineOrLocalTrack() {
         assertFalse(
             OfflinePauseGuard.shouldPauseOfflineInsteadOfSkipping(
                 isOnline = true,
@@ -43,8 +62,9 @@ class OfflinePauseGuardTest {
         assertFalse(
             OfflinePauseGuard.shouldPauseOfflineInsteadOfSkipping(
                 isOnline = false,
-                errorCode = 4001,
-                isHttpDataSourceCause = false
+                errorCode = OfflinePauseGuard.ERROR_CODE_REMOTE_ERROR,
+                isHttpDataSourceCause = false,
+                isLocalTrack = true
             )
         )
     }

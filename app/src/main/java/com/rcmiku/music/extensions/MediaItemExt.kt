@@ -8,6 +8,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.constants.biliAudioFallbackKey
+import com.rcmiku.music.data.BiliSourceOverride
 import com.rcmiku.music.data.CustomAudioSourceStore
 import com.rcmiku.music.local.LocalAudioTrack
 import com.rcmiku.music.local.LocalMediaId
@@ -163,6 +164,7 @@ suspend fun resolveSmartPlaybackUri(
     songTitle: String,
     artistName: String,
     durationMs: Long,
+    overrideLookup: (suspend (Long) -> BiliSourceOverride?)? = null,
     onUsedBiliFallback: () -> Unit = {}
 ): Uri? {
     val songIdRaw = if (query != null) "$path?$query" else path
@@ -170,7 +172,11 @@ suspend fun resolveSmartPlaybackUri(
 
     // 1) Manual Bilibili source override
     if (numericId != null) {
-        val override = CustomAudioSourceStore.getOverride(context, numericId)
+        val override = if (overrideLookup != null) {
+            overrideLookup(numericId)
+        } else {
+            CustomAudioSourceStore.getOverride(context, numericId)
+        }
         if (override != null) {
             val overriddenUrl = BiliAudioFallbackClient.resolveAudioUrlByBvid(override.bvid).getOrNull()
             if (!overriddenUrl.isNullOrBlank()) {

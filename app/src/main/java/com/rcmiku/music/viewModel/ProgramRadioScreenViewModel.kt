@@ -27,6 +27,9 @@ class ProgramRadioScreenViewModel @Inject constructor(savedStateHandle: SavedSta
     private val _radioInfo = MutableStateFlow<RadioInfoResponse?>(null)
     val radioInfo: StateFlow<RadioInfoResponse?> = _radioInfo.asStateFlow()
 
+    private val _infoError = MutableStateFlow<String?>(null)
+    val infoError: StateFlow<String?> = _infoError.asStateFlow()
+
     private val _isSubscribed = MutableStateFlow(false)
     val isSubscribed: StateFlow<Boolean> = _isSubscribed.asStateFlow()
 
@@ -44,10 +47,17 @@ class ProgramRadioScreenViewModel @Inject constructor(savedStateHandle: SavedSta
         val id = radioId ?: return
         viewModelScope.launch {
             _isRefreshing.value = true
-            RadioApi.radioInfo(radioId = id).onSuccess { resp ->
-                _radioInfo.value = resp
-                _isSubscribed.value = resp.data.subed
-            }
+            _infoError.value = null
+            RadioApi.radioInfo(radioId = id)
+                .onSuccess { resp ->
+                    _radioInfo.value = resp
+                    _isSubscribed.value = resp.data.subed
+                }
+                .onFailure { err ->
+                    if (_radioInfo.value == null) {
+                        _infoError.value = err.message ?: "加载播客信息失败"
+                    }
+                }
             _isRefreshing.value = false
         }
     }

@@ -9,6 +9,7 @@ import com.rcmiku.music.data.DislikedTrackFilter
 import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.LibraryRefreshBus
 import com.rcmiku.music.data.favoriteSongIdsDatastore
+import com.rcmiku.music.utils.FavoriteSongIdsUtil
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.api.account.PlayManipulateType
 import com.rcmiku.ncmapi.api.playlist.PlaylistApi
@@ -154,6 +155,26 @@ class PlaylistScreenViewModel @Inject constructor(
         ).map { Unit }.onSuccess {
             LibraryRefreshBus.notifyChanged()
             refresh()
+        }
+    }
+
+    suspend fun unlikeTracks(songIds: List<Long>, currentUserId: Long): Result<Int> {
+        val validIds = songIds.filter { it > 0L }.distinct()
+        if (validIds.isEmpty()) return Result.failure(IllegalArgumentException("未选择有效在线歌曲"))
+        var removedCount = 0
+        validIds.forEach { sid ->
+            AccountApi.songLike(like = false, songId = sid, userId = currentUserId)
+                .onSuccess {
+                    FavoriteSongIdsUtil.removeSongId(context, sid)
+                    removedCount++
+                }
+        }
+        return if (removedCount > 0) {
+            LibraryRefreshBus.notifyChanged()
+            refresh()
+            Result.success(removedCount)
+        } else {
+            Result.failure(IllegalStateException("取消红心失败，请检查网络或登录状态"))
         }
     }
 

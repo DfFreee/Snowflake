@@ -464,7 +464,8 @@ fun PlaylistScreen(
                 selectedCount = selectedSongs.size,
                 bottomPadding = bottomContentPadding,
                 showAddToPlaylist = true,
-                showRemoveFromPlaylist = isOwner && !isLikedPlaylist,
+                showRemoveFromPlaylist = isOwner,
+                removeFromPlaylistLabel = if (isLikedPlaylist) "取消红心" else "移出歌单",
                 onAddToPlaylist = { openBatchAddSheet = true },
                 onPlayNext = {
                     mediaController?.insertSongsNext(selectedSongs)
@@ -488,6 +489,7 @@ fun PlaylistScreen(
         songs = selectedSongs,
         openBottomSheet = openBatchAddSheet,
         onDismiss = { openBatchAddSheet = false },
+        currentPlaylistId = detail?.id,
         onCompleted = { multiSelect.exit() }
     )
 
@@ -524,8 +526,16 @@ fun PlaylistScreen(
     if (showRemoveSelectedConfirm) {
         AlertDialog(
             onDismissRequest = { showRemoveSelectedConfirm = false },
-            title = { Text("移出歌单") },
-            text = { Text("确定将所选 ${selectedSongs.size} 首歌曲移出当前歌单吗？") },
+            title = { Text(if (isLikedPlaylist) "取消红心" else "移出歌单") },
+            text = {
+                Text(
+                    if (isLikedPlaylist) {
+                        "确定取消红心所选 ${selectedSongs.size} 首歌曲吗？"
+                    } else {
+                        "确定将所选 ${selectedSongs.size} 首歌曲移出当前歌单吗？"
+                    }
+                )
+            },
             dismissButton = {
                 TextButton(onClick = { showRemoveSelectedConfirm = false }) {
                     Text(stringResource(R.string.cancel))
@@ -536,17 +546,31 @@ fun PlaylistScreen(
                     showRemoveSelectedConfirm = false
                     val ids = selectedSongs.map { it.id }
                     coroutineScope.launch {
-                        playlistScreenViewModel.removeTracks(ids)
-                            .onSuccess {
-                                Toast.makeText(context, "已移出 ${ids.size} 首歌曲", Toast.LENGTH_SHORT).show()
-                                multiSelect.exit()
-                            }
-                            .onFailure { err ->
-                                Toast.makeText(context, err.message ?: "移出失败", Toast.LENGTH_SHORT).show()
-                            }
+                        if (isLikedPlaylist) {
+                            playlistScreenViewModel.unlikeTracks(ids, currentUserId)
+                                .onSuccess { count ->
+                                    Toast.makeText(context, "已取消红心 $count 首歌曲", Toast.LENGTH_SHORT).show()
+                                    multiSelect.exit()
+                                }
+                                .onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "取消红心失败", Toast.LENGTH_SHORT).show()
+                                }
+                        } else {
+                            playlistScreenViewModel.removeTracks(ids)
+                                .onSuccess {
+                                    Toast.makeText(context, "已移出 ${ids.size} 首歌曲", Toast.LENGTH_SHORT).show()
+                                    multiSelect.exit()
+                                }
+                                .onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "移出失败", Toast.LENGTH_SHORT).show()
+                                }
+                        }
                     }
                 }) {
-                    Text("确定移出", color = MaterialTheme.colorScheme.error)
+                    Text(
+                        if (isLikedPlaylist) "确定取消" else "确定移出",
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
             }
         )
