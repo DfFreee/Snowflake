@@ -15,14 +15,15 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
 object AccountApi {
+    const val DEFAULT_QR_LOGIN_TYPE = 3
 
-    suspend fun qrKey(): Result<QrKeyResponse> =
-        apiGet("/login/qr/key", mapOf("type" to 1))
+    suspend fun qrKey(type: Int = DEFAULT_QR_LOGIN_TYPE): Result<QrKeyResponse> =
+        apiGet("/login/qr/key", mapOf("type" to type))
 
-    suspend fun qrCheck(key: String): Result<QrCheckResult> = runCatching {
+    suspend fun qrCheck(key: String, type: Int = DEFAULT_QR_LOGIN_TYPE): Result<QrCheckResult> = runCatching {
         val raw = requestNeteaseWithCookies(
             "/login/qr/check",
-            mapOf("key" to key, "type" to 1)
+            mapOf("key" to key, "type" to type)
         )
         parseQrCheckResult(raw.body, raw.setCookies)
     }

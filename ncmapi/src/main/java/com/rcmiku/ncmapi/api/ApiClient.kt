@@ -37,17 +37,68 @@ val apiClient = HttpClient(OkHttp) {
     }
 }
 
-private enum class Encryption { WEAPI, EAPI }
-private data class Route(val uri: String, val data: Map<String, Any>, val encryption: Encryption)
+enum class NeteaseEncryption { WEAPI, EAPI }
+data class NeteaseRouteSpec(
+    val uri: String,
+    val data: Map<String, Any>,
+    val encryption: NeteaseEncryption,
+    val isQrLogin: Boolean = false
+)
+private typealias Encryption = NeteaseEncryption
+private typealias Route = NeteaseRouteSpec
 private const val WEB_DOMAIN = "https://music.163.com"
 private const val API_DOMAIN = "https://interface.music.163.com"
 private const val CLIENT_LOG_DOMAIN = "https://clientlog.music.163.com"
-private val anonymousDeviceId = UUID.randomUUID().toString().replace("-", "")
+
+@Volatile
+private var stableDeviceId: String = UUID.randomUUID().toString().replace("-", "")
+private val sessionNmtid: String = UUID.randomUUID().toString().replace("-", "")
+
+/**
+ * Injects a persisted device identifier so QR login requests do not rotate IDs on every launch.
+ */
+fun setStableDeviceId(id: String) {
+    val normalized = id.trim()
+    if (normalized.isNotEmpty()) {
+        stableDeviceId = normalized
+    }
+}
+
+fun getStableDeviceId(): String = stableDeviceId
+
+private val androidOnlyCookieKeys = setOf(
+    CookieKeys.MOBILE_NAME,
+    CookieKeys.CHANNEL,
+    CookieKeys.RESOLUTION,
+    CookieKeys.OS_VER,
+    CookieKeys.VERSION_CODE
+)
+
+fun buildQrRequestCookieMap(
+    baseCookies: Map<String, String> = CookieProvider.getCookieMap(),
+    deviceId: String = stableDeviceId,
+    nmtid: String = sessionNmtid
+): Map<String, String> = buildMap {
+    baseCookies.forEach { (k, v) ->
+        if (k !in androidOnlyCookieKeys) {
+            put(k, v)
+        }
+    }
+    putAll(NeteaseClientConfig.pcQrCookieOverrides)
+    put(CookieKeys.DEVICE_ID, deviceId)
+    if (!containsKey("NMTID")) {
+        put("NMTID", nmtid)
+    }
+}
+
+fun buildNeteaseRouteSpec(path: String, p: Map<String, Any> = emptyMap()): NeteaseRouteSpec =
+    route(path, p)
 
 private fun route(path: String, p: Map<String, Any>): Route {
     fun required(key: String): Any = requireNotNull(p[key]) { "Missing $key for $path" }
     fun weapi(uri: String, data: Map<String, Any> = emptyMap()) = Route(uri, data, Encryption.WEAPI)
-    fun eapi(uri: String, data: Map<String, Any> = emptyMap()) = Route(uri, data, Encryption.EAPI)
+    fun eapi(uri: String, data: Map<String, Any> = emptyMap(), isQrLogin: Boolean = false) =
+        Route(uri, data, Encryption.EAPI, isQrLogin = isQrLogin)
     return when (path) {
         "/album" -> weapi("/api/v1/album/${required("id")}")
         "/album/detail/dynamic" -> eapi("/api/album/detail/dynamic", mapOf("id" to required("id")))
@@ -61,8 +112,20 @@ private fun route(path: String, p: Map<String, Any>): Route {
         "/dj/detail" -> weapi("/api/djradio/v2/get", mapOf("id" to required("rid")))
         "/dj/program" -> weapi("/api/dj/program/byradio", mapOf("radioId" to required("rid"), "limit" to (p["limit"] ?: 30), "offset" to (p["offset"] ?: 0), "asc" to false))
         "/likelist" -> eapi("/api/song/like/get", p.filterKeys { it == "uid" })
-        "/login/qr/key" -> eapi("/api/login/qrcode/unikey", mapOf("type" to (p["type"] ?: 1)))
-        "/login/qr/check" -> eapi("/api/login/qrcode/client/login", mapOf("key" to required("key"), "type" to (p["type"] ?: 1)))
+        "/login/qr/key" -> eapi(
+            "/api/login/qrcode/unikey",
+            mapOf("type" to (p["type"] ?: 3)),
+            isQrLogin = true
+        )
+        "/login/qr/check" -> eapi(
+            "/api/login/qrcode/client/login",
+            mapOf(
+                "key" to required("key"),
+                "type" to (p["type"] ?: 3),
+                "noCheckToken" to true
+            ),
+            isQrLogin = true
+        )
         "/lyric" -> eapi("/api/song/lyric", mapOf("id" to required("id"), "tv" to -1, "lv" to -1, "rv" to -1, "kv" to -1, "_nmclfl" to 1))
         "/lyric/new" -> eapi(
             "/api/song/lyric/v1",
@@ -138,12 +201,17 @@ private fun Any?.toJsonElement(): JsonElement = when (this) {
     else -> JsonPrimitive(toString())
 }
 
-private fun cookieMap(os: String? = null): Map<String, String> = buildMap {
-    putAll(NeteaseClientConfig.cookieOverrides)
-    put(CookieKeys.DEVICE_ID, anonymousDeviceId)
-    putAll(CookieProvider.getCookieMap())
-    if (os != null) put(CookieKeys.OS, os)
-}
+private fun cookieMap(os: String? = null, isQrLogin: Boolean = false): Map<String, String> =
+    if (isQrLogin) {
+        buildQrRequestCookieMap()
+    } else {
+        buildMap {
+            putAll(NeteaseClientConfig.cookieOverrides)
+            put(CookieKeys.DEVICE_ID, stableDeviceId)
+            putAll(CookieProvider.getCookieMap())
+            if (os != null) put(CookieKeys.OS, os)
+        }
+    }
 
 data class NeteaseRawResponse(
     val body: String,
@@ -151,16 +219,23 @@ data class NeteaseRawResponse(
 )
 
 private suspend fun sendWithHeaders(route: Route, os: String? = null, domain: String? = null): NeteaseRawResponse {
-    val cookie = cookieMap(os)
+    val cookie = cookieMap(os = os, isQrLogin = route.isQrLogin)
     val csrf = cookie[CookieKeys.CSRF].orEmpty()
+    val headerKeys = if (route.isQrLogin) {
+        listOf("deviceId", "os", "appver")
+    } else {
+        listOf("osver", "deviceId", "os", "appver", "versioncode", "mobilename", "resolution", "channel")
+    }
     val header = buildMap<String, Any> {
-        listOf("osver", "deviceId", "os", "appver", "versioncode", "mobilename", "resolution", "channel").forEach { key ->
+        headerKeys.forEach { key ->
             cookie[key]?.let { put(key, it) }
         }
         put("buildver", (System.currentTimeMillis() / 1000).toString())
         put("requestId", "${System.currentTimeMillis()}_${(0..9999).random()}")
         put("__csrf", csrf)
-        cookie[CookieKeys.MUSIC_U]?.let { put(CookieKeys.MUSIC_U, it) }
+        if (!route.isQrLogin) {
+            cookie[CookieKeys.MUSIC_U]?.let { put(CookieKeys.MUSIC_U, it) }
+        }
     }
     val data = route.data.toMutableMap()
     if (route.encryption == Encryption.EAPI) data["header"] = header else data["csrf_token"] = csrf
@@ -176,7 +251,9 @@ private suspend fun sendWithHeaders(route: Route, os: String? = null, domain: St
     val response = apiClient.request(url) {
         method = HttpMethod.Post
         contentType(ContentType.Application.FormUrlEncoded)
-        if (os == "osx") {
+        if (route.isQrLogin) {
+            header("User-Agent", NeteaseClientConfig.PC_USER_AGENT)
+        } else if (os == "osx") {
             header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
         }
         header("Cookie", cookie.entries.joinToString("; ") { "${it.key}=${it.value}" })

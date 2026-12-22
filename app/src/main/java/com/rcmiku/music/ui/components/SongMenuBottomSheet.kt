@@ -393,16 +393,14 @@ fun SongMenuBottomSheet(
                                     .clickable {
                                         val targetSong = song
                                         hideThen {
-                                            if (targetSong != null) {
-                                                scope.launch {
-                                                    DislikedTrackRepository.dislikeArtist(
-                                                        context = context,
-                                                        artistId = primaryBlockArtist.id,
-                                                        artistName = primaryBlockArtist.name
-                                                    )
-                                                    if (mediaController?.currentMediaItem?.mediaId == targetSong.id.toString()) {
-                                                        mediaController.removeSongAndAdvance(targetSong.id.toString())
-                                                    }
+                                            scope.launch {
+                                                DislikedTrackRepository.dislikeArtist(
+                                                    context = context,
+                                                    artistId = primaryBlockArtist.id,
+                                                    artistName = primaryBlockArtist.name
+                                                )
+                                                if (mediaController?.currentMediaItem?.mediaId == targetSong.id.toString()) {
+                                                    mediaController.removeSongAndAdvance(targetSong.id.toString())
                                                 }
                                             }
                                         }

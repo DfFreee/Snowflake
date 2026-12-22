@@ -16,7 +16,9 @@ import com.rcmiku.music.playback.PlayerController
 import com.rcmiku.music.utils.SongListUtil
 import com.rcmiku.music.utils.UserAgentUtil
 import com.rcmiku.music.utils.dataStore
+import com.rcmiku.music.utils.getDeviceID
 import com.rcmiku.ncmapi.api.UNBLOCK_BASE_URL
+import com.rcmiku.ncmapi.api.setStableDeviceId
 import com.rcmiku.ncmapi.utils.CookieKeys
 import com.rcmiku.ncmapi.utils.CookieProvider
 import com.rcmiku.ncmapi.utils.FileProvider
@@ -42,6 +44,7 @@ class JetMeloApp : Application(), SingletonImageLoader.Factory {
         PlayerController.init(this)
         FileProvider.init(cacheDir.resolve("ncm"))
         SongListUtil.init(filesDir.resolve("playlist"))
+        setStableDeviceId(getDeviceID())
         UserAgentProvider.init(UserAgentUtil.DEFAULT_USER_AGENT)
         applicationScope.launch {
             UserAgentProvider.init(UserAgentUtil.DEFAULT_USER_AGENT)

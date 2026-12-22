@@ -2,10 +2,13 @@ package com.rcmiku.music.ui.screen
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -13,6 +16,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,7 +35,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -47,8 +50,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -60,6 +65,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,21 +92,28 @@ import com.google.zxing.common.BitMatrix
 import com.rcmiku.music.R
 import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.constants.userIdKye
+import com.rcmiku.music.data.LibraryRefreshBus
+import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
+import com.rcmiku.music.ui.navigation.LocalBottomContentPadding
 import com.rcmiku.music.ui.navigation.Screen
 import com.rcmiku.music.utils.QrCodeUtils
 import com.rcmiku.music.utils.getDeviceID
 import com.rcmiku.music.utils.rememberPreference
 import com.rcmiku.ncmapi.api.account.AccountApi
+import com.rcmiku.ncmapi.api.setStableDeviceId
 import com.rcmiku.ncmapi.model.QrLoginStatus
 import com.rcmiku.ncmapi.utils.CookieKeys
 import com.rcmiku.ncmapi.utils.CookieProvider
 import com.rcmiku.ncmapi.utils.json
 import com.rcmiku.ncmapi.utils.parseCookieString
+import com.rcmiku.ncmapi.utils.parseUserCookieInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val QR_POLL_INTERVAL_MS = 2500L
 
 private sealed interface QrUiState {
     data object Loading : QrUiState
@@ -115,7 +128,7 @@ private sealed interface QrUiState {
 
     data class Expired(val qrUrl: String, val matrix: BitMatrix?) : QrUiState
     data object Success : QrUiState
-    data class Error(val message: String) : QrUiState
+    data class Error(val message: String, val isRiskBlocked: Boolean = false) : QrUiState
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -124,12 +137,33 @@ private sealed interface QrUiState {
 fun LoginScreen(
     navController: NavController,
 ) {
+    val context = LocalContext.current
     var ncmCookie by rememberPreference(ncmCookieKey, "")
     var userId by rememberPreference(userIdKye, 0L)
     var webView by remember { mutableStateOf<WebView?>(null) }
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = QR (default), 1 = WebView
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = QR, 1 = WebView, 2 = Cookie
 
-    val bottomContentPadding = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current
+    val bottomContentPadding = LocalBottomContentPadding.current
+
+    LaunchedEffect(Unit) {
+        setStableDeviceId(getDeviceID())
+    }
+
+    val completeLogin: (Map<String, String>, Long, String?) -> Unit = { cookieMap, resolvedUserId, nickname ->
+        ncmCookie = json.encodeToString(cookieMap)
+        if (resolvedUserId > 0L) {
+            userId = resolvedUserId
+        }
+        LibraryRefreshBus.notifyChanged()
+        if (!nickname.isNullOrBlank()) {
+            Toast.makeText(context, "欢迎回来，$nickname", Toast.LENGTH_SHORT).show()
+        }
+        if (!navController.popBackStack()) {
+            navController.navigate(Screen.Home.route) {
+                popUpTo(0) { inclusive = true }
+            }
+        }
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -173,14 +207,20 @@ fun LoginScreen(
                 SegmentedButton(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    label = { Text(stringResource(R.string.qr_login)) }
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                    label = { Text(stringResource(R.string.qr_login), maxLines = 1) }
                 )
                 SegmentedButton(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    label = { Text(stringResource(R.string.web_login)) }
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                    label = { Text(stringResource(R.string.web_login), maxLines = 1) }
+                )
+                SegmentedButton(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                    label = { Text("Cookie", maxLines = 1) }
                 )
             }
 
@@ -194,66 +234,280 @@ fun LoginScreen(
                 modifier = Modifier.weight(1f),
                 label = "loginTabContent"
             ) { tab ->
-            if (tab == 0) {
-                QrLoginContent(
-                    onLoginSuccess = { cookieMap, resolvedUserId ->
-                        ncmCookie = json.encodeToString(cookieMap)
-                        if (resolvedUserId > 0L) {
-                            userId = resolvedUserId
+                when (tab) {
+                    0 -> QrLoginContent(
+                        onSwitchToWeb = { selectedTab = 1 },
+                        onSwitchToCookie = { selectedTab = 2 },
+                        onLoginSuccess = { cookieMap, resolvedUserId, nickname ->
+                            completeLogin(cookieMap, resolvedUserId, nickname)
                         }
-                        if (!navController.popBackStack()) {
-                            navController.navigate(Screen.Home.route) {
-                                popUpTo(0) { inclusive = true }
-                            }
+                    )
+
+                    1 -> WebLoginContent(
+                        onWebViewReady = { webView = it },
+                        onLoginSuccess = { cookieMap, resolvedUserId, nickname ->
+                            completeLogin(cookieMap, resolvedUserId, nickname)
                         }
-                    }
-                )
-            } else {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { context ->
-                            WebView(context).apply {
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                webViewClient = object : WebViewClient() {
-                                    override fun onPageFinished(
-                                        view: WebView?,
-                                        url: String?,
-                                    ) {
-                                        if (url?.startsWith("https://y.music.163.com/m") == true) {
-                                            val cookieManager = CookieManager.getInstance()
-                                            val cookieMap = cookieManager.collectLoginCookies(url)
-                                            if (!cookieMap.containsKey(CookieKeys.MUSIC_U)) {
-                                                Toast.makeText(
-                                                    context,
-                                                    "登录状态尚未生效，请完成登录后稍等片刻",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                                return
-                                            }
-                                            cookieMap.addDeviceInfo()
-                                            ncmCookie = json.encodeToString(cookieMap)
-                                            CookieProvider.init(cookieMap)
-                                            view?.clearCache(true)
-                                            navController.navigate(Screen.Home.route)
-                                        }
-                                    }
-                                }
-                                settings.apply {
-                                    javaScriptEnabled = true
-                                    domStorageEnabled = true
-                                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                                }
-                                webView = this
-                                loadUrl("https://music.163.com/m/login")
-                            }
+                    )
+
+                    else -> CookieLoginContent(
+                        onLoginSuccess = { cookieMap, resolvedUserId, nickname ->
+                            completeLogin(cookieMap, resolvedUserId, nickname)
                         }
                     )
                 }
             }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun WebLoginContent(
+    onWebViewReady: (WebView) -> Unit,
+    onLoginSuccess: (cookieMap: Map<String, String>, userId: Long, nickname: String?) -> Unit
+) {
+    val context = LocalContext.current
+    var loadProgress by remember { mutableFloatStateOf(0f) }
+    var isLoading by remember { mutableStateOf(true) }
+    var loginHandled by remember { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                            loadProgress = (newProgress / 100f).coerceIn(0f, 1f)
+                            isLoading = newProgress < 100
+                        }
+                    }
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            if (loginHandled) return
+                            if (url?.startsWith("https://y.music.163.com/m") == true) {
+                                val cookieManager = CookieManager.getInstance()
+                                val cookieMap = cookieManager.collectLoginCookies(url)
+                                if (!cookieMap.containsKey(CookieKeys.MUSIC_U)) {
+                                    Toast.makeText(
+                                        context,
+                                        "登录状态尚未生效，请完成登录后稍等片刻",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    return
+                                }
+                                loginHandled = true
+                                cookieMap.addDeviceInfo()
+                                CookieProvider.init(cookieMap)
+                                view?.clearCache(true)
+                                onLoginSuccess(cookieMap, 0L, null)
+                            }
+                        }
+                    }
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                        // Strip "; wv" WebView marker to reduce false-positive H5 risk blocks.
+                        userAgentString = userAgentString
+                            ?.replace("; wv", "")
+                            ?.replace("Version/4.0 ", "")
+                            .orEmpty()
+                    }
+                    onWebViewReady(this)
+                    loadUrl("https://music.163.com/m/login")
+                }
+            }
+        )
+
+        AnimatedVisibility(
+            visible = isLoading,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            LinearProgressIndicator(
+                progress = { loadProgress },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun CookieLoginContent(
+    onLoginSuccess: (cookieMap: Map<String, String>, userId: Long, nickname: String?) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var inputText by remember { mutableStateOf("") }
+    var isVerifying by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        SnowflakeGlassSurface(
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Cookie（MUSIC_U）登录",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "直接粘贴网页版登录后获得的 MUSIC_U 值或完整 Cookie 字符串，可绕开扫码风控拦截。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = {
+                        inputText = it
+                        if (errorMessage != null) errorMessage = null
+                    },
+                    enabled = !isVerifying,
+                    minLines = 4,
+                    maxLines = 8,
+                    placeholder = { Text("粘贴 MUSIC_U 值、MUSIC_U=... 或完整 Cookie 字符串") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                errorMessage?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        enabled = !isVerifying,
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                            if (clipText.isBlank()) {
+                                Toast.makeText(context, "剪贴板为空", Toast.LENGTH_SHORT).show()
+                            } else {
+                                inputText = clipText.trim()
+                                errorMessage = null
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("从剪贴板粘贴")
+                    }
+
+                    Button(
+                        enabled = !isVerifying && inputText.isNotBlank(),
+                        onClick = {
+                            val parsed = parseUserCookieInput(inputText)
+                            if (parsed.isEmpty()) {
+                                errorMessage = "未识别到有效的 MUSIC_U，请检查是否完整复制"
+                                return@Button
+                            }
+                            isVerifying = true
+                            errorMessage = null
+                            scope.launch {
+                                val previousCookies = CookieProvider.getCookieMap().toMap()
+                                val candidate = parsed.toMutableMap().apply { addDeviceInfo() }
+                                CookieProvider.init(candidate)
+
+                                val accountResult = AccountApi.accountInfo()
+                                val batch = accountResult.getOrNull()
+                                val verifiedUserId = batch?.let {
+                                    it.profile.userId.takeIf { uid -> uid > 0L } ?: it.account.id
+                                } ?: 0L
+
+                                if (verifiedUserId > 0L) {
+                                    val nickname = batch?.profile?.nickname?.takeIf { it.isNotBlank() }
+                                    isVerifying = false
+                                    onLoginSuccess(candidate, verifiedUserId, nickname)
+                                } else {
+                                    // Restore prior login session on verification failure
+                                    if (previousCookies.isNotEmpty()) {
+                                        CookieProvider.init(previousCookies)
+                                    } else {
+                                        CookieProvider.clear()
+                                    }
+                                    isVerifying = false
+                                    val reason = accountResult.exceptionOrNull()?.message
+                                    errorMessage = if (!reason.isNullOrBlank()) {
+                                        "验证失败：$reason"
+                                    } else {
+                                        "Cookie 已失效或未登录，请重新获取 MUSIC_U"
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isVerifying) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(if (isVerifying) "验证中…" else "验证并登录")
+                    }
+                }
+            }
+        }
+
+        SnowflakeGlassSurface(
+            shape = RoundedCornerShape(20.dp),
+            borderWidth = 0.75.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "获取 MUSIC_U 的 3 个步骤",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "1. 在浏览器打开 music.163.com 并登录账号。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "2. 按 F12 打开开发者工具，进入「应用 / Application → Cookies → https://music.163.com」。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "3. 复制 MUSIC_U 的值（或整段 Cookie 请求头），粘贴到上方并点击「验证并登录」。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -261,7 +515,9 @@ fun LoginScreen(
 
 @Composable
 private fun QrLoginContent(
-    onLoginSuccess: (cookieMap: Map<String, String>, userId: Long) -> Unit
+    onSwitchToWeb: () -> Unit,
+    onSwitchToCookie: () -> Unit,
+    onLoginSuccess: (cookieMap: Map<String, String>, userId: Long, nickname: String?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -292,6 +548,7 @@ private fun QrLoginContent(
     }
 
     LaunchedEffect(refreshTrigger) {
+        setStableDeviceId(getDeviceID())
         uiState = QrUiState.Loading
         val keyResult = AccountApi.qrKey()
         val unikey = keyResult.getOrNull()?.resolvedUnikey().orEmpty()
@@ -312,9 +569,10 @@ private fun QrLoginContent(
         uiState = QrUiState.WaitingScan(unikey = unikey, qrUrl = qrUrl, matrix = matrix)
 
         while (isActive) {
-            delay(2000L)
+            delay(QR_POLL_INTERVAL_MS)
             val checkResult = AccountApi.qrCheck(unikey).getOrNull() ?: continue
-            when (checkResult.response.code) {
+            val code = checkResult.response.code
+            when (code) {
                 QrLoginStatus.WAITING_SCAN -> {
                     uiState = QrUiState.WaitingScan(unikey = unikey, qrUrl = qrUrl, matrix = matrix)
                 }
@@ -337,17 +595,36 @@ private fun QrLoginContent(
                 QrLoginStatus.AUTHORIZED -> {
                     val cookieMap = checkResult.cookieMap.toMutableMap()
                     if (!cookieMap.containsKey(CookieKeys.MUSIC_U)) {
-                        uiState = QrUiState.Error("未获取到有效登录凭证（MUSIC_U），请重试")
+                        uiState = QrUiState.Error("未获取到有效登录凭证（MUSIC_U），请改用 Cookie 登录")
                         break
                     }
                     cookieMap.addDeviceInfo()
                     CookieProvider.init(cookieMap)
                     uiState = QrUiState.Success
 
-                    val verifiedUserId = AccountApi.accountInfo().getOrNull()?.let { batch ->
-                        batch.profile.userId.takeIf { it > 0L } ?: batch.account.id
+                    val batch = AccountApi.accountInfo().getOrNull()
+                    val verifiedUserId = batch?.let {
+                        it.profile.userId.takeIf { uid -> uid > 0L } ?: it.account.id
                     } ?: 0L
-                    onLoginSuccess(cookieMap, verifiedUserId)
+                    val nickname = batch?.profile?.nickname?.takeIf { it.isNotBlank() }
+                    onLoginSuccess(cookieMap, verifiedUserId, nickname)
+                    break
+                }
+
+                -462, 8821 -> {
+                    uiState = QrUiState.Error(
+                        message = "触发网易云登录风控拦截（code=$code）。请勿反复刷新二维码（以免触发 24 小时冷却），建议切换上方「网页登录」或「Cookie」登录。",
+                        isRiskBlocked = true
+                    )
+                    break
+                }
+
+                else -> {
+                    val detail = checkResult.response.message?.takeIf { it.isNotBlank() }
+                    uiState = QrUiState.Error(
+                        message = "登录状态异常（code=$code${if (detail != null) "：$detail" else ""}）。请勿反复刷新二维码，可改用「网页登录」或「Cookie」登录。",
+                        isRiskBlocked = true
+                    )
                     break
                 }
             }
@@ -402,6 +679,26 @@ private fun QrLoginContent(
             },
             textAlign = TextAlign.Center
         )
+
+        if ((uiState as? QrUiState.Error)?.isRiskBlocked == true) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onSwitchToWeb,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("去网页登录")
+                }
+                Button(
+                    onClick = onSwitchToCookie,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("去 Cookie 登录")
+                }
+            }
+        }
 
         if (uiState is QrUiState.WaitingConfirm) {
             val confirm = uiState as QrUiState.WaitingConfirm
@@ -564,7 +861,7 @@ private fun QrLoginContent(
         }
 
         Text(
-            text = "提示：单机操作可先点击「保存二维码到相册」，再打开网易云音乐 App 扫一扫选择相册图片。",
+            text = "提示：单机操作可先点击「保存二维码到相册」，再打开网易云音乐 App 扫一扫选择相册图片；若遇风控拦截，请直接使用上方「网页登录」或「Cookie」。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
