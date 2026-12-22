@@ -25,12 +25,20 @@ class AlbumScreenViewModel @Inject constructor(savedStateHandle: SavedStateHandl
     val albumInfo: StateFlow<AlbumInfoResponse?> =
         _albumInfo.asStateFlow()
 
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
     init {
+        refresh()
+    }
+
+    fun refresh() {
+        val id = albumId ?: return
         viewModelScope.launch {
-            albumId?.let {
-                _albumDetail.value = AlbumApi.albumDetail(albumId)
-                fetchAlbumInfo()
-            }
+            _isRefreshing.value = true
+            _albumDetail.value = AlbumApi.albumDetail(id)
+            _albumInfo.value = AlbumApi.albumInfo(id).getOrNull()
+            _isRefreshing.value = false
         }
     }
 

@@ -2,6 +2,8 @@ package com.rcmiku.music.ui.glass
 
 import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -306,14 +309,19 @@ private fun AlbumFlowBackdrop(
     accentColor: Color,
     isDark: Boolean
 ) {
+    val animatedAccent by animateColorAsState(
+        targetValue = accentColor,
+        animationSpec = tween(durationMillis = 320),
+        label = "backdropAccent"
+    )
     val baseColor = if (isDark) Color(0xFF08101E) else Color(0xFFEEF5FC)
-    val glowPrimary = accentColor.copy(alpha = if (isDark) 0.44f else 0.26f)
+    val glowPrimary = animatedAccent.copy(alpha = if (isDark) 0.44f else 0.26f)
     val glowSecondary = if (isDark) {
         Color(0xFF1A5A85).copy(alpha = 0.34f)
     } else {
         Color(0xFFB3E5FC).copy(alpha = 0.48f)
     }
-    val glowTertiary = accentColor.copy(alpha = if (isDark) 0.16f else 0.12f)
+    val glowTertiary = animatedAccent.copy(alpha = if (isDark) 0.16f else 0.12f)
 
     Box(
         modifier = Modifier

@@ -1,7 +1,18 @@
 package com.rcmiku.music.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,12 +30,21 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,6 +59,12 @@ import com.rcmiku.music.ui.glass.snowflakeGlass
 import com.rcmiku.music.ui.icons.Pause
 import com.rcmiku.music.ui.icons.PlayArrow
 
+/**
+ * Floating glass MiniPlayer.
+ * IMPORTANT: Intentionally keeps tap-to-expand ONLY (no vertical swipe-up gesture)
+ * to avoid colliding with Android 16 system bottom home gesture.
+ * Supports horizontal swipe left/right to skip next/previous track.
+ */
 @Composable
 fun MiniPlayer(
     mediaMetadata: MediaMetadata,
@@ -51,6 +77,20 @@ fun MiniPlayer(
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
     val showMiniPlayer = (playerState?.player?.mediaItemCount ?: 0) != 0
+    val haptics = LocalHapticFeedback.current
+    val swipeThresholdPx = with(LocalDensity.current) { 56.dp.toPx() }
+    var rawDragX by remember { mutableFloatStateOf(0f) }
+    val dragOffsetX by animateFloatAsState(
+        targetValue = rawDragX.coerceIn(-120f, 120f),
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 700f),
+        label = "miniPlayerSwipeOffset"
+    )
+    val isPlaying = playerState?.isPlaying == true
+    val playIconScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1.0f else 0.92f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 600f),
+        label = "miniPlayScale"
+    )
 
     if (showMiniPlayer) {
         val pillShape = RoundedCornerShape(24.dp)
@@ -63,25 +103,61 @@ fun MiniPlayer(
                 .padding(horizontal = 12.dp, vertical = 4.dp)
                 .height(MiniPlayerHeight)
                 .snowflakeGlass(shape = pillShape, opacityOverride = 0.34f)
+                .pointerInput(mediaController) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { rawDragX = 0f },
+                        onDragCancel = { rawDragX = 0f },
+                        onDragEnd = {
+                            when {
+                                rawDragX <= -swipeThresholdPx -> {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    mediaController?.seekToNext()
+                                }
+                                rawDragX >= swipeThresholdPx -> {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    mediaController?.seekToPrevious()
+                                }
+                            }
+                            rawDragX = 0f
+                        },
+                        onHorizontalDrag = { _, dragAmount ->
+                            rawDragX += dragAmount
+                        }
+                    )
+                }
                 .clickable { onClick() }
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { translationX = dragOffsetX * 0.35f }
                     .padding(start = 8.dp, end = 6.dp, bottom = 3.dp),
             ) {
                 Box(Modifier.weight(1f)) {
-                    MiniMediaInfo(
-                        mediaMetadata = mediaMetadata,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                        imageModifier = imageModifier
-                    )
+                    AnimatedContent(
+                        targetState = Triple(
+                            mediaMetadata.artworkUri?.toString(),
+                            mediaMetadata.title?.toString().orEmpty(),
+                            mediaMetadata.artist?.toString().orEmpty()
+                        ),
+                        transitionSpec = {
+                            (slideInHorizontally(tween(200)) { it / 6 } + fadeIn(tween(200))) togetherWith
+                                (slideOutHorizontally(tween(150)) { -it / 6 } + fadeOut(tween(150)))
+                        },
+                        label = "miniMediaInfoTransition"
+                    ) {
+                        MiniMediaInfo(
+                            mediaMetadata = mediaMetadata,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                            imageModifier = imageModifier
+                        )
+                    }
                 }
 
                 IconButton(
                     onClick = {
-                        if (playerState?.isPlaying == true) {
+                        if (isPlaying) {
                             mediaController?.pause()
                         } else {
                             mediaController?.play()
@@ -89,8 +165,12 @@ fun MiniPlayer(
                     }
                 ) {
                     Icon(
-                        imageVector = if (playerState?.isPlaying == true) Pause else PlayArrow,
-                        contentDescription = null
+                        imageVector = if (isPlaying) Pause else PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = playIconScale
+                            scaleY = playIconScale
+                        }
                     )
                 }
                 IconButton(onClick = onQueueClick) {
@@ -137,7 +217,7 @@ fun MiniMediaInfo(
         modifier = modifier
     ) {
         AsyncImage(
-            model = mediaMetadata.artworkUri,
+            model = rememberCrossfadeImageRequest(mediaMetadata.artworkUri),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = imageModifier

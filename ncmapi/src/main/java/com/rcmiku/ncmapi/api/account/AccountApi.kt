@@ -92,9 +92,13 @@ object AccountApi {
 
     suspend fun userPlaylist(
         userId: Long,
-        userPlaylistType: UserPlaylistType
+        userPlaylistType: UserPlaylistType,
+        limit: Int = 1000
     ): Result<UserPlaylistResponse> {
-        val result = apiGet<UserPlaylistRawResponse>("/user/playlist", mapOf("uid" to userId))
+        val result = apiGet<UserPlaylistRawResponse>(
+            "/user/playlist",
+            mapOf("uid" to userId, "limit" to limit)
+        )
         return result.map { raw ->
             UserPlaylistResponse(data = UserPlaylistData(playlist = raw.playlist.map { it.toPlaylist() }))
         }
@@ -102,32 +106,89 @@ object AccountApi {
 
     suspend fun userPlaylistV1(
         userId: Long,
-        trackIds: List<Long>
+        trackIds: List<Long>,
+        limit: Int = 1000
     ): Result<UserPlaylistV1Response> {
         val raw = apiGet<UserPlaylistRawResponse>(
             "/user/playlist",
-            mapOf("uid" to userId)
+            mapOf("uid" to userId, "limit" to limit)
         ).getOrThrow()
+        val idSet = trackIds.toSet()
         val playlistsV1 = raw.playlist.map { item ->
             PlaylistV1(
                 id = item.id,
                 name = item.name,
                 coverImgUrl = item.coverImgUrl,
                 trackCount = item.trackCount,
-                containsTracks = item.trackIds.any { entry ->
+                containsTracks = idSet.isNotEmpty() && item.trackIds.any { entry ->
                     val id = when (entry) {
                         is JsonObject -> (entry["id"] as? JsonPrimitive)?.longOrNull
                         is JsonPrimitive -> entry.longOrNull
                         else -> null
                     }
-                    id in trackIds
+                    id in idSet
                 },
                 playCount = item.playCount,
                 creator = item.creator,
-                description = item.description
+                description = item.description,
+                specialType = item.specialType,
+                subscribed = item.subscribed
             )
         }
         return Result.success(UserPlaylistV1Response(playlist = playlistsV1))
+    }
+
+    suspend fun playlistCreate(
+        name: String,
+        isPrivate: Boolean = false
+    ): Result<PlaylistCreateResponse> {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            return Result.failure(IllegalArgumentException("歌单名称不能为空"))
+        }
+        return apiPost<PlaylistCreateResponse>(
+            "/playlist/create",
+            mapOf(
+                "name" to trimmed,
+                "privacy" to if (isPrivate) "10" else "0",
+                "type" to "NORMAL"
+            )
+        ).mapCatching { response ->
+            val createdId = response.id.takeIf { it > 0L } ?: response.playlist?.id ?: 0L
+            if (response.code == 200 && createdId > 0L) {
+                response.copy(id = createdId)
+            } else {
+                val reason = response.message?.takeIf(String::isNotBlank)
+                    ?: response.msg?.takeIf(String::isNotBlank)
+                    ?: "创建歌单失败（code=${response.code}）"
+                throw IllegalStateException(reason)
+            }
+        }
+    }
+
+    suspend fun playlistDelete(
+        playlistId: Long,
+        isLikedPlaylist: Boolean = false
+    ): Result<ApiCodeResponse> {
+        if (isLikedPlaylist) {
+            return Result.failure(IllegalStateException("「我喜欢的音乐」不支持删除"))
+        }
+        if (playlistId <= 0L) {
+            return Result.failure(IllegalArgumentException("歌单 ID 无效"))
+        }
+        return apiPost<ApiCodeResponse>(
+            "/playlist/delete",
+            mapOf("id" to playlistId)
+        ).mapCatching { response ->
+            if (response.code == 200) {
+                response
+            } else {
+                val reason = response.message?.takeIf(String::isNotBlank)
+                    ?: response.msg?.takeIf(String::isNotBlank)
+                    ?: "删除歌单失败（code=${response.code}）"
+                throw IllegalStateException(reason)
+            }
+        }
     }
 
     suspend fun playlistManipulate(
@@ -135,18 +196,32 @@ object AccountApi {
         songIds: List<Long>,
         manipulateType: PlayManipulateType = PlayManipulateType.ADD
     ): Result<ApiCodeResponse> {
-        return if (manipulateType == PlayManipulateType.ADD) {
-            apiGet("/playlist/track/add", mapOf(
+        val validIds = songIds.filter { it > 0L }.distinct()
+        if (validIds.isEmpty()) {
+            return Result.failure(IllegalArgumentException("未选择有效歌曲"))
+        }
+        val response = if (manipulateType == PlayManipulateType.ADD) {
+            apiGet<ApiCodeResponse>("/playlist/track/add", mapOf(
                 "op" to "add",
                 "pid" to playlistId,
-                "tracks" to songIds.joinToString(",")
+                "tracks" to validIds.joinToString(",")
             ))
         } else {
-            apiGet("/playlist/track/delete", mapOf(
+            apiGet<ApiCodeResponse>("/playlist/track/delete", mapOf(
                 "op" to "del",
                 "pid" to playlistId,
-                "tracks" to songIds.joinToString(",")
+                "tracks" to validIds.joinToString(",")
             ))
+        }
+        return response.mapCatching {
+            if (it.code == 200 || it.code == 502) {
+                it
+            } else {
+                val reason = it.message?.takeIf(String::isNotBlank)
+                    ?: it.msg?.takeIf(String::isNotBlank)
+                    ?: "操作失败（code=${it.code}）"
+                throw IllegalStateException(reason)
+            }
         }
     }
 
@@ -199,7 +274,8 @@ object AccountApi {
         @kotlinx.serialization.SerialName("playCount") val playCount: Double = 0.0,
         val creator: PlaylistCreator? = null,
         val description: String = "",
-        @kotlinx.serialization.SerialName("specialType") val specialType: Int = 0
+        @kotlinx.serialization.SerialName("specialType") val specialType: Int = 0,
+        val subscribed: Boolean = false
     ) {
         fun toPlaylist() = Playlist(
             id = id,
@@ -209,7 +285,8 @@ object AccountApi {
             playCount = playCount,
             creator = creator,
             description = description,
-            specialType = specialType
+            specialType = specialType,
+            subscribed = subscribed
         )
     }
 }

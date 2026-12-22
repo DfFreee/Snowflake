@@ -1,6 +1,13 @@
 package com.rcmiku.music.ui.screen
 
+import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -57,12 +64,18 @@ import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
 import com.rcmiku.music.extensions.addSong
+import com.rcmiku.music.extensions.insertSongsNext
 import com.rcmiku.music.ui.components.AlbumListItem
 import com.rcmiku.music.ui.components.ArtistListItem
+import com.rcmiku.music.ui.components.MultiSelectCheckbox
 import com.rcmiku.music.ui.components.PlaylistListItem
+import com.rcmiku.music.ui.components.SongListBottomSheet
 import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
+import com.rcmiku.music.ui.components.SongMultiSelectActionBar
+import com.rcmiku.music.ui.components.SongMultiSelectTopBar
 import com.rcmiku.music.ui.components.VoiceListItem
+import com.rcmiku.music.ui.components.rememberSongMultiSelectState
 import com.rcmiku.music.ui.icons.ArrowInsert
 import com.rcmiku.music.ui.icons.GraphicEq
 import com.rcmiku.music.ui.icons.History
@@ -81,7 +94,7 @@ import com.rcmiku.ncmapi.model.toPlaylist
 import com.rcmiku.ncmapi.model.toSearchArtist
 import com.rcmiku.ncmapi.model.toSearchUser
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SearchScreen(
     navController: NavHostController,
@@ -111,6 +124,13 @@ fun SearchScreen(
     )
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }
     var selectSong by remember { mutableStateOf<Song?>(null) }
+    var openBatchAddSheet by remember { mutableStateOf(false) }
+    val multiSelect = rememberSongMultiSelectState<Long>()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val songResults = remember(searchResults) { searchResults.mapNotNull { it.song } }
+    val selectedSongs = remember(songResults, multiSelect.selectedKeys) {
+        songResults.filter { it.id in multiSelect.selectedKeys }
+    }
 
     val bottomContentPadding = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current
 
@@ -162,20 +182,35 @@ fun SearchScreen(
     ) {
         if (!expanded) {
             Column(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    SearchBar(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .semantics { traversalIndex = 0f },
-                        inputField = searchInputField,
-                        expanded = false,
-                        onExpandedChange = { expanded = it },
-                        content = {}
-                    )
+                AnimatedContent(
+                    targetState = multiSelect.isActive && searchType == SearchType.Song,
+                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                    label = "searchTopBar"
+                ) { selecting ->
+                    if (selecting) {
+                        SongMultiSelectTopBar(
+                            selectedCount = multiSelect.selectedKeys.size,
+                            allSelected = songResults.isNotEmpty() && multiSelect.selectedKeys.size == songResults.size,
+                            onClose = { multiSelect.exit() },
+                            onToggleSelectAll = { multiSelect.toggleSelectAll(songResults.map { it.id }) }
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            SearchBar(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp)
+                                    .semantics { traversalIndex = 0f },
+                                inputField = searchInputField,
+                                expanded = false,
+                                onExpandedChange = { expanded = it },
+                                content = {}
+                            )
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(6.dp))
@@ -196,6 +231,9 @@ fun SearchScreen(
                             selected = state == index,
                             onClick = {
                                 state = index
+                                if (item.first != SearchType.Song && multiSelect.isActive) {
+                                    multiSelect.exit()
+                                }
                                 searchViewModel.updateSearchType(item.first)
                             },
                             text = { Text(item.second) }
@@ -203,16 +241,21 @@ fun SearchScreen(
                     }
                 }
 
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { traversalIndex = 1f },
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        bottom = bottomContentPadding
-                    )
-                ) {
-
-                when (searchType) {
+                AnimatedContent(
+                    targetState = searchType,
+                    transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(130)) },
+                    modifier = Modifier.weight(1f),
+                    label = "searchTabResults"
+                ) { activeType ->
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .semantics { traversalIndex = 1f },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            bottom = bottomContentPadding + if (multiSelect.isActive && activeType == SearchType.Song) 84.dp else 0.dp
+                        )
+                    ) {
+                        when (activeType) {
                     SearchType.Album -> {
                         items(searchResults.size) { index ->
                             searchResults.getOrNull(index)?.let { resource ->
@@ -258,29 +301,67 @@ fun SearchScreen(
                         items(searchResults.size) { index ->
                             searchResults.getOrNull(index)?.let { resource ->
                                 resource.song?.let { song ->
-                                    SongListItem(
-                                        isPlaying = isPlaying,
-                                        isActive = currentMediaId == song.id,
-                                        song = song,
-                                        songIndex = index + 1,
-                                        modifier = Modifier.clickable {
-                                            mediaController?.addSong(song)
-                                        },
-                                        trailingContent = {
-                                            IconButton(onClick = {
-                                                selectSong = song
-                                                openBottomSheet = true
-                                            }) {
-                                                Icon(
-                                                    imageVector = Icons.Default.MoreVert,
-                                                    contentDescription = stringResource(R.string.more)
-                                                )
-                                            }
-                                        })
+                                    val isChecked = song.id in multiSelect.selectedKeys
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(
+                                                if (isChecked) {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                                                } else {
+                                                    androidx.compose.ui.graphics.Color.Transparent
+                                                }
+                                            )
+                                            .combinedClickable(
+                                                onClick = {
+                                                    if (multiSelect.isActive) {
+                                                        multiSelect.toggle(song.id)
+                                                    } else {
+                                                        mediaController?.addSong(song)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    if (!multiSelect.isActive) {
+                                                        multiSelect.enter(song.id)
+                                                    } else {
+                                                        multiSelect.toggle(song.id)
+                                                    }
+                                                }
+                                            )
+                                            .padding(start = if (multiSelect.isActive) 8.dp else 0.dp)
+                                    ) {
+                                        MultiSelectCheckbox(
+                                            visible = multiSelect.isActive,
+                                            checked = isChecked,
+                                            onToggle = { multiSelect.toggle(song.id) }
+                                        )
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            SongListItem(
+                                                isPlaying = isPlaying,
+                                                isActive = currentMediaId == song.id,
+                                                song = song,
+                                                songIndex = index + 1,
+                                                trailingContent = {
+                                                    if (!multiSelect.isActive) {
+                                                        IconButton(onClick = {
+                                                            selectSong = song
+                                                            openBottomSheet = true
+                                                        }) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.MoreVert,
+                                                                contentDescription = stringResource(R.string.more)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-
                     }
 
                     SearchType.VoiceList -> {
@@ -291,8 +372,7 @@ fun SearchScreen(
                                         navController.navigate(
                                             RadioNav(radioId = voice.id)
                                         )
-                                    }
-                                    )
+                                    })
                                 }
                             }
                         }
@@ -329,13 +409,14 @@ fun SearchScreen(
                             }
                         }
                     }
-                }
+                        }
 
-                item {
-                    Spacer(Modifier.height(8.dp))
+                        item {
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    }
                 }
             }
-        }
         }
 
         if (expanded) {
@@ -413,6 +494,20 @@ fun SearchScreen(
                 }
             }
         }
+        SongMultiSelectActionBar(
+            visible = multiSelect.isActive && searchType == SearchType.Song && !expanded,
+            selectedCount = selectedSongs.size,
+            bottomPadding = bottomContentPadding,
+            showAddToPlaylist = true,
+            showRemoveFromPlaylist = false,
+            onAddToPlaylist = { openBatchAddSheet = true },
+            onPlayNext = {
+                mediaController?.insertSongsNext(selectedSongs)
+                Toast.makeText(context, "已添加 ${selectedSongs.size} 首到下一首播放", Toast.LENGTH_SHORT).show()
+                multiSelect.exit()
+            },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
     }
 
     SongMenuBottomSheet(
@@ -420,6 +515,13 @@ fun SearchScreen(
         song = selectSong,
         onDismiss = { openBottomSheet = false },
         openBottomSheet = openBottomSheet
+    )
+
+    SongListBottomSheet(
+        songs = selectedSongs,
+        openBottomSheet = openBatchAddSheet,
+        onDismiss = { openBatchAddSheet = false },
+        onCompleted = { multiSelect.exit() }
     )
 }
 

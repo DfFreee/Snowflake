@@ -3,9 +3,18 @@ package com.rcmiku.music.ui.screen
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,15 +85,21 @@ import com.rcmiku.music.R
 import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.extensions.addLocalToPlaylist
 import com.rcmiku.music.extensions.insertLocalToPlaylist
+import com.rcmiku.music.extensions.insertLocalTracksNext
 import com.rcmiku.music.extensions.playMediaAtMediaId
 import com.rcmiku.music.extensions.setLocalPlaylist
 import com.rcmiku.music.local.LocalAudioTrack
+import com.rcmiku.music.ui.components.MultiSelectCheckbox
 import com.rcmiku.music.ui.components.PlayingIndicatorBox
+import com.rcmiku.music.ui.components.SongMultiSelectActionBar
+import com.rcmiku.music.ui.components.SongMultiSelectTopBar
+import com.rcmiku.music.ui.components.rememberCrossfadeImageRequest
+import com.rcmiku.music.ui.components.rememberSongMultiSelectState
 import com.rcmiku.music.ui.icons.LibraryMusic
 import com.rcmiku.music.utils.makeTimeString
 import com.rcmiku.music.viewModel.LocalMusicViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun LocalMusicScreen(
     navController: NavHostController,
@@ -134,6 +149,8 @@ fun LocalMusicScreen(
     var showSearch by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var selectedGroupKey by remember { mutableStateOf<String?>(null) }
+    val multiSelect = rememberSongMultiSelectState<String>()
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     val filteredTracks = remember(tracks, query) {
         if (query.isBlank()) {
@@ -155,57 +172,85 @@ fun LocalMusicScreen(
         stringResource(R.string.folders)
     )
     val bottomContentPadding = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current
+    val currentDisplayTracks = remember(filteredTracks, selectedTab, selectedGroupKey) {
+        when {
+            selectedTab == 0 -> filteredTracks
+            selectedGroupKey != null && selectedTab == 1 -> filteredTracks.filter { it.artist == selectedGroupKey }
+            selectedGroupKey != null && selectedTab == 2 -> filteredTracks.filter { it.album == selectedGroupKey }
+            selectedGroupKey != null -> filteredTracks.filter { it.folderName == selectedGroupKey }
+            else -> emptyList()
+        }
+    }
+    val selectedLocalTracks = remember(currentDisplayTracks, multiSelect.selectedKeys) {
+        currentDisplayTracks.filter { it.mediaId in multiSelect.selectedKeys }
+    }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0),
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                ),
-                title = {
-                    if (selectedGroupKey != null && selectedTab != 0) {
-                        Text(selectedGroupKey!!, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    } else {
-                        Text(stringResource(R.string.local_music))
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = {
-                        if (selectedGroupKey != null && selectedTab != 0) {
-                            selectedGroupKey = null
-                        } else {
-                            navController.navigateUp()
+            AnimatedContent(
+                targetState = multiSelect.isActive,
+                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                label = "localTopBar"
+            ) { selecting ->
+                if (selecting) {
+                    SongMultiSelectTopBar(
+                        selectedCount = multiSelect.selectedKeys.size,
+                        allSelected = currentDisplayTracks.isNotEmpty() && multiSelect.selectedKeys.size == currentDisplayTracks.size,
+                        onClose = { multiSelect.exit() },
+                        onToggleSelectAll = { multiSelect.toggleSelectAll(currentDisplayTracks.map { it.mediaId }) }
+                    )
+                } else {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                        ),
+                        title = {
+                            if (selectedGroupKey != null && selectedTab != 0) {
+                                Text(selectedGroupKey!!, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            } else {
+                                Text(stringResource(R.string.local_music))
+                            }
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = {
+                                if (selectedGroupKey != null && selectedTab != 0) {
+                                    selectedGroupKey = null
+                                } else {
+                                    navController.navigateUp()
+                                }
+                            }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = null
+                                )
+                            }
+                        },
+                        actions = {
+                            if (hasPermission) {
+                                IconButton(onClick = {
+                                    showSearch = !showSearch
+                                    if (!showSearch) query = ""
+                                }) {
+                                    Icon(
+                                        imageVector = if (showSearch) Icons.Default.Close else Icons.Default.Search,
+                                        contentDescription = stringResource(R.string.search)
+                                    )
+                                }
+                                IconButton(onClick = { viewModel.scan() }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = stringResource(R.string.rescan)
+                                    )
+                                }
+                            }
                         }
-                    }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = null
-                        )
-                    }
-                },
-                actions = {
-                    if (hasPermission) {
-                        IconButton(onClick = {
-                            showSearch = !showSearch
-                            if (!showSearch) query = ""
-                        }) {
-                            Icon(
-                                imageVector = if (showSearch) Icons.Default.Close else Icons.Default.Search,
-                                contentDescription = stringResource(R.string.search)
-                            )
-                        }
-                        IconButton(onClick = { viewModel.scan() }) {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = stringResource(R.string.rescan)
-                            )
-                        }
-                    }
+                    )
                 }
-            )
+            }
         }
     ) { padding ->
         if (!hasPermission) {
@@ -308,8 +353,16 @@ fun LocalMusicScreen(
                     }
                 }
 
+                AnimatedContent(
+                    targetState = Triple(selectedTab, selectedGroupKey, isScanning to filteredTracks.isEmpty()),
+                    transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(130)) },
+                    modifier = Modifier.weight(1f),
+                    label = "localTabContent"
+                ) { (tab, groupKey, scanEmpty) ->
+                val scanningNow = scanEmpty.first
+                val isEmptyNow = scanEmpty.second
                 when {
-                    isScanning -> {
+                    scanningNow -> {
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
@@ -318,7 +371,7 @@ fun LocalMusicScreen(
                         }
                     }
 
-                    filteredTracks.isEmpty() -> {
+                    isEmptyNow -> {
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
@@ -330,28 +383,43 @@ fun LocalMusicScreen(
                         }
                     }
 
-                    selectedTab == 0 || selectedGroupKey != null -> {
+                    tab == 0 || groupKey != null -> {
                         val displayTracks = when {
-                            selectedTab == 0 -> filteredTracks
-                            selectedTab == 1 -> filteredTracks.filter { it.artist == selectedGroupKey }
-                            selectedTab == 2 -> filteredTracks.filter { it.album == selectedGroupKey }
-                            else -> filteredTracks.filter { it.folderName == selectedGroupKey }
+                            tab == 0 -> filteredTracks
+                            tab == 1 -> filteredTracks.filter { it.artist == groupKey }
+                            tab == 2 -> filteredTracks.filter { it.album == groupKey }
+                            else -> filteredTracks.filter { it.folderName == groupKey }
                         }
                         LazyColumn(
                             contentPadding = PaddingValues(
                                 top = 8.dp,
-                                bottom = bottomContentPadding
+                                bottom = bottomContentPadding + if (multiSelect.isActive) 84.dp else 0.dp
                             ),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(displayTracks, key = { it.mediaId }) { track ->
+                                val isChecked = track.mediaId in multiSelect.selectedKeys
                                 LocalTrackRow(
                                     track = track,
                                     isActive = currentMediaId == track.mediaId,
                                     isPlaying = isPlaying,
+                                    multiSelectMode = multiSelect.isActive,
+                                    checked = isChecked,
                                     onClick = {
-                                        mediaController?.setLocalPlaylist(displayTracks)
-                                        mediaController?.playMediaAtMediaId(track.mediaId)
+                                        if (multiSelect.isActive) {
+                                            multiSelect.toggle(track.mediaId)
+                                        } else {
+                                            mediaController?.setLocalPlaylist(displayTracks)
+                                            mediaController?.playMediaAtMediaId(track.mediaId)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        if (!multiSelect.isActive) {
+                                            multiSelect.enter(track.mediaId)
+                                        } else {
+                                            multiSelect.toggle(track.mediaId)
+                                        }
                                     },
                                     onPlayNext = {
                                         mediaController?.insertLocalToPlaylist(track)
@@ -360,15 +428,16 @@ fun LocalMusicScreen(
                                     onAddToQueue = {
                                         mediaController?.addLocalToPlaylist(track)
                                         DislikeFeedbackBus.showMessage("已添加到播放队列")
-                                    }
+                                    },
+                                    modifier = Modifier.animateItem()
                                 )
                             }
                         }
                     }
 
                     else -> {
-                        val groups = remember(filteredTracks, selectedTab) {
-                            when (selectedTab) {
+                        val groups = remember(filteredTracks, tab) {
+                            when (tab) {
                                 1 -> filteredTracks.groupBy { it.artist }
                                 2 -> filteredTracks.groupBy { it.album }
                                 else -> filteredTracks.groupBy { it.folderName }
@@ -392,6 +461,7 @@ fun LocalMusicScreen(
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .animateItem()
                                         .clickable { selectedGroupKey = name }
                                 ) {
                                     Row(
@@ -401,7 +471,7 @@ fun LocalMusicScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         AsyncImage(
-                                            model = items.firstOrNull()?.albumArtUri,
+                                            model = rememberCrossfadeImageRequest(items.firstOrNull()?.albumArtUri),
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
@@ -428,29 +498,61 @@ fun LocalMusicScreen(
                         }
                     }
                 }
+                }
             }
         }
     }
+
+    SongMultiSelectActionBar(
+        visible = multiSelect.isActive,
+        selectedCount = selectedLocalTracks.size,
+        bottomPadding = bottomContentPadding,
+        showAddToPlaylist = false,
+        showRemoveFromPlaylist = false,
+        onPlayNext = {
+            mediaController?.insertLocalTracksNext(selectedLocalTracks)
+            Toast.makeText(context, "已添加 ${selectedLocalTracks.size} 首本地歌曲到下一首播放", Toast.LENGTH_SHORT).show()
+            multiSelect.exit()
+        },
+        modifier = Modifier.align(Alignment.BottomCenter)
+    )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LocalTrackRow(
     track: LocalAudioTrack,
     isActive: Boolean,
     isPlaying: Boolean,
+    multiSelectMode: Boolean = false,
+    checked: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onPlayNext: () -> Unit,
-    onAddToQueue: () -> Unit
+    onAddToQueue: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .background(
+                if (checked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f) else Color.Transparent
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        MultiSelectCheckbox(
+            visible = multiSelectMode,
+            checked = checked,
+            onToggle = onClick
+        )
         Box(
             modifier = Modifier
                 .size(48.dp)
@@ -458,7 +560,7 @@ private fun LocalTrackRow(
             contentAlignment = Alignment.Center
         ) {
             AsyncImage(
-                model = track.albumArtUri,
+                model = rememberCrossfadeImageRequest(track.albumArtUri),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

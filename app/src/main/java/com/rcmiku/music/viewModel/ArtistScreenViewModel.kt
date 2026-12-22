@@ -31,12 +31,20 @@ class ArtistScreenViewModel @Inject constructor(savedStateHandle: SavedStateHand
     val artistTopSong: StateFlow<ArtistTopSong?> =
         _artistTopSong.asStateFlow()
 
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
     init {
+        refresh()
+    }
+
+    fun refresh() {
+        val id = artistId ?: return
         viewModelScope.launch {
-            artistId?.let {
-                _artistHeadInfo.value = ArtistApi.artistHeadInfo(it).getOrNull()
-                _artistTopSong.value = ArtistApi.artistTopSong(it).getOrNull()
-            }
+            _isRefreshing.value = true
+            _artistHeadInfo.value = ArtistApi.artistHeadInfo(id).getOrNull()
+            _artistTopSong.value = ArtistApi.artistTopSong(id).getOrNull()
+            _isRefreshing.value = false
         }
     }
 

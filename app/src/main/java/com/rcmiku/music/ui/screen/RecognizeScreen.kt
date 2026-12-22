@@ -9,9 +9,13 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -311,42 +315,54 @@ fun RecognizeScreen(
                         onClick = { triggerRecognize(selectedMode) }
                     )
 
-                    val statusLine = when (val s = uiState) {
-                        is RecognizeUiState.Idle -> if (selectedMode == RecognizeSourceMode.INTERNAL) {
-                            "点击开始捕获设备内正在播放的音乐"
-                        } else {
-                            "点击开始聆听周围正在播放的歌曲"
+                    AnimatedContent(
+                        targetState = uiState,
+                        contentKey = { it::class.simpleName.orEmpty() },
+                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                        label = "recognizeStatusTransition"
+                    ) { stateSnapshot ->
+                        val statusLine = when (stateSnapshot) {
+                            is RecognizeUiState.Idle -> if (selectedMode == RecognizeSourceMode.INTERNAL) {
+                                "点击开始捕获设备内正在播放的音乐"
+                            } else {
+                                "点击开始聆听周围正在播放的歌曲"
+                            }
+                            is RecognizeUiState.Listening -> "${stateSnapshot.statusText}  ${"%.1f".format(stateSnapshot.elapsedSeconds)}s / 12s"
+                            is RecognizeUiState.Matched -> "识别成功"
+                            is RecognizeUiState.NoMatch -> stateSnapshot.message
+                            is RecognizeUiState.Error -> stateSnapshot.message
                         }
-                        is RecognizeUiState.Listening -> "${s.statusText}  ${"%.1f".format(s.elapsedSeconds)}s / 12s"
-                        is RecognizeUiState.Matched -> "识别成功"
-                        is RecognizeUiState.NoMatch -> s.message
-                        is RecognizeUiState.Error -> s.message
-                    }
 
-                    Text(
-                        text = statusLine,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (uiState is RecognizeUiState.Error) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-
-                    if (isListening) {
-                        OutlinedButton(onClick = {
-                            RecognizeCaptureHub.reset()
-                            AudioRecognizeForegroundService.stop(context)
-                        }) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = statusLine,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (stateSnapshot is RecognizeUiState.Error) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.cancel))
+
+                            if (stateSnapshot is RecognizeUiState.Listening) {
+                                OutlinedButton(onClick = {
+                                    RecognizeCaptureHub.reset()
+                                    AudioRecognizeForegroundService.stop(context)
+                                }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.cancel))
+                                }
+                            }
                         }
                     }
                 }
@@ -442,13 +458,15 @@ fun RecognizeScreen(
                 }
             } else {
                 items(history, key = { it.song.id }) { entry ->
-                    RecognizeHistoryRow(
-                        entry = entry,
-                        onPlay = { mediaController?.addSong(entry.song) },
-                        onDelete = {
-                            scope.launch { RecognizeHistoryRepository.remove(context, entry.song.id) }
-                        }
-                    )
+                    Box(modifier = Modifier.animateItem()) {
+                        RecognizeHistoryRow(
+                            entry = entry,
+                            onPlay = { mediaController?.addSong(entry.song) },
+                            onDelete = {
+                                scope.launch { RecognizeHistoryRepository.remove(context, entry.song.id) }
+                            }
+                        )
+                    }
                 }
             }
         }

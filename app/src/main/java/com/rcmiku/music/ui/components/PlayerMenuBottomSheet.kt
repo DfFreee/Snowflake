@@ -21,9 +21,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,10 +33,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
+import com.rcmiku.music.ui.icons.Album
+import com.rcmiku.music.ui.icons.Artist
 import com.rcmiku.music.ui.icons.SongListAdd
 import com.rcmiku.music.ui.icons.Timelapse
 import com.rcmiku.music.ui.icons.Timer
 import com.rcmiku.ncmapi.model.Song
+import kotlinx.coroutines.launch
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
 
@@ -46,6 +49,8 @@ fun PlayerMenuBottomSheet(
     currentSong: Song? = null,
     openBottomSheet: Boolean,
     onDismiss: () -> Unit,
+    onOpenArtist: (() -> Unit)? = null,
+    onOpenAlbum: (() -> Unit)? = null,
 ) {
     val bottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var timePicker by rememberSaveable { mutableStateOf(false) }
@@ -54,19 +59,21 @@ fun PlayerMenuBottomSheet(
     val context = LocalContext.current
     var cancelSleepTimer by rememberSaveable { mutableStateOf(false) }
     var openSongListBottomSheet by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(openBottomSheet) {
-        if (openBottomSheet) {
-            bottomSheetState.show()
-        } else {
-            bottomSheetState.hide()
+    val hideThen: (() -> Unit) -> Unit = { action ->
+        scope.launch {
+            runCatching { bottomSheetState.hide() }
+            onDismiss()
+            action()
         }
     }
 
     if (openBottomSheet) {
         ModalBottomSheet(
-            onDismissRequest = onDismiss,
+            onDismissRequest = { hideThen {} },
             sheetState = bottomSheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
         ) {
             LazyColumn(
                 Modifier.padding(horizontal = 12.dp),
@@ -87,16 +94,14 @@ fun PlayerMenuBottomSheet(
                                 .fillMaxWidth()
                                 .height(64.dp)
                                 .clickable {
-                                    if (isSleepTimerSet)
-                                        cancelSleepTimer = true
-                                    else
-                                        timePicker = true
-                                }, verticalAlignment = Alignment.CenterVertically
+                                    if (isSleepTimerSet) cancelSleepTimer = true else timePicker = true
+                                },
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = if (isSleepTimerSet) Timelapse else Timer,
                                 contentDescription = null,
-                                Modifier.padding(horizontal = 12.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp)
                             )
                             Text(
                                 text = stringResource(if (isSleepTimerSet) R.string.remaining_time else R.string.sleep_timer),
@@ -105,14 +110,10 @@ fun PlayerMenuBottomSheet(
                             if (isSleepTimerSet) {
                                 playerState?.remainingTime?.let {
                                     Text(
-                                        text = it.toDuration(DurationUnit.SECONDS)
+                                        text = " " + it.toDuration(DurationUnit.SECONDS)
                                             .toComponents { hours, minutes, seconds, _ ->
                                                 if (hours > 0) {
-                                                    "%02dh:%02dm:%02ds".format(
-                                                        hours,
-                                                        minutes,
-                                                        seconds
-                                                    )
+                                                    "%02dh:%02dm:%02ds".format(hours, minutes, seconds)
                                                 } else {
                                                     "%02dm:%02ds".format(minutes, seconds)
                                                 }
@@ -120,6 +121,60 @@ fun PlayerMenuBottomSheet(
                                         style = MaterialTheme.typography.titleMedium
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (currentSong != null && onOpenArtist != null) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(8.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(64.dp)
+                                    .clickable { hideThen { onOpenArtist() } },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Artist,
+                                    contentDescription = null,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.view_artist),
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (currentSong != null && currentSong.al.id > 0L && onOpenAlbum != null) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(8.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(64.dp)
+                                    .clickable { hideThen { onOpenAlbum() } },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Album,
+                                    contentDescription = null,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.view_album),
+                                    style = MaterialTheme.typography.titleMedium
+                                )
                             }
                         }
                     }
@@ -134,15 +189,13 @@ fun PlayerMenuBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(64.dp)
-                                .clickable {
-                                    openSongListBottomSheet = true
-                                    onDismiss()
-                                }, verticalAlignment = Alignment.CenterVertically
+                                .clickable { hideThen { openSongListBottomSheet = true } },
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = SongListAdd,
                                 contentDescription = null,
-                                Modifier.padding(horizontal = 12.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp)
                             )
                             Text(
                                 text = stringResource(R.string.add_to_songList),
@@ -166,28 +219,31 @@ fun PlayerMenuBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(64.dp)
-                                .clickable(onClick = {
-                                    currentSong?.id?.let {
+                                .clickable {
+                                    currentSong?.id?.let { songId ->
                                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/plain"
                                             putExtra(
                                                 Intent.EXTRA_TEXT,
-                                                "https://music.163.com/#/song?id=${it}"
+                                                "https://music.163.com/#/song?id=$songId"
                                             )
                                         }
-                                        context.startActivity(
-                                            Intent.createChooser(
-                                                shareIntent,
-                                                context.getString(R.string.share_link)
+                                        hideThen {
+                                            context.startActivity(
+                                                Intent.createChooser(
+                                                    shareIntent,
+                                                    context.getString(R.string.share_link)
+                                                )
                                             )
-                                        )
+                                        }
                                     }
-                                }), verticalAlignment = Alignment.CenterVertically
+                                },
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Share,
                                 contentDescription = null,
-                                Modifier.padding(horizontal = 12.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp)
                             )
                             Text(
                                 text = stringResource(R.string.share),
@@ -197,21 +253,20 @@ fun PlayerMenuBottomSheet(
                     }
                 }
 
-
                 item {
                     Spacer(Modifier.height(12.dp))
                 }
             }
 
-            if (timePicker)
+            if (timePicker) {
                 TimePickerDialog(
-                    onDismiss = {
-                        timePicker = false
-                    }, onTimeSet = {
+                    onDismiss = { timePicker = false },
+                    onTimeSet = {
                         playerState?.startTimer(it)
                         timePicker = false
                     }
                 )
+            }
 
             if (cancelSleepTimer) {
                 Dialog(
@@ -219,17 +274,16 @@ fun PlayerMenuBottomSheet(
                         playerState?.cancelTimer()
                         cancelSleepTimer = false
                     },
-                    onDismissRequest = {
-                        cancelSleepTimer = false
-                    },
+                    onDismissRequest = { cancelSleepTimer = false },
                     dialogTitle = stringResource(R.string.sleep_timer_cancel),
                 )
             }
         }
     }
 
-    SongListBottomSheet(song = currentSong, onDismiss = {
-        openSongListBottomSheet = false
-    }, openBottomSheet = openSongListBottomSheet)
-
+    SongListBottomSheet(
+        song = currentSong,
+        onDismiss = { openSongListBottomSheet = false },
+        openBottomSheet = openSongListBottomSheet
+    )
 }

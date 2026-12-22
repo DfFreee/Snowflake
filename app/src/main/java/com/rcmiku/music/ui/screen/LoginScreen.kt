@@ -12,6 +12,13 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -177,7 +184,17 @@ fun LoginScreen(
                 )
             }
 
-            if (selectedTab == 0) {
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    val dir = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(tween(180)) { dir * it / 5 } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(150)) { -dir * it / 5 } + fadeOut(tween(140)))
+                },
+                modifier = Modifier.weight(1f),
+                label = "loginTabContent"
+            ) { tab ->
+            if (tab == 0) {
                 QrLoginContent(
                     onLoginSuccess = { cookieMap, resolvedUserId ->
                         ncmCookie = json.encodeToString(cookieMap)
@@ -236,6 +253,7 @@ fun LoginScreen(
                         }
                     )
                 }
+            }
             }
         }
     }

@@ -160,6 +160,60 @@ fun Player.insertToPlaylist(song: Song) {
     }
 }
 
+fun Player.insertSongsNext(songs: List<Song>) {
+    if (songs.isEmpty()) return
+    if (currentMediaItems.isEmpty()) {
+        setPlaylist(songs)
+        return
+    }
+    var insertPos = if (currentMediaItemIndex != C.INDEX_UNSET) {
+        (currentMediaItemIndex + 1).coerceAtMost(mediaItemCount)
+    } else {
+        mediaItemCount
+    }
+    songs.forEach { song ->
+        val existingIdx = currentMediaItems.indexOfFirst { it.mediaId == song.id.toString() }
+        if (existingIdx != -1) {
+            val target = if (existingIdx < insertPos) insertPos - 1 else insertPos
+            if (existingIdx != target) {
+                moveMediaItem(existingIdx, target)
+            }
+            if (existingIdx >= insertPos) insertPos++
+        } else {
+            addMediaItem(insertPos, song.toMediaItem())
+            SongListUtil.saveSong(song, insertPos)
+            insertPos++
+        }
+    }
+}
+
+fun Player.insertLocalTracksNext(tracks: List<LocalAudioTrack>) {
+    if (tracks.isEmpty()) return
+    if (currentMediaItems.isEmpty()) {
+        setLocalPlaylist(tracks)
+        return
+    }
+    var insertPos = if (currentMediaItemIndex != C.INDEX_UNSET) {
+        (currentMediaItemIndex + 1).coerceAtMost(mediaItemCount)
+    } else {
+        mediaItemCount
+    }
+    tracks.forEach { track ->
+        val id = LocalMediaId.fromMediaStoreId(track.mediaStoreId)
+        val existingIdx = currentMediaItems.indexOfFirst { it.mediaId == id }
+        if (existingIdx != -1) {
+            val target = if (existingIdx < insertPos) insertPos - 1 else insertPos
+            if (existingIdx != target) {
+                moveMediaItem(existingIdx, target)
+            }
+            if (existingIdx >= insertPos) insertPos++
+        } else {
+            addMediaItem(insertPos, track.toMediaItem())
+            insertPos++
+        }
+    }
+}
+
 fun Player.removeSong(mediaId: String) {
     if (currentMediaItems.isNotEmpty()) {
         val songIndex = currentMediaItems.indexOfFirst { it.mediaId == mediaId }

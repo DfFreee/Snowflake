@@ -98,6 +98,15 @@ private fun route(path: String, p: Map<String, Any>): Route {
             )
         )
         "/personalized" -> weapi("/api/personalized/playlist", mapOf("limit" to (p["limit"] ?: 30), "total" to true, "n" to 1000))
+        "/playlist/create" -> weapi(
+            "/api/playlist/create",
+            mapOf(
+                "name" to required("name"),
+                "privacy" to (p["privacy"] ?: "0"),
+                "type" to (p["type"] ?: "NORMAL")
+            )
+        )
+        "/playlist/delete" -> weapi("/api/playlist/remove", mapOf("ids" to "[${required("id")}]"))
         "/playlist/detail" -> eapi("/api/v6/playlist/detail", mapOf("id" to required("id"), "n" to 100000, "s" to 8))
         "/playlist/detail/dynamic" -> eapi("/api/playlist/detail/dynamic", mapOf("id" to required("id")))
         "/playlist/subscribe" -> eapi("/api/playlist/${if (p["t"].toString() == "1") "subscribe" else "unsubscribe"}", mapOf("id" to required("id")))
@@ -113,7 +122,7 @@ private fun route(path: String, p: Map<String, Any>): Route {
         "/toplist" -> eapi("/api/toplist")
         "/user/account" -> weapi("/api/nuser/account/get")
         "/user/cloud" -> weapi("/api/v1/cloud/get", mapOf("limit" to (p["limit"] ?: 30), "offset" to (p["offset"] ?: 0)))
-        "/user/playlist" -> weapi("/api/user/playlist", mapOf("uid" to required("uid"), "limit" to (p["limit"] ?: 30), "offset" to (p["offset"] ?: 0), "includeVideo" to true))
+        "/user/playlist" -> weapi("/api/user/playlist", mapOf("uid" to required("uid"), "limit" to (p["limit"] ?: 1000), "offset" to (p["offset"] ?: 0), "includeVideo" to true))
         "/user/record" -> weapi("/api/v1/play/record", mapOf("uid" to required("uid"), "type" to (p["type"] ?: 0)))
         else -> error("Unsupported NetEase route: $path")
     }

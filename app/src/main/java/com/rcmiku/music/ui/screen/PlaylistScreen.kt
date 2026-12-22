@@ -1,15 +1,27 @@
 package com.rcmiku.music.ui.screen
 
+import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,7 +32,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,8 +47,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -46,7 +63,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,14 +79,20 @@ import com.rcmiku.music.R
 import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.favoriteSongIdsDatastore
+import com.rcmiku.music.extensions.insertSongsNext
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.playMediaAtId
 import com.rcmiku.music.extensions.setIntelligencePlaylist
 import com.rcmiku.music.extensions.setPlaylist
 import com.rcmiku.music.local.LocalMediaId
+import com.rcmiku.music.ui.components.MultiSelectCheckbox
 import com.rcmiku.music.ui.components.PlaylistThumbnailImage
+import com.rcmiku.music.ui.components.SongListBottomSheet
 import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
+import com.rcmiku.music.ui.components.SongMultiSelectActionBar
+import com.rcmiku.music.ui.components.SongMultiSelectTopBar
+import com.rcmiku.music.ui.components.rememberSongMultiSelectState
 import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.LibraryAdd
 import com.rcmiku.music.ui.icons.LibraryAddCheck
@@ -81,7 +106,7 @@ import com.rcmiku.ncmapi.model.Song
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun PlaylistScreen(
     navController: NavHostController,
@@ -90,9 +115,9 @@ fun PlaylistScreen(
     animatedContentScope: AnimatedContentScope
 ) {
     val playlistDetailState by playlistScreenViewModel.playlistDetail.collectAsState()
+    val isRefreshing by playlistScreenViewModel.isRefreshing.collectAsState()
     val listState = rememberLazyListState()
     val showPlaylistTitle by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
-    var playlistTitle by remember { mutableStateOf("") }
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
     val isPlaying = playerState?.isPlaying == true
@@ -100,234 +125,355 @@ fun PlaylistScreen(
     val playlistInfoState by playlistScreenViewModel.playlistInfo.collectAsState()
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }
     var selectSong by remember { mutableStateOf<Song?>(null) }
+    var openBatchAddSheet by remember { mutableStateOf(false) }
+    var showDeletePlaylistConfirm by remember { mutableStateOf(false) }
+    var showRemoveSelectedConfirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     var loadingIntelligence by remember { mutableStateOf(false) }
     val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
         .collectAsState(emptyList())
     val currentUserId by rememberPreference(userIdKye, 0L)
     val bottomContentPadding = LocalBottomContentPadding.current
-    val isLikedPlaylist = remember(playlistDetailState, currentUserId, playlistScreenViewModel.isNoCacheLiked) {
-        val playlist = playlistDetailState?.playlist
+    val multiSelect = rememberSongMultiSelectState<Long>()
+
+    val detail = playlistDetailState?.playlist
+    val tracks = detail?.tracks.orEmpty()
+    val playlistTitle = detail?.name.orEmpty()
+    val isLikedPlaylist = remember(detail, currentUserId, playlistScreenViewModel.isNoCacheLiked) {
         isLikedMusicPlaylist(
             noCache = playlistScreenViewModel.isNoCacheLiked,
-            specialType = playlist?.specialType,
-            creatorUserId = playlist?.creator?.userId,
+            specialType = detail?.specialType,
+            creatorUserId = detail?.creator?.userId,
             currentUserId = currentUserId,
-            playlistName = playlist?.name
+            playlistName = detail?.name
         )
+    }
+    val isOwner = remember(detail, currentUserId, isLikedPlaylist) {
+        isLikedPlaylist || (currentUserId > 0L && detail?.creator?.userId == currentUserId)
+    }
+    val selectedSongs = remember(tracks, multiSelect.selectedKeys) {
+        tracks.filter { it.id in multiSelect.selectedKeys }
     }
 
     with(sharedTransitionScope) {
-        Scaffold(
-            containerColor = Color.Transparent,
-            contentWindowInsets = WindowInsets(0),
-            topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                    ),
-                    title = {
-                        Text(
-                            if (showPlaylistTitle) playlistTitle else stringResource(R.string.playlist),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = {
-                            navController.navigateUp()
-                        }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = null
+        Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0),
+                topBar = {
+                    AnimatedContent(
+                        targetState = multiSelect.isActive,
+                        transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                        label = "playlistTopBar"
+                    ) { selecting ->
+                        if (selecting) {
+                            SongMultiSelectTopBar(
+                                selectedCount = multiSelect.selectedKeys.size,
+                                allSelected = tracks.isNotEmpty() && multiSelect.selectedKeys.size == tracks.size,
+                                onClose = { multiSelect.exit() },
+                                onToggleSelectAll = { multiSelect.toggleSelectAll(tracks.map { it.id }) }
                             )
-                        }
-                    },
-                )
-            }
-        ) { padding ->
-            playlistDetailState?.let {
-                LazyColumn(
-                    contentPadding = PaddingValues(
-                        top = padding.calculateTopPadding(),
-                        bottom = bottomContentPadding
-                    ),
-                    state = listState,
-                ) {
-                    playlistTitle = it.playlist.name
-                    item {
-                        Column(
-                            modifier = Modifier
-                                .padding(horizontal = 12.dp)
-                                .fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            PlaylistThumbnailImage(
-                                url = it.playlist.coverImgUrl,
-                                modifier = Modifier.sharedElement(
-                                    sharedTransitionScope.rememberSharedContentState(key = it.playlist.id),
-                                    animatedVisibilityScope = animatedContentScope,
-                                    placeHolderSize = { contentSize: IntSize, animatedSize: IntSize ->
-                                        IntSize(contentSize.width, animatedSize.height)
-                                    },
-                                    boundsTransform = AlbumArtBoundsTransform,
-                                )
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = it.playlist.name,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                textAlign = TextAlign.Center,
-                                overflow = TextOverflow.Ellipsis,
-                                maxLines = 2,
-                                modifier = Modifier.padding(horizontal = 10.dp)
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = stringResource(
-                                    R.string.total_play_count,
-                                    formatPlayCount(it.playlist.playCount)
-                                ) + " " + formatTimestamp(
-                                    it.playlist.trackUpdateTime
+                        } else {
+                            TopAppBar(
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = Color.Transparent,
+                                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
                                 ),
-                                style = MaterialTheme.typography.labelMedium,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            it.playlist.description?.let { description ->
-                                Text(
-                                    text = description,
-                                    textAlign = TextAlign.Center,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    overflow = TextOverflow.Ellipsis,
-                                    maxLines = 4,
-                                    modifier = Modifier.padding(horizontal = 20.dp)
-                                )
-                            }
-
-                            Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                OutlinedButton(
-                                    onClick = {
-                                        playlistInfoState?.subscribed?.let {
-                                            playlistScreenViewModel.playlistSub(isSub = !it)
-                                        }
-                                    },
-                                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = if (playlistInfoState?.subscribed == true) LibraryAddCheck else LibraryAdd,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(ButtonDefaults.IconSize)
-                                    )
-                                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                                    Text(
-                                        text = if (playlistInfoState?.subscribed == true) stringResource(
-                                            R.string.library_add_check
-                                        ) else stringResource(R.string.library_add)
-                                    )
-                                }
-                                Button(
-                                    onClick = {
-                                        mediaController?.setPlaylist(
-                                            it.playlist.tracks,
-                                            sourceId = it.playlist.id
-                                        )
-                                        mediaController?.playMediaAt()
-                                    },
-                                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.PlayArrow,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(ButtonDefaults.IconSize)
-                                    )
-                                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                                    Text(
-                                        text = stringResource(R.string.play)
-                                    )
-                                }
-                            }
-                            if (isLikedPlaylist) {
-                                Spacer(Modifier.height(8.dp))
-                                FilledTonalButton(
-                                    onClick = {
-                                        if (loadingIntelligence) return@FilledTonalButton
-                                        loadingIntelligence = true
-                                        coroutineScope.launch {
-                                            playlistScreenViewModel.loadIntelligenceSongs(currentMediaId)
-                                                .onSuccess { songs ->
-                                                    mediaController?.setIntelligencePlaylist(
-                                                        songs = songs,
-                                                        sourceId = it.playlist.id
-                                                    )
-                                                    mediaController?.playMediaAt(0)
-                                                }
-                                                .onFailure { err ->
-                                                    DislikeFeedbackBus.showMessage(
-                                                        err.message ?: "开启心动模式失败"
-                                                    )
-                                                }
-                                            loadingIntelligence = false
-                                        }
-                                    },
-                                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    if (loadingIntelligence) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp
-                                        )
-                                    } else {
+                                title = {
+                                    AnimatedContent(
+                                        targetState = if (showPlaylistTitle) playlistTitle else stringResource(R.string.playlist),
+                                        transitionSpec = {
+                                            (slideInVertically(tween(180)) { it / 2 } + fadeIn(tween(180))) togetherWith
+                                                (slideOutVertically(tween(140)) { -it / 2 } + fadeOut(tween(140)))
+                                        },
+                                        label = "playlistTitle"
+                                    ) { title ->
+                                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                },
+                                navigationIcon = {
+                                    IconButton(onClick = { navController.navigateUp() }) {
                                         Icon(
-                                            imageVector = FavoriteFill,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(ButtonDefaults.IconSize)
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = null
                                         )
                                     }
-                                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                                    Text(stringResource(R.string.intelligence_mode))
+                                },
+                                actions = {
+                                    if (isOwner && !isLikedPlaylist && detail != null) {
+                                        IconButton(onClick = { showDeletePlaylistConfirm = true }) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Delete,
+                                                contentDescription = "删除歌单",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            ) { padding ->
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = { playlistScreenViewModel.refresh() },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = padding.calculateTopPadding())
+                ) {
+                    if (detail == null) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(
+                                bottom = bottomContentPadding + if (multiSelect.isActive) 84.dp else 0.dp
+                            ),
+                            state = listState,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            item(key = "playlist_header") {
+                                Column(
+                                    modifier = Modifier
+                                        .padding(horizontal = 12.dp)
+                                        .fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    PlaylistThumbnailImage(
+                                        url = detail.coverImgUrl,
+                                        modifier = Modifier.sharedElement(
+                                            sharedTransitionScope.rememberSharedContentState(key = detail.id),
+                                            animatedVisibilityScope = animatedContentScope,
+                                            placeHolderSize = { contentSize: IntSize, animatedSize: IntSize ->
+                                                IntSize(contentSize.width, animatedSize.height)
+                                            },
+                                            boundsTransform = AlbumArtBoundsTransform,
+                                        )
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    Text(
+                                        text = detail.name,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        textAlign = TextAlign.Center,
+                                        overflow = TextOverflow.Ellipsis,
+                                        maxLines = 2,
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = stringResource(
+                                            R.string.total_play_count,
+                                            formatPlayCount(detail.playCount)
+                                        ) + " " + formatTimestamp(detail.trackUpdateTime),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    if (detail.description.isNotBlank()) {
+                                        Text(
+                                            text = detail.description,
+                                            textAlign = TextAlign.Center,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            overflow = TextOverflow.Ellipsis,
+                                            maxLines = 4,
+                                            modifier = Modifier.padding(horizontal = 20.dp)
+                                        )
+                                    }
+
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        if (isOwner) {
+                                            OutlinedButton(
+                                                onClick = { multiSelect.enter() },
+                                                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Check,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(ButtonDefaults.IconSize)
+                                                )
+                                                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                                Text("多选")
+                                            }
+                                        } else {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val currentSub = playlistInfoState?.subscribed ?: false
+                                                    playlistScreenViewModel.playlistSub(isSub = !currentSub)
+                                                },
+                                                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (playlistInfoState?.subscribed == true) LibraryAddCheck else LibraryAdd,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(ButtonDefaults.IconSize)
+                                                )
+                                                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                                Text(
+                                                    text = if (playlistInfoState?.subscribed == true) {
+                                                        stringResource(R.string.library_add_check)
+                                                    } else {
+                                                        stringResource(R.string.library_add)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        Button(
+                                            onClick = {
+                                                mediaController?.setPlaylist(tracks, sourceId = detail.id)
+                                                mediaController?.playMediaAt()
+                                            },
+                                            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.PlayArrow,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(ButtonDefaults.IconSize)
+                                            )
+                                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                            Text(text = stringResource(R.string.play))
+                                        }
+                                    }
+                                    if (isLikedPlaylist) {
+                                        Spacer(Modifier.height(8.dp))
+                                        FilledTonalButton(
+                                            onClick = {
+                                                if (loadingIntelligence) return@FilledTonalButton
+                                                loadingIntelligence = true
+                                                coroutineScope.launch {
+                                                    playlistScreenViewModel.loadIntelligenceSongs(currentMediaId)
+                                                        .onSuccess { songs ->
+                                                            mediaController?.setIntelligencePlaylist(
+                                                                songs = songs,
+                                                                sourceId = detail.id
+                                                            )
+                                                            mediaController?.playMediaAt(0)
+                                                        }
+                                                        .onFailure { err ->
+                                                            DislikeFeedbackBus.showMessage(
+                                                                err.message ?: "开启心动模式失败"
+                                                            )
+                                                        }
+                                                    loadingIntelligence = false
+                                                }
+                                            },
+                                            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            if (loadingIntelligence) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = FavoriteFill,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(ButtonDefaults.IconSize)
+                                                )
+                                            }
+                                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                            Text(stringResource(R.string.intelligence_mode))
+                                        }
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                }
+                            }
+
+                            itemsIndexed(tracks, key = { idx, song -> "pl_${song.id}_$idx" }) { index, song ->
+                                val isChecked = song.id in multiSelect.selectedKeys
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .animateItem()
+                                        .background(
+                                            if (isChecked) {
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                                            } else {
+                                                Color.Transparent
+                                            }
+                                        )
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (multiSelect.isActive) {
+                                                    multiSelect.toggle(song.id)
+                                                } else {
+                                                    mediaController?.setPlaylist(tracks, sourceId = detail.id)
+                                                    mediaController?.playMediaAtId(song.id)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                if (!multiSelect.isActive) {
+                                                    multiSelect.enter(song.id)
+                                                } else {
+                                                    multiSelect.toggle(song.id)
+                                                }
+                                            }
+                                        )
+                                        .padding(start = if (multiSelect.isActive) 8.dp else 0.dp)
+                                ) {
+                                    MultiSelectCheckbox(
+                                        visible = multiSelect.isActive,
+                                        checked = isChecked,
+                                        onToggle = { multiSelect.toggle(song.id) }
+                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        SongListItem(
+                                            song = song,
+                                            isPlaying = isPlaying,
+                                            showLikedIcon = song.id in songIds,
+                                            isActive = currentMediaId == song.id,
+                                            songIndex = index + 1,
+                                            trailingContent = {
+                                                if (!multiSelect.isActive) {
+                                                    IconButton(onClick = {
+                                                        selectSong = song
+                                                        openBottomSheet = true
+                                                    }) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.MoreVert,
+                                                            contentDescription = stringResource(R.string.more)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
-
-                    }
-
-                    itemsIndexed(it.playlist.tracks) { index, song ->
-                        SongListItem(
-                            song = song,
-                            isPlaying = isPlaying,
-                            showLikedIcon = song.id in songIds,
-                            isActive = currentMediaId == song.id,
-                            songIndex = index + 1,
-                            modifier = Modifier.clickable {
-                                mediaController?.setPlaylist(
-                                    it.playlist.tracks,
-                                    sourceId = it.playlist.id
-                                )
-                                mediaController?.playMediaAtId(song.id)
-                            },
-                            trailingContent = {
-                                IconButton(onClick = {
-                                    selectSong = song
-                                    openBottomSheet = true
-                                }) {
-                                    Icon(
-                                        imageVector = Icons.Default.MoreVert,
-                                        contentDescription = stringResource(R.string.more)
-                                    )
-                                }
-                            }
-                        )
                     }
                 }
             }
+
+            SongMultiSelectActionBar(
+                visible = multiSelect.isActive,
+                selectedCount = selectedSongs.size,
+                bottomPadding = bottomContentPadding,
+                showAddToPlaylist = true,
+                showRemoveFromPlaylist = isOwner && !isLikedPlaylist,
+                onAddToPlaylist = { openBatchAddSheet = true },
+                onPlayNext = {
+                    mediaController?.insertSongsNext(selectedSongs)
+                    Toast.makeText(context, "已添加 ${selectedSongs.size} 首到下一首播放", Toast.LENGTH_SHORT).show()
+                    multiSelect.exit()
+                },
+                onRemoveFromPlaylist = { showRemoveSelectedConfirm = true },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
     }
 
@@ -337,4 +483,72 @@ fun PlaylistScreen(
         onDismiss = { openBottomSheet = false },
         openBottomSheet = openBottomSheet
     )
+
+    SongListBottomSheet(
+        songs = selectedSongs,
+        openBottomSheet = openBatchAddSheet,
+        onDismiss = { openBatchAddSheet = false },
+        onCompleted = { multiSelect.exit() }
+    )
+
+    if (showDeletePlaylistConfirm && detail != null) {
+        AlertDialog(
+            onDismissRequest = { showDeletePlaylistConfirm = false },
+            title = { Text("删除歌单") },
+            text = { Text("确定要删除自建歌单「${detail.name}」吗？此操作无法撤销。") },
+            dismissButton = {
+                TextButton(onClick = { showDeletePlaylistConfirm = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeletePlaylistConfirm = false
+                    coroutineScope.launch {
+                        playlistScreenViewModel.deletePlaylist(currentUserId)
+                            .onSuccess {
+                                Toast.makeText(context, "已删除歌单", Toast.LENGTH_SHORT).show()
+                                navController.navigateUp()
+                            }
+                            .onFailure { err ->
+                                Toast.makeText(context, err.message ?: "删除失败", Toast.LENGTH_SHORT).show()
+                            }
+                    }
+                }) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        )
+    }
+
+    if (showRemoveSelectedConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRemoveSelectedConfirm = false },
+            title = { Text("移出歌单") },
+            text = { Text("确定将所选 ${selectedSongs.size} 首歌曲移出当前歌单吗？") },
+            dismissButton = {
+                TextButton(onClick = { showRemoveSelectedConfirm = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRemoveSelectedConfirm = false
+                    val ids = selectedSongs.map { it.id }
+                    coroutineScope.launch {
+                        playlistScreenViewModel.removeTracks(ids)
+                            .onSuccess {
+                                Toast.makeText(context, "已移出 ${ids.size} 首歌曲", Toast.LENGTH_SHORT).show()
+                                multiSelect.exit()
+                            }
+                            .onFailure { err ->
+                                Toast.makeText(context, err.message ?: "移出失败", Toast.LENGTH_SHORT).show()
+                            }
+                    }
+                }) {
+                    Text("确定移出", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        )
+    }
 }

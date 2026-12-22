@@ -1,5 +1,10 @@
 package com.rcmiku.music.ui.screen
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -236,6 +241,15 @@ fun DislikedTracksScreen(
                 )
             }
 
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                modifier = Modifier.weight(1f),
+                label = "dislikedTabTransition"
+            ) { tabSnapshot ->
+                val tabIsSong = tabSnapshot == 0
+                val tabTotalCount = if (tabIsSong) allTracks.size else allArtists.size
+                val tabSelectedCount = if (tabIsSong) selectedSongIds.size else selectedArtistIds.size
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
@@ -260,7 +274,7 @@ fun DislikedTracksScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (isSongTab) {
+                                    text = if (tabIsSong) {
                                         "已屏蔽 ${allTracks.size} 首歌曲"
                                     } else {
                                         "已屏蔽 ${allArtists.size} 位歌手"
@@ -269,7 +283,7 @@ fun DislikedTracksScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = if (isSongTab) {
+                                    text = if (tabIsSong) {
                                         "这些歌曲不会出现在日推与心动队列中"
                                     } else {
                                         "这些歌手的作品不会出现在日推与心动队列中"
@@ -278,7 +292,7 @@ fun DislikedTracksScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (currentTotalCount > 0 && !multiSelectMode) {
+                            if (tabTotalCount > 0 && !multiSelectMode) {
                                 OutlinedButton(onClick = { showClearConfirm = true }) {
                                     Icon(
                                         imageVector = Icons.Outlined.Delete,
@@ -293,7 +307,7 @@ fun DislikedTracksScreen(
                     }
                 }
 
-                if (currentTotalCount > 0) {
+                if (tabTotalCount > 0) {
                     item {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -307,9 +321,9 @@ fun DislikedTracksScreen(
                                 )
                             }
                             Spacer(Modifier.weight(1f))
-                            if (multiSelectMode && currentSelectedCount > 0) {
+                            if (multiSelectMode && tabSelectedCount > 0) {
                                 Button(onClick = {
-                                    if (isSongTab) {
+                                    if (tabIsSong) {
                                         val idsToRestore = selectedSongIds
                                         exitMultiSelect()
                                         scope.launch {
@@ -325,16 +339,16 @@ fun DislikedTracksScreen(
                                         }
                                     }
                                 }) {
-                                    Text("恢复所选 ($currentSelectedCount)")
+                                    Text("恢复所选 ($tabSelectedCount)")
                                 }
                             }
                         }
                     }
                 }
 
-                if (isSongTab) {
+                if (tabIsSong) {
                     if (displayTracks.isEmpty()) {
-                        item {
+                        item(key = "empty_songs") {
                             EmptyDislikedState(
                                 icon = HeartBroken,
                                 text = if (allTracks.isEmpty()) "暂无已屏蔽曲目" else "未找到匹配的屏蔽歌曲"
@@ -349,6 +363,7 @@ fun DislikedTracksScreen(
                                 icon = HeartBroken,
                                 multiSelectMode = multiSelectMode,
                                 checked = checked,
+                                modifier = Modifier.animateItem(),
                                 onToggle = {
                                     selectedSongIds = if (checked) {
                                         selectedSongIds - track.songId
@@ -381,7 +396,7 @@ fun DislikedTracksScreen(
                     }
                 } else {
                     if (displayArtists.isEmpty()) {
-                        item {
+                        item(key = "empty_artists") {
                             EmptyDislikedState(
                                 icon = Artist,
                                 text = if (allArtists.isEmpty()) "暂无已屏蔽歌手\n长按播放页碎心或歌曲菜单可屏蔽" else "未找到匹配的屏蔽歌手"
@@ -397,6 +412,7 @@ fun DislikedTracksScreen(
                                 isCircleIcon = true,
                                 multiSelectMode = multiSelectMode,
                                 checked = checked,
+                                modifier = Modifier.animateItem(),
                                 onToggle = {
                                     selectedArtistIds = if (checked) {
                                         selectedArtistIds - artist.artistId
@@ -432,6 +448,7 @@ fun DislikedTracksScreen(
                 item {
                     Spacer(Modifier.height(24.dp))
                 }
+            }
             }
         }
     }
@@ -485,12 +502,13 @@ private fun DislikedRowCard(
     checked: Boolean,
     onToggle: () -> Unit,
     onLongPress: () -> Unit,
-    onRestore: () -> Unit
+    onRestore: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     SnowflakeGlassSurface(
         shape = RoundedCornerShape(18.dp),
         borderWidth = 0.75.dp,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .combinedClickable(
                 onClick = {

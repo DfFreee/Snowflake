@@ -151,6 +151,25 @@ class LibraryScreenViewModel @Inject constructor(
             DislikedTrackFilter.filterSongs(intel, blocked, blockedArtists).ifEmpty { listOf(seed) }
         }
 
+    suspend fun createPlaylist(name: String, isPrivate: Boolean): Result<Long> =
+        AccountApi.playlistCreate(name = name, isPrivate = isPrivate)
+            .map { it.id }
+            .onSuccess { LibraryRefreshBus.notifyChanged() }
+
+    suspend fun deletePlaylist(playlist: Playlist, currentUserId: Long): Result<Unit> {
+        if (!com.rcmiku.music.data.LibraryPlaylistRules.canDeletePlaylist(playlist, currentUserId)) {
+            return Result.failure(IllegalStateException("「我喜欢的音乐」或他人歌单不支持删除"))
+        }
+        return AccountApi.playlistDelete(playlistId = playlist.id, isLikedPlaylist = false)
+            .map { Unit }
+            .onSuccess { LibraryRefreshBus.notifyChanged() }
+    }
+
+    suspend fun unsubscribePlaylist(playlistId: Long): Result<Unit> =
+        PlaylistApi.playlistSub(id = playlistId, isSub = false)
+            .map { Unit }
+            .onSuccess { LibraryRefreshBus.notifyChanged() }
+
     fun clear() {
         _userInfo.value = null
         _favoriteSong.value = null

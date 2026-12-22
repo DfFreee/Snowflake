@@ -1,13 +1,11 @@
 package com.rcmiku.music.ui.components
 
 import android.content.Intent
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -15,8 +13,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -28,7 +26,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,8 +61,8 @@ import com.rcmiku.music.ui.icons.PlaylistInsert
 import com.rcmiku.music.ui.icons.SongListAdd
 import com.rcmiku.music.ui.navigation.AlbumNav
 import com.rcmiku.music.ui.navigation.ArtistNav
-import com.rcmiku.music.utils.FavoriteSongIdsUtil
 import com.rcmiku.music.utils.CoverImageSize
+import com.rcmiku.music.utils.FavoriteSongIdsUtil
 import com.rcmiku.music.utils.makeTimeString
 import com.rcmiku.music.utils.rememberPreference
 import com.rcmiku.music.utils.reportLikeFailure
@@ -91,27 +88,26 @@ fun SongMenuBottomSheet(
     val mediaController = LocalPlayerController.current.controller
     val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
         .collectAsState(emptyList())
-
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(openBottomSheet) {
-        if (openBottomSheet) {
-            bottomSheetState.show()
-        } else {
-            bottomSheetState.hide()
+    val hideThen: (() -> Unit) -> Unit = { action ->
+        scope.launch {
+            runCatching { bottomSheetState.hide() }
+            onDismiss()
+            action()
         }
     }
 
     if (openBottomSheet) {
         ModalBottomSheet(
-            onDismissRequest = onDismiss,
+            onDismissRequest = { hideThen {} },
             sheetState = bottomSheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
         ) {
             LazyColumn(
                 Modifier.padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-
                 item {
                     song?.let {
                         Row(
@@ -121,18 +117,15 @@ fun SongMenuBottomSheet(
                                 .fillMaxWidth()
                         ) {
                             AsyncImage(
-                                model = it.al.picUrl.toCoverImageUrl(CoverImageSize.LIST),
+                                model = rememberCrossfadeImageRequest(it.al.picUrl.toCoverImageUrl(CoverImageSize.LIST)),
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .size(64.dp)
                                     .clip(MaterialTheme.shapes.small)
                             )
-
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Column(
-                                modifier = Modifier.fillMaxSize(),
-                            ) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = it.name,
                                     maxLines = 1,
@@ -140,7 +133,7 @@ fun SongMenuBottomSheet(
                                     modifier = Modifier.basicMarquee()
                                 )
                                 Text(
-                                    text = it.ar.joinToString("/") { it.name },
+                                    text = it.ar.joinToString("/") { a -> a.name },
                                     maxLines = 1,
                                     style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.basicMarquee(),
@@ -150,7 +143,6 @@ fun SongMenuBottomSheet(
                                     text = makeTimeString(it.dt),
                                     maxLines = 1,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.basicMarquee(),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -175,15 +167,13 @@ fun SongMenuBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(64.dp)
-                                .clickable {
-                                    openArtistBottomSheet = true
-                                    onDismiss()
-                                }, verticalAlignment = Alignment.CenterVertically
+                                .clickable { hideThen { openArtistBottomSheet = true } },
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Artist,
                                 contentDescription = null,
-                                Modifier.padding(horizontal = 12.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp)
                             )
                             Text(
                                 text = stringResource(R.string.view_artist),
@@ -193,6 +183,7 @@ fun SongMenuBottomSheet(
                     }
                 }
 
+                // Fixed: navigate directly to AlbumNav instead of opening artist sheet
                 item {
                     Card(
                         shape = RoundedCornerShape(8.dp),
@@ -203,14 +194,21 @@ fun SongMenuBottomSheet(
                                 .fillMaxWidth()
                                 .height(64.dp)
                                 .clickable {
-                                    openArtistBottomSheet = true
-                                    onDismiss()
-                                }, verticalAlignment = Alignment.CenterVertically
+                                    val albumId = song?.al?.id ?: 0L
+                                    hideThen {
+                                        if (albumId > 0L) {
+                                            navController.navigate(AlbumNav(albumId = albumId))
+                                        } else {
+                                            openArtistBottomSheet = true
+                                        }
+                                    }
+                                },
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Album,
                                 contentDescription = null,
-                                Modifier.padding(horizontal = 12.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp)
                             )
                             Text(
                                 text = stringResource(R.string.view_album),
@@ -229,15 +227,13 @@ fun SongMenuBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(64.dp)
-                                .clickable {
-                                    openSongListBottomSheet = true
-                                    onDismiss()
-                                }, verticalAlignment = Alignment.CenterVertically
+                                .clickable { hideThen { openSongListBottomSheet = true } },
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = SongListAdd,
                                 contentDescription = null,
-                                Modifier.padding(horizontal = 12.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp)
                             )
                             Text(
                                 text = stringResource(R.string.add_to_songList),
@@ -258,13 +254,14 @@ fun SongMenuBottomSheet(
                                 .height(64.dp)
                                 .clickable {
                                     song?.let { mediaController?.insertToPlaylist(song = it) }
-                                    onDismiss()
-                                }, verticalAlignment = Alignment.CenterVertically
+                                    hideThen {}
+                                },
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = PlaylistInsert,
                                 contentDescription = null,
-                                Modifier.padding(horizontal = 12.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp)
                             )
                             Text(
                                 text = stringResource(R.string.insert_to_playlist),
@@ -285,13 +282,14 @@ fun SongMenuBottomSheet(
                                 .height(64.dp)
                                 .clickable {
                                     song?.let { mediaController?.addToPlaylist(song = it) }
-                                    onDismiss()
-                                }, verticalAlignment = Alignment.CenterVertically
+                                    hideThen {}
+                                },
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = PlaylistAdd,
                                 contentDescription = null,
-                                Modifier.padding(horizontal = 12.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp)
                             )
                             Text(
                                 text = stringResource(R.string.add_to_playlist),
@@ -315,25 +313,24 @@ fun SongMenuBottomSheet(
                                         scope.launch {
                                             val like = songId !in songIds
                                             AccountApi.songLike(like, songId, userId).onSuccess {
-                                                if (like)
+                                                if (like) {
                                                     FavoriteSongIdsUtil.addSongId(context, songId)
-                                                else
-                                                    FavoriteSongIdsUtil.removeSongId(
-                                                        context,
-                                                        songId
-                                                    )
+                                                } else {
+                                                    FavoriteSongIdsUtil.removeSongId(context, songId)
+                                                }
                                                 LibraryRefreshBus.notifyChanged()
                                             }.onFailure { error ->
                                                 reportLikeFailure(context, like, songId, userId, error)
                                             }
                                         }
                                     }
-                                }, verticalAlignment = Alignment.CenterVertically
+                                },
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = if (songIds.contains(song?.id)) FavoriteFill else Favorite,
                                 contentDescription = null,
-                                Modifier.padding(horizontal = 12.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp)
                             )
                             Text(
                                 text = stringResource(if (songIds.contains(song?.id)) R.string.unlike else R.string.like),
@@ -354,23 +351,25 @@ fun SongMenuBottomSheet(
                                 .height(64.dp)
                                 .clickable {
                                     song?.let { target ->
-                                        onDismiss()
-                                        scope.launch {
-                                            val isIntel = IntelligenceModeState.active.value
-                                            DislikedTrackRepository.dislikeSong(
-                                                context = context,
-                                                song = target,
-                                                isIntelligenceOrFm = isIntel
-                                            )
-                                            mediaController?.removeSongAndAdvance(target.id.toString())
+                                        hideThen {
+                                            scope.launch {
+                                                val isIntel = IntelligenceModeState.active.value
+                                                DislikedTrackRepository.dislikeSong(
+                                                    context = context,
+                                                    song = target,
+                                                    isIntelligenceOrFm = isIntel
+                                                )
+                                                mediaController?.removeSongAndAdvance(target.id.toString())
+                                            }
                                         }
                                     }
-                                }, verticalAlignment = Alignment.CenterVertically
+                                },
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = HeartBroken,
                                 contentDescription = null,
-                                Modifier.padding(horizontal = 12.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp)
                             )
                             Text(
                                 text = stringResource(R.string.dislike),
@@ -393,20 +392,22 @@ fun SongMenuBottomSheet(
                                     .height(64.dp)
                                     .clickable {
                                         val targetSong = song
-                                        onDismiss()
-                                        scope.launch {
-                                            DislikedTrackRepository.dislikeArtist(
-                                                context = context,
-                                                artistId = primaryBlockArtist.id,
-                                                artistName = primaryBlockArtist.name
-                                            )
-                                            if (targetSong != null &&
-                                                mediaController?.currentMediaItem?.mediaId == targetSong.id.toString()
-                                            ) {
-                                                mediaController.removeSongAndAdvance(targetSong.id.toString())
+                                        hideThen {
+                                            if (targetSong != null) {
+                                                scope.launch {
+                                                    DislikedTrackRepository.dislikeArtist(
+                                                        context = context,
+                                                        artistId = primaryBlockArtist.id,
+                                                        artistName = primaryBlockArtist.name
+                                                    )
+                                                    if (mediaController?.currentMediaItem?.mediaId == targetSong.id.toString()) {
+                                                        mediaController.removeSongAndAdvance(targetSong.id.toString())
+                                                    }
+                                                }
                                             }
                                         }
-                                    }, verticalAlignment = Alignment.CenterVertically
+                                    },
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = Artist,
@@ -439,28 +440,31 @@ fun SongMenuBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(64.dp)
-                                .clickable(onClick = {
-                                    song?.id?.let {
+                                .clickable {
+                                    song?.id?.let { songId ->
                                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/plain"
                                             putExtra(
                                                 Intent.EXTRA_TEXT,
-                                                "https://music.163.com/#/song?id=${it}"
+                                                "https://music.163.com/#/song?id=$songId"
                                             )
                                         }
-                                        context.startActivity(
-                                            Intent.createChooser(
-                                                shareIntent,
-                                                context.getString(R.string.share_link)
+                                        hideThen {
+                                            context.startActivity(
+                                                Intent.createChooser(
+                                                    shareIntent,
+                                                    context.getString(R.string.share_link)
+                                                )
                                             )
-                                        )
+                                        }
                                     }
-                                }), verticalAlignment = Alignment.CenterVertically
+                                },
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Share,
                                 contentDescription = null,
-                                Modifier.padding(horizontal = 12.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp)
                             )
                             Text(
                                 text = stringResource(R.string.share),
@@ -482,15 +486,17 @@ fun SongMenuBottomSheet(
             currentSong = it,
             onClick = { artist ->
                 navController.navigate(ArtistNav(artistId = artist.id))
-            }, onDismiss = {
-                openArtistBottomSheet = false
             },
+            onDismiss = { openArtistBottomSheet = false },
             openBottomSheet = openArtistBottomSheet,
             onAlbumClick = { album ->
                 navController.navigate(AlbumNav(albumId = album.id))
-            })
-        SongListBottomSheet(song = it, onDismiss = {
-            openSongListBottomSheet = false
-        }, openBottomSheet = openSongListBottomSheet)
+            }
+        )
+        SongListBottomSheet(
+            song = it,
+            onDismiss = { openSongListBottomSheet = false },
+            openBottomSheet = openSongListBottomSheet
+        )
     }
 }

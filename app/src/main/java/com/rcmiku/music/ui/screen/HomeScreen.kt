@@ -1,12 +1,18 @@
 package com.rcmiku.music.ui.screen
 
+import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -70,17 +76,23 @@ import com.rcmiku.music.constants.ListItemHeight
 import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.favoriteSongIdsDatastore
+import com.rcmiku.music.extensions.insertSongsNext
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.playMediaAtId
 import com.rcmiku.music.extensions.setIntelligencePlaylist
 import com.rcmiku.music.extensions.setPlaylist
 import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.ui.components.GridThumbnailImage
+import com.rcmiku.music.ui.components.MultiSelectCheckbox
 import com.rcmiku.music.ui.components.NavigationTitle
 import com.rcmiku.music.ui.components.PlaylistGridItem
+import com.rcmiku.music.ui.components.SongListBottomSheet
 import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
+import com.rcmiku.music.ui.components.SongMultiSelectActionBar
+import com.rcmiku.music.ui.components.SongMultiSelectTopBar
 import com.rcmiku.music.ui.components.TopBar
+import com.rcmiku.music.ui.components.rememberSongMultiSelectState
 import com.rcmiku.music.ui.glass.snowflakeGlass
 import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.GraphicEq
@@ -94,7 +106,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     navController: NavHostController,
@@ -112,7 +124,14 @@ fun HomeScreen(
     val currentMediaId = LocalMediaId.parseOnlineSongId(playerState?.currentMediaItem?.mediaId)
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }
     var selectSong by remember { mutableStateOf<Song?>(null) }
+    var openBatchAddSheet by remember { mutableStateOf(false) }
     var loadingIntelligence by remember { mutableStateOf(false) }
+    val multiSelect = rememberSongMultiSelectState<Long>()
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val dailySongs = recommendSongsState?.getOrNull()?.data?.dailySongs.orEmpty()
+    val selectedSongs = remember(dailySongs, multiSelect.selectedKeys) {
+        dailySongs.filter { it.id in multiSelect.selectedKeys }
+    }
     val context = LocalContext.current
     val state = rememberPullToRefreshState()
     var isRefreshing by remember { mutableStateOf(false) }
@@ -131,14 +150,30 @@ fun HomeScreen(
 
     with(sharedTransitionScope) {
 
+        val bottomContentPadding = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current
+        Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = androidx.compose.ui.graphics.Color.Transparent,
             contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
             topBar = {
-                TopBar(navController = navController, titleRes = R.string.home)
+                AnimatedContent(
+                    targetState = multiSelect.isActive,
+                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                    label = "homeTopBar"
+                ) { selecting ->
+                    if (selecting) {
+                        SongMultiSelectTopBar(
+                            selectedCount = multiSelect.selectedKeys.size,
+                            allSelected = dailySongs.isNotEmpty() && multiSelect.selectedKeys.size == dailySongs.size,
+                            onClose = { multiSelect.exit() },
+                            onToggleSelectAll = { multiSelect.toggleSelectAll(dailySongs.map { it.id }) }
+                        )
+                    } else {
+                        TopBar(navController = navController, titleRes = R.string.home)
+                    }
+                }
             },
         ) { padding ->
-            val bottomContentPadding = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current
             PullToRefreshBox(
                 modifier = Modifier
                     .padding(top = padding.calculateTopPadding())
@@ -224,30 +259,65 @@ fun HomeScreen(
                                 )
                             ) {
                                 itemsIndexed(it.data.dailySongs) { _, song ->
-                                    SongListItem(
-                                        isPlaying = isPlaying,
-                                        isActive = currentMediaId == song.id,
-                                        showLikedIcon = song.id in songIds,
-                                        song = song,
+                                    val isChecked = song.id in multiSelect.selectedKeys
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
                                             .clip(MaterialTheme.shapes.small)
                                             .width(340.dp)
-                                            .clickable {
-                                                mediaController?.setPlaylist(it.data.dailySongs)
-                                                mediaController?.playMediaAtId(song.id)
-                                            },
-                                        trailingContent = {
-                                            IconButton(onClick = {
-                                                selectSong = song
-                                                openBottomSheet = true
-                                            }) {
-                                                Icon(
-                                                    imageVector = Icons.Default.MoreVert,
-                                                    contentDescription = stringResource(R.string.more)
-                                                )
-                                            }
+                                            .background(
+                                                if (isChecked) {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                                                } else {
+                                                    androidx.compose.ui.graphics.Color.Transparent
+                                                }
+                                            )
+                                            .combinedClickable(
+                                                onClick = {
+                                                    if (multiSelect.isActive) {
+                                                        multiSelect.toggle(song.id)
+                                                    } else {
+                                                        mediaController?.setPlaylist(it.data.dailySongs)
+                                                        mediaController?.playMediaAtId(song.id)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                                    if (!multiSelect.isActive) {
+                                                        multiSelect.enter(song.id)
+                                                    } else {
+                                                        multiSelect.toggle(song.id)
+                                                    }
+                                                }
+                                            )
+                                    ) {
+                                        MultiSelectCheckbox(
+                                            visible = multiSelect.isActive,
+                                            checked = isChecked,
+                                            onToggle = { multiSelect.toggle(song.id) }
+                                        )
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            SongListItem(
+                                                isPlaying = isPlaying,
+                                                isActive = currentMediaId == song.id,
+                                                showLikedIcon = song.id in songIds,
+                                                song = song,
+                                                trailingContent = {
+                                                    if (!multiSelect.isActive) {
+                                                        IconButton(onClick = {
+                                                            selectSong = song
+                                                            openBottomSheet = true
+                                                        }) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.MoreVert,
+                                                                contentDescription = stringResource(R.string.more)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            )
                                         }
-                                    )
+                                    }
                                 }
                             }
                         }
@@ -312,6 +382,21 @@ fun HomeScreen(
                 }
             }
         }
+        SongMultiSelectActionBar(
+            visible = multiSelect.isActive,
+            selectedCount = selectedSongs.size,
+            bottomPadding = bottomContentPadding,
+            showAddToPlaylist = true,
+            showRemoveFromPlaylist = false,
+            onAddToPlaylist = { openBatchAddSheet = true },
+            onPlayNext = {
+                mediaController?.insertSongsNext(selectedSongs)
+                Toast.makeText(context, "已添加 ${selectedSongs.size} 首到下一首播放", Toast.LENGTH_SHORT).show()
+                multiSelect.exit()
+            },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+        }
     }
 
     SongMenuBottomSheet(
@@ -319,6 +404,13 @@ fun HomeScreen(
         song = selectSong,
         onDismiss = { openBottomSheet = false },
         openBottomSheet = openBottomSheet
+    )
+
+    SongListBottomSheet(
+        songs = selectedSongs,
+        openBottomSheet = openBatchAddSheet,
+        onDismiss = { openBatchAddSheet = false },
+        onCompleted = { multiSelect.exit() }
     )
 }
 

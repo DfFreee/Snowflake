@@ -77,7 +77,8 @@ data class Playlist(
     val creator: PlaylistCreator? = null,
     val description: String = "",
     @SerialName("createTime") val createTime: Long = 0,
-    @SerialName("specialType") val specialType: Int = 0
+    @SerialName("specialType") val specialType: Int = 0,
+    val subscribed: Boolean = false
 ) {
     val picUrl: String get() = coverImgUrl.ifBlank { rawPicUrl }
 }
@@ -98,7 +99,18 @@ data class PlaylistV1(
     @SerialName("containTracks") val containsTracks: Boolean = false,
     @SerialName("playCount") val playCount: Double = 0.0,
     val creator: PlaylistCreator? = null,
-    val description: String = ""
+    val description: String = "",
+    @SerialName("specialType") val specialType: Int = 0,
+    val subscribed: Boolean = false
+)
+
+@Serializable
+data class PlaylistCreateResponse(
+    val code: Int = 0,
+    val id: Long = 0,
+    val playlist: Playlist? = null,
+    val message: String? = null,
+    val msg: String? = null
 )
 
 @Serializable

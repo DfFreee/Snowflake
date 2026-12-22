@@ -1,6 +1,7 @@
 package com.rcmiku.music.viewModel
 
 import android.content.Context
+import android.widget.Toast
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,6 +10,7 @@ import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.LibraryRefreshBus
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.ncmapi.api.account.AccountApi
+import com.rcmiku.ncmapi.api.account.PlayManipulateType
 import com.rcmiku.ncmapi.api.playlist.PlaylistApi
 import com.rcmiku.ncmapi.api.recommend.RecommendApi
 import com.rcmiku.ncmapi.model.PlaylistDetailResponse
@@ -46,20 +48,18 @@ fun isLikedMusicPlaylist(
 class PlaylistScreenViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     @ApplicationContext private val context: Context
-) :
-    ViewModel() {
+) : ViewModel() {
     private val playlistId = savedStateHandle.get<Long>("playlistId")
     private val limit = savedStateHandle.get<Int>("limit")
     private val noCache = savedStateHandle.get<Boolean>("noCache") ?: false
-    private val _playlistDetail =
-        MutableStateFlow<PlaylistDetailResponse?>(null)
-    val playlistDetail: StateFlow<PlaylistDetailResponse?> =
-        _playlistDetail.asStateFlow()
+    private val _playlistDetail = MutableStateFlow<PlaylistDetailResponse?>(null)
+    val playlistDetail: StateFlow<PlaylistDetailResponse?> = _playlistDetail.asStateFlow()
 
-    private val _playlistInfo =
-        MutableStateFlow<PlaylistInfoResponse?>(null)
-    val playlistInfo: StateFlow<PlaylistInfoResponse?> =
-        _playlistInfo.asStateFlow()
+    private val _playlistInfo = MutableStateFlow<PlaylistInfoResponse?>(null)
+    val playlistInfo: StateFlow<PlaylistInfoResponse?> = _playlistInfo.asStateFlow()
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
     val isNoCacheLiked: Boolean get() = noCache
 
@@ -76,29 +76,37 @@ class PlaylistScreenViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            if (noCache)
+            if (noCache) {
                 fetchWithObserver()
-            else
-                playlistId?.let {
-                    limit?.let {
-                        _playlistDetail.value = PlaylistApi.playlistDetail(
-                            id = playlistId,
-                            limit = limit,
-                        ).getOrNull()
-                    }
-                    fetchPlaylistInfo()
-                }
+            } else {
+                refresh()
+            }
+        }
+    }
+
+    fun refresh() {
+        val pid = playlistId ?: return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            if (noCache) {
+                _playlistDetail.value = PlaylistApi.playlistV6Detail(id = pid).getOrNull()
+            } else {
+                _playlistDetail.value = PlaylistApi.playlistDetail(
+                    id = pid,
+                    limit = limit ?: 1000
+                ).getOrNull()
+                _playlistInfo.value = PlaylistApi.playlistInfo(pid).getOrNull()
+            }
+            _isRefreshing.value = false
         }
     }
 
     private fun fetchWithObserver() {
         viewModelScope.launch {
             context.favoriteSongIdsDatastore.data.distinctUntilChanged().collectLatest {
-                playlistId?.let {
+                playlistId?.let { pid ->
                     AccountApi.favoriteSongLikeChange().onSuccess {
-                        _playlistDetail.value = PlaylistApi.playlistV6Detail(
-                            id = playlistId,
-                        ).getOrNull()
+                        _playlistDetail.value = PlaylistApi.playlistV6Detail(id = pid).getOrNull()
                     }
                 }
             }
@@ -115,13 +123,48 @@ class PlaylistScreenViewModel @Inject constructor(
 
     fun playlistSub(isSub: Boolean) {
         viewModelScope.launch {
-            playlistId?.let {
-                PlaylistApi.playlistSub(id = it, isSub = isSub).onSuccess {
-                    fetchPlaylistInfo()
-                    LibraryRefreshBus.notifyChanged()
-                }
+            playlistId?.let { id ->
+                PlaylistApi.playlistSub(id = id, isSub = isSub)
+                    .onSuccess {
+                        fetchPlaylistInfo()
+                        LibraryRefreshBus.notifyChanged()
+                        Toast.makeText(
+                            context,
+                            if (isSub) "已收藏歌单" else "已取消收藏歌单",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(
+                            context,
+                            err.message ?: if (isSub) "收藏歌单失败" else "取消收藏失败",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
             }
         }
+    }
+
+    suspend fun removeTracks(songIds: List<Long>): Result<Unit> {
+        val pid = playlistId ?: return Result.failure(IllegalArgumentException("歌单 ID 无效"))
+        return AccountApi.playlistManipulate(
+            playlistId = pid,
+            songIds = songIds,
+            manipulateType = PlayManipulateType.DEL
+        ).map { Unit }.onSuccess {
+            LibraryRefreshBus.notifyChanged()
+            refresh()
+        }
+    }
+
+    suspend fun deletePlaylist(currentUserId: Long): Result<Unit> {
+        val pid = playlistId ?: return Result.failure(IllegalArgumentException("歌单 ID 无效"))
+        if (checkIsLikedPlaylist(currentUserId)) {
+            return Result.failure(IllegalStateException("「我喜欢的音乐」不支持删除"))
+        }
+        return AccountApi.playlistDelete(playlistId = pid, isLikedPlaylist = false)
+            .map { Unit }
+            .onSuccess { LibraryRefreshBus.notifyChanged() }
     }
 
     suspend fun loadIntelligenceSongs(seedSongId: Long?): Result<List<Song>> = runCatching {
@@ -141,5 +184,4 @@ class PlaylistScreenViewModel @Inject constructor(
         ).getOrThrow()
         DislikedTrackFilter.filterSongs(list, blocked, blockedArtists).ifEmpty { listOf(seed) }
     }
-
 }

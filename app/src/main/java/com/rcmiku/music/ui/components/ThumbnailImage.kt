@@ -7,7 +7,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.rcmiku.music.constants.GridThumbnailHeight
 import com.rcmiku.music.constants.ListThumbnailSize
 import com.rcmiku.music.constants.PlaylistThumbnailSize
@@ -16,9 +19,18 @@ import com.rcmiku.music.utils.CoverImageSize
 import com.rcmiku.music.utils.toCoverImageUrl
 
 @Composable
+fun rememberCrossfadeImageRequest(data: Any?, durationMs: Int = 180): ImageRequest {
+    val context = LocalContext.current
+    return ImageRequest.Builder(context)
+        .data(data)
+        .crossfade(durationMs)
+        .build()
+}
+
+@Composable
 fun ListThumbnailImage(url: Any?, modifier: Modifier = Modifier) =
     AsyncImage(
-        model = url.toCoverImageUrl(CoverImageSize.LIST),
+        model = rememberCrossfadeImageRequest(url.toCoverImageUrl(CoverImageSize.LIST)),
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = modifier
@@ -29,7 +41,7 @@ fun ListThumbnailImage(url: Any?, modifier: Modifier = Modifier) =
 @Composable
 fun GridThumbnailImage(url: Any?, modifier: Modifier = Modifier) =
     AsyncImage(
-        model = url.toCoverImageUrl(CoverImageSize.GRID),
+        model = rememberCrossfadeImageRequest(url.toCoverImageUrl(CoverImageSize.GRID)),
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = modifier
@@ -40,7 +52,7 @@ fun GridThumbnailImage(url: Any?, modifier: Modifier = Modifier) =
 @Composable
 fun PlaylistThumbnailImage(url: Any?, modifier: Modifier = Modifier) =
     AsyncImage(
-        model = url.toCoverImageUrl(CoverImageSize.DETAIL),
+        model = rememberCrossfadeImageRequest(url.toCoverImageUrl(CoverImageSize.DETAIL)),
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = modifier
@@ -51,7 +63,7 @@ fun PlaylistThumbnailImage(url: Any?, modifier: Modifier = Modifier) =
 @Composable
 fun RadioThumbnailImage(url: Any?, modifier: Modifier = Modifier) =
     AsyncImage(
-        model = url.toCoverImageUrl(CoverImageSize.DETAIL),
+        model = rememberCrossfadeImageRequest(url.toCoverImageUrl(CoverImageSize.DETAIL)),
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = modifier
