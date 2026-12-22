@@ -202,6 +202,12 @@ object DislikedTrackRepository {
         }
     }
 
+    suspend fun replaceTracks(context: Context, tracks: List<DislikedTrack>) {
+        context.dataStore.edit { prefs ->
+            prefs[dislikedTracksKey] = json.encodeToString(tracks.distinctBy { it.songId })
+        }
+    }
+
     suspend fun dislikeSong(
         context: Context,
         song: Song,
@@ -279,6 +285,12 @@ object DislikedTrackRepository {
     suspend fun clearArtists(context: Context) {
         context.dataStore.edit { prefs ->
             prefs[dislikedArtistsKey] = "[]"
+        }
+    }
+
+    suspend fun replaceArtists(context: Context, artists: List<DislikedArtist>) {
+        context.dataStore.edit { prefs ->
+            prefs[dislikedArtistsKey] = json.encodeToString(artists.distinctBy { it.artistId })
         }
     }
 

@@ -12,6 +12,7 @@ sealed class Screen(val route: String) {
     data object Login : Screen("login")
     data object Search : Screen("search")
     data object LocalMusic : Screen("localMusic")
+    data object PodcastLibrary : Screen("podcastLibrary")
     data object Recognize : Screen("recognize")
     data object Appearance : Screen("appearance")
     data object WallpaperCrop : Screen("wallpaperCrop")

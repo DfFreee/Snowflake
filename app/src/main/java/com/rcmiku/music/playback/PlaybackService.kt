@@ -30,6 +30,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
@@ -58,16 +59,20 @@ import com.rcmiku.music.R
 import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.constants.alwaysSkipPreviousKey
 import com.rcmiku.music.constants.audioQualityKey
+import com.rcmiku.music.constants.autoSkipNextOnErrorKey
 import com.rcmiku.music.constants.use40DpIconKey
 import com.rcmiku.music.constants.userIdKye
+import com.rcmiku.music.data.BiliSourceOverride
+import com.rcmiku.music.data.CustomAudioSourceStore
 import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.LibraryRefreshBus
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.removeSongAndAdvance
-import com.rcmiku.music.extensions.updateMediaItemUri
+import com.rcmiku.music.extensions.resolveSmartPlaybackUri
 import com.rcmiku.music.island.DynamicIslandOverlayController
 import com.rcmiku.music.local.LocalMediaId
+import com.rcmiku.music.network.NetworkConnectivityMonitor
 import com.rcmiku.music.utils.FavoriteSongIdsUtil
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.music.utils.enumPreference
@@ -95,7 +100,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 @UnstableApi
 class PlaybackService : MediaSessionService() {
@@ -111,6 +118,10 @@ class PlaybackService : MediaSessionService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var noisyReceiverRegistered = false
     private val alwaysSkipPrevious = AtomicBoolean(true)
+    private val autoSkipNextOnError by preference(this, autoSkipNextOnErrorKey, false)
+    private val customSourcesRef = AtomicReference<Map<Long, BiliSourceOverride>>(emptyMap())
+    private val trackMetaCache = ConcurrentHashMap<String, Triple<String, String, Long>>()
+    private var consecutiveFailures = 0
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -222,26 +233,46 @@ class PlaybackService : MediaSessionService() {
                     DefaultHttpDataSource.Factory()
                         .setAllowCrossProtocolRedirects(true)
                 ) { dataSpec ->
-                    runBlocking {
-                        dataSpec.withUri(
-                            updateMediaItemUri(
-                                dataSpec.uri.path.orEmpty(),
-                                dataSpec.uri.query,
-                                audioQuality
-                            )
-                                ?: throw PlaybackException(
-                                    null,
-                                    null,
-                                    PlaybackException.ERROR_CODE_REMOTE_ERROR
-                                )
+                    val rawPath = dataSpec.uri.path.orEmpty()
+                    val songIdStr = rawPath.trimStart('/').substringBefore('?')
+                    val cachedMeta = trackMetaCache[songIdStr]
+                    val resolvedUri = runBlocking {
+                        resolveSmartPlaybackUri(
+                            context = applicationContext,
+                            path = rawPath,
+                            query = dataSpec.uri.query,
+                            preferredLevel = audioQuality,
+                            songTitle = cachedMeta?.first.orEmpty(),
+                            artistName = cachedMeta?.second.orEmpty(),
+                            durationMs = cachedMeta?.third ?: 0L,
+                            onUsedBiliFallback = {
+                                DislikeFeedbackBus.showMessage("已通过 B 站公开音频兜底播放")
+                            }
                         )
+                    } ?: throw PlaybackException(
+                        null,
+                        null,
+                        PlaybackException.ERROR_CODE_REMOTE_ERROR
+                    )
+                    val resolvedStr = resolvedUri.toString()
+                    if (PlaybackQualityFallbackPolicy.isBilibiliCdnUrl(resolvedStr)) {
+                        dataSpec.withUri(resolvedUri).withRequestHeaders(
+                            mapOf(
+                                "Referer" to BiliAudioFallbackClient.REFERER,
+                                "User-Agent" to BiliAudioFallbackClient.DESKTOP_USER_AGENT
+                            )
+                        )
+                    } else {
+                        dataSpec.withUri(resolvedUri)
                     }
                 }
                 val cacheDataSourceFactory = CacheDataSource.Factory()
                     .setCache(AudioCache.get(this@PlaybackService))
                     .setUpstreamDataSourceFactory(resolvingDataSourceFactory)
                     .setCacheKeyFactory { dataSpec ->
-                        "${dataSpec.key ?: dataSpec.uri}#${audioQuality.value}#unblock-v2"
+                        val songId = dataSpec.uri.path.orEmpty().trimStart('/').substringBefore('?').toLongOrNull()
+                        val overrideTag = songId?.let { customSourcesRef.get()[it]?.bvid } ?: "ncm"
+                        "${dataSpec.key ?: dataSpec.uri}#${audioQuality.value}#$overrideTag#v3"
                     }
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 val localDataSourceFactory = DefaultDataSource.Factory(this@PlaybackService)
@@ -321,6 +352,7 @@ class PlaybackService : MediaSessionService() {
             .setCustomLayout(ImmutableList.of(favoriteButton, dislikeButton)).build()
         observeIconPreference()
         observeAlwaysSkipPrevious()
+        observeCustomAudioSources()
         observeFavoriteSongIds()
         observeScrobble(player)
         registerOutputDisconnectGuards()
@@ -457,12 +489,37 @@ class PlaybackService : MediaSessionService() {
                         "message=${error.message?.take(240)} cause=${error.cause?.javaClass?.simpleName}:" +
                         "${error.cause?.message?.take(180)}"
                 )
+                val isOnline = NetworkConnectivityMonitor.isOnline.value
+                val isHttpCause = error.cause is HttpDataSource.HttpDataSourceException
+                if (OfflinePauseGuard.shouldPauseOfflineInsteadOfSkipping(
+                        isOnline = isOnline,
+                        errorCode = error.errorCode,
+                        isHttpDataSourceCause = isHttpCause
+                    )
+                ) {
+                    // Strictly pause & preserve position; NEVER auto-skip or jump to local music.
+                    player.pause()
+                    DislikeFeedbackBus.showMessage("网络已断开，已播完缓存内容并暂停")
+                    return
+                }
+
+                consecutiveFailures += 1
+                if (PlaybackQualityFallbackPolicy.shouldTripCircuitBreaker(consecutiveFailures)) {
+                    player.pause()
+                    consecutiveFailures = 0
+                    DislikeFeedbackBus.showMessage("连续 3 首歌曲播放失败，已暂停以防无限跳过")
+                    return
+                }
+
                 val notice = if (UNBLOCK_BASE_URL.isBlank()) {
-                    "该歌曲受版权或 VIP 限制暂无法播放，可尝试切换其他版本或在设置中配置解锁服务器"
+                    "该歌曲受版权或 VIP 限制暂无法播放，可尝试切换 B 站音源或在设置开启兜底"
                 } else {
-                    "该版本暂无法播放，请尝试切换其他版本"
+                    "该版本暂无法播放，请尝试切换音源或版本"
                 }
                 DislikeFeedbackBus.showMessage(notice)
+                if (autoSkipNextOnError && player.hasNextMediaItem()) {
+                    player.seekToNextMediaItem()
+                }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -470,6 +527,7 @@ class PlaybackService : MediaSessionService() {
                     "media transition mediaId=${mediaItem?.mediaId} reason=$reason " +
                         "state=${player.playbackState} isPlaying=${player.isPlaying}"
                 )
+                cacheTrackMeta(mediaItem)
                 resetScrobble(player)
                 updateCustomLayout()
                 if (player.isPlaying) startScrobbleTicker(player)
@@ -477,6 +535,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    cacheTrackMeta(player.currentMediaItem)
                     startScrobbleTicker(player)
                 } else {
                     stopScrobbleTicker()
@@ -488,11 +547,27 @@ class PlaybackService : MediaSessionService() {
                     "playback state mediaId=${player.currentMediaItem?.mediaId} " +
                         "state=$playbackState isPlaying=${player.isPlaying}"
                 )
+                if (playbackState == Player.STATE_READY) {
+                    consecutiveFailures = 0
+                    cacheTrackMeta(player.currentMediaItem)
+                }
                 if (playbackState == Player.STATE_ENDED) {
                     stopScrobbleTicker()
                 }
             }
         })
+    }
+
+    private fun cacheTrackMeta(mediaItem: MediaItem?) {
+        mediaItem ?: return
+        val key = mediaItem.mediaId.trimStart('/').substringBefore('?')
+        val meta = mediaItem.mediaMetadata
+        val title = meta.title?.toString().orEmpty()
+        val artist = meta.artist?.toString().orEmpty()
+        val durationMs = meta.extras?.getLong(MediaSessionConstants.EXTRA_DURATION_MS) ?: 0L
+        if (key.isNotBlank() && title.isNotBlank()) {
+            trackMetaCache[key] = Triple(title, artist, durationMs)
+        }
     }
 
     private fun resetScrobble(player: Player) {
@@ -638,6 +713,15 @@ class PlaybackService : MediaSessionService() {
                 .distinctUntilChanged()
                 .collect { enabled ->
                     alwaysSkipPrevious.set(enabled)
+                }
+        }
+    }
+
+    private fun observeCustomAudioSources() {
+        scope.launch {
+            CustomAudioSourceStore.observeAll(applicationContext)
+                .collect { map ->
+                    customSourcesRef.set(map)
                 }
         }
     }

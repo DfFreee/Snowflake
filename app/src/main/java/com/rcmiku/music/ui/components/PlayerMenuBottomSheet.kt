@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Share
@@ -18,23 +19,30 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
 import com.rcmiku.music.ui.icons.Album
 import com.rcmiku.music.ui.icons.Artist
+import com.rcmiku.music.ui.icons.Cloud
 import com.rcmiku.music.ui.icons.SongListAdd
 import com.rcmiku.music.ui.icons.Timelapse
 import com.rcmiku.music.ui.icons.Timer
@@ -59,6 +67,11 @@ fun PlayerMenuBottomSheet(
     val context = LocalContext.current
     var cancelSleepTimer by rememberSaveable { mutableStateOf(false) }
     var openSongListBottomSheet by rememberSaveable { mutableStateOf(false) }
+    var openSourcePicker by rememberSaveable { mutableStateOf(false) }
+    val controller = LocalPlayerController.current.controller
+    var playbackSpeed by remember(openBottomSheet) {
+        mutableFloatStateOf(controller?.playbackParameters?.speed ?: 1.0f)
+    }
     val scope = rememberCoroutineScope()
 
     val hideThen: (() -> Unit) -> Unit = { action ->
@@ -185,6 +198,89 @@ fun PlayerMenuBottomSheet(
                         shape = RoundedCornerShape(8.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
                     ) {
+                        androidx.compose.foundation.layout.Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "播放倍速",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                speeds.forEach { speed ->
+                                    val selected = kotlin.math.abs(playbackSpeed - speed) < 0.01f
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerLowest
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                playbackSpeed = speed
+                                                controller?.setPlaybackSpeed(speed)
+                                            }
+                                    ) {
+                                        Text(
+                                            text = "${if (speed == 1.0f) "1.0" else if (speed == 2.0f) "2.0" else speed}×",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onPrimary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            modifier = Modifier.padding(vertical = 7.dp),
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (currentSong != null) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(8.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(64.dp)
+                                    .clickable { hideThen { openSourcePicker = true } },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Cloud,
+                                    contentDescription = null,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                                Text(
+                                    text = "切换音源（B 站候选）",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Card(
+                        shape = RoundedCornerShape(8.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -286,4 +382,12 @@ fun PlayerMenuBottomSheet(
         onDismiss = { openSongListBottomSheet = false },
         openBottomSheet = openSongListBottomSheet
     )
+
+    currentSong?.let { song ->
+        AudioSourcePickerBottomSheet(
+            song = song,
+            openBottomSheet = openSourcePicker,
+            onDismiss = { openSourcePicker = false }
+        )
+    }
 }

@@ -50,6 +50,22 @@ object PlayerApi {
         return if (officialResult.hasPlayableUrl()) officialResult else tryUnblockUrl(realId)
     }
 
+    suspend fun songPlayUrlOfficialOnly(songId: String, songLevel: SongLevel = SongLevel.STANDARD): Result<SongUrlResponse> {
+        val realId = parseSongId(songId).id
+        return apiGet<SongUrlResponse>(
+            "/song/url/v1",
+            mapOf("id" to realId, "level" to songLevel.value)
+        )
+    }
+
+    suspend fun songPlayUrlUnblockOnly(songId: String): Result<SongUrlResponse> {
+        val realId = parseSongId(songId).id
+        return tryUnblockUrl(realId)
+    }
+
+    fun isPlayableFullResponse(response: SongUrlResponse?): Boolean =
+        response?.data?.any { it.hasFullPlayableUrl() } == true
+
     private data class ParsedSongId(
         val id: String,
         val fee: Int = 0,

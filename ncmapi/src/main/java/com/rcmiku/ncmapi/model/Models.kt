@@ -340,10 +340,56 @@ data class RadioInfoData(
     @SerialName("programCount") val programCount: Int = 0,
     @SerialName("subCount") val subCount: Long = 0,
     @SerialName("playCount") val playCount: Double = 0.0,
-    val desc: String? = null
+    val desc: String? = null,
+    val subed: Boolean = false
 ) {
     val picUrl: String get() = coverUrl
 }
+
+@Serializable
+data class DjRadioItem(
+    val id: Long = 0,
+    val name: String = "",
+    @SerialName("picUrl") val rawPicUrl: String = "",
+    @SerialName("coverUrl") val coverUrl: String = "",
+    val dj: RadioDj? = null,
+    @SerialName("programCount") val programCount: Int = 0,
+    @SerialName("subCount") val subCount: Long = 0,
+    @SerialName("playCount") val playCount: Double = 0.0,
+    val desc: String? = null,
+    val category: String = "",
+    @SerialName("lastProgramName") val lastProgramName: String = "",
+    val subed: Boolean = false
+) {
+    val picUrl: String get() = coverUrl.ifBlank { rawPicUrl }
+}
+
+@Serializable
+data class DjSublistResponse(
+    val code: Int = 200,
+    val djRadios: List<DjRadioItem> = emptyList(),
+    val data: List<DjRadioItem> = emptyList(),
+    val count: Int = 0,
+    val hasMore: Boolean = false
+) {
+    val items: List<DjRadioItem> get() = djRadios.ifEmpty { data }
+}
+
+@Serializable
+data class UserCreatedRadiosResponse(
+    val code: Int = 200,
+    val djRadios: List<DjRadioItem> = emptyList(),
+    val data: List<DjRadioItem> = emptyList(),
+    val count: Int = 0
+) {
+    val items: List<DjRadioItem> get() = djRadios.ifEmpty { data }
+}
+
+@Serializable
+data class DjSubResponse(
+    val code: Int = 0,
+    val message: String? = null
+)
 
 @Serializable
 data class ProgramRadioResponse(

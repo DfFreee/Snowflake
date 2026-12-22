@@ -15,6 +15,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
@@ -38,14 +40,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -72,6 +78,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -84,9 +91,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.rcmiku.music.constants.MediaItemHeight
 import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.music.constants.lyricFontScaleKey
 import com.rcmiku.music.constants.showLyricRomajiKey
 import com.rcmiku.music.constants.showLyricTranslationKey
 import com.rcmiku.music.data.LibraryPlaylistRules
+import com.rcmiku.music.data.LyricOffsetStore
 import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
@@ -120,8 +129,14 @@ fun Lyric(
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val lyric by lyricViewModel.lyric.collectAsState()
+    val context = LocalContext.current
     var showTranslation by rememberPreference(showLyricTranslationKey, true)
     var showRomaji by rememberPreference(showLyricRomajiKey, false)
+    var lyricFontScale by rememberPreference(lyricFontScaleKey, 1.0f)
+    val lyricOffsets by remember { LyricOffsetStore.observeAll(context) }
+        .collectAsState(initial = emptyMap())
+    val lyricOffsetMs = currentMediaId?.let { lyricOffsets[it] } ?: 0L
+    var showTunePanel by remember { mutableStateOf(false) }
 
     val parsedLyrics = remember(lyric) {
         if (lyric == null) {
@@ -141,6 +156,7 @@ fun Lyric(
     var currentIndex by remember { mutableIntStateOf(0) }
     var autoScrollEnabled by remember { mutableStateOf(true) }
     var smoothPositionMs by remember(currentMediaId) { mutableLongStateOf(position) }
+    val effectiveLyricPositionMs = (smoothPositionMs + lyricOffsetMs).coerceAtLeast(0L)
 
     LaunchedEffect(playerState, isPlaying, currentMediaId) {
         val player = playerState?.player
@@ -298,22 +314,34 @@ fun Lyric(
                         )
                     }
 
-                    if (hasTranslation || hasRomaji) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (hasTranslation) {
-                                FilterChip(
-                                    selected = showTranslation,
-                                    onClick = { showTranslation = !showTranslation },
-                                    label = { Text(stringResource(R.string.lyric_translation)) }
-                                )
-                            }
-                            if (hasRomaji) {
-                                FilterChip(
-                                    selected = showRomaji,
-                                    onClick = { showRomaji = !showRomaji },
-                                    label = { Text(stringResource(R.string.lyric_romaji)) }
-                                )
-                            }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (hasTranslation) {
+                            FilterChip(
+                                selected = showTranslation,
+                                onClick = { showTranslation = !showTranslation },
+                                label = { Text(stringResource(R.string.lyric_translation)) }
+                            )
+                        }
+                        if (hasRomaji) {
+                            FilterChip(
+                                selected = showRomaji,
+                                onClick = { showRomaji = !showRomaji },
+                                label = { Text(stringResource(R.string.lyric_romaji)) }
+                            )
+                        }
+                        IconButton(onClick = { showTunePanel = !showTunePanel }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "歌词调整",
+                                tint = if (showTunePanel) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
                         }
                     }
                 }
@@ -323,7 +351,7 @@ fun Lyric(
                         is ParsedLyrics.Karaoke -> {
                             val activeIndex = YrcParser.findActiveKaraokeLineIndex(
                                 parsedLyrics.lines,
-                                smoothPositionMs
+                                effectiveLyricPositionMs
                             )
                             LaunchedEffect(activeIndex, autoScrollEnabled) {
                                 currentIndex = activeIndex
@@ -357,7 +385,8 @@ fun Lyric(
                                     KaraokeLyricLineItem(
                                         line = line,
                                         isCurrent = index == currentIndex,
-                                        positionMs = smoothPositionMs,
+                                        positionMs = effectiveLyricPositionMs,
+                                        fontScale = lyricFontScale.coerceIn(0.8f, 1.4f),
                                         showTranslation = showTranslation,
                                         showRomaji = showRomaji,
                                         onClick = {
@@ -374,7 +403,7 @@ fun Lyric(
                         is ParsedLyrics.PlainLrc -> {
                             val activeIndex = YrcParser.findActivePlainLineIndex(
                                 parsedLyrics.lines,
-                                smoothPositionMs
+                                effectiveLyricPositionMs
                             )
                             LaunchedEffect(activeIndex, autoScrollEnabled) {
                                 currentIndex = activeIndex
@@ -409,6 +438,7 @@ fun Lyric(
                                         line = line,
                                         nextLineTime = parsedLyrics.lines.getOrNull(index + 1)?.time,
                                         isCurrent = index == currentIndex,
+                                        fontScale = lyricFontScale.coerceIn(0.8f, 1.4f),
                                         showTranslation = showTranslation,
                                         showRomaji = showRomaji,
                                         onClick = {
@@ -438,7 +468,7 @@ fun Lyric(
 
                     // Return-to-current-line pill shown while browsing lyrics manually
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = !autoScrollEnabled && parsedLyrics !is ParsedLyrics.Empty,
+                        visible = !autoScrollEnabled && parsedLyrics !is ParsedLyrics.Empty && !showTunePanel,
                         enter = fadeIn(tween(180)),
                         exit = fadeOut(tween(150)),
                         modifier = Modifier
@@ -463,6 +493,102 @@ fun Lyric(
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
                             )
+                        }
+                    }
+
+                    // Compact solid lyric adjustment bar (font scale + per-track +/-0.5s offset)
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showTunePanel,
+                        enter = slideInVertically(tween(200)) { it / 2 } + fadeIn(tween(180)),
+                        exit = slideOutVertically(tween(160)) { it / 2 } + fadeOut(tween(140)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 76.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = solidPillColor,
+                            tonalElevation = 2.dp,
+                            shadowElevation = 8.dp,
+                            border = solidPillBorder,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "歌词字号",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                    Text(
+                                        text = "${String.format("%.1f", lyricFontScale.coerceIn(0.8f, 1.4f))}×",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Slider(
+                                    value = lyricFontScale.coerceIn(0.8f, 1.4f),
+                                    onValueChange = { lyricFontScale = it.coerceIn(0.8f, 1.4f) },
+                                    valueRange = 0.8f..1.4f
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val formattedOffset = String.format("%+.1fs", lyricOffsetMs / 1000f)
+                                    Text(
+                                        text = "时间校准：$formattedOffset",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        TextButton(
+                                            enabled = !currentMediaId.isNullOrBlank(),
+                                            onClick = {
+                                                val id = currentMediaId ?: return@TextButton
+                                                coroutineScope.launch {
+                                                    LyricOffsetStore.setOffset(
+                                                        context,
+                                                        id,
+                                                        lyricOffsetMs - LyricOffsetStore.STEP_MS
+                                                    )
+                                                }
+                                            }
+                                        ) { Text("-0.5s") }
+                                        TextButton(
+                                            enabled = !currentMediaId.isNullOrBlank() && lyricOffsetMs != 0L,
+                                            onClick = {
+                                                val id = currentMediaId ?: return@TextButton
+                                                coroutineScope.launch {
+                                                    LyricOffsetStore.setOffset(context, id, 0L)
+                                                }
+                                            }
+                                        ) { Text("重置") }
+                                        TextButton(
+                                            enabled = !currentMediaId.isNullOrBlank(),
+                                            onClick = {
+                                                val id = currentMediaId ?: return@TextButton
+                                                coroutineScope.launch {
+                                                    LyricOffsetStore.setOffset(
+                                                        context,
+                                                        id,
+                                                        lyricOffsetMs + LyricOffsetStore.STEP_MS
+                                                    )
+                                                }
+                                            }
+                                        ) { Text("+0.5s") }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -523,6 +649,7 @@ private fun KaraokeLyricLineItem(
     line: YrcLine,
     isCurrent: Boolean,
     positionMs: Long,
+    fontScale: Float,
     showTranslation: Boolean,
     showRomaji: Boolean,
     onClick: () -> Unit
@@ -557,7 +684,7 @@ private fun KaraokeLyricLineItem(
         if (showRomaji && !line.romaji.isNullOrBlank()) {
             Text(
                 text = line.romaji,
-                fontSize = 13.sp,
+                fontSize = (13f * fontScale).sp,
                 color = if (isCurrent) activeColor.copy(alpha = 0.85f) else inactiveColor,
                 lineHeight = 1.25.em
             )
@@ -589,7 +716,7 @@ private fun KaraokeLyricLineItem(
                         text = word.text,
                         style = TextStyle(
                             brush = brush,
-                            fontSize = 24.sp,
+                            fontSize = (24f * fontScale).sp,
                             fontWeight = FontWeight.Bold,
                             lineHeight = 1.28.em
                         )
@@ -601,7 +728,7 @@ private fun KaraokeLyricLineItem(
                 text = line.fullText,
                 color = inactiveColor,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 22.sp,
+                fontSize = (22f * fontScale).sp,
                 lineHeight = 1.25.em
             )
         }
@@ -609,7 +736,7 @@ private fun KaraokeLyricLineItem(
         if (showTranslation && !line.translation.isNullOrBlank()) {
             Text(
                 text = line.translation,
-                fontSize = 15.sp,
+                fontSize = (15f * fontScale).sp,
                 color = if (isCurrent) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f) else inactiveColor,
                 lineHeight = 1.25.em
             )
@@ -622,6 +749,7 @@ private fun PlainLyricLineItem(
     line: LrcLineEx,
     nextLineTime: Long?,
     isCurrent: Boolean,
+    fontScale: Float,
     showTranslation: Boolean,
     showRomaji: Boolean,
     onClick: () -> Unit
@@ -668,7 +796,7 @@ private fun PlainLyricLineItem(
         if (showRomaji && !line.romaji.isNullOrBlank()) {
             Text(
                 text = line.romaji,
-                fontSize = 13.sp,
+                fontSize = (13f * fontScale).sp,
                 color = if (isCurrent) textColor.copy(alpha = 0.85f) else textColor
             )
         }
@@ -676,13 +804,13 @@ private fun PlainLyricLineItem(
             text = line.text,
             color = textColor,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 23.sp,
+            fontSize = (23f * fontScale).sp,
             lineHeight = 1.25.em
         )
         if (showTranslation && !line.translation.isNullOrBlank()) {
             Text(
                 text = line.translation,
-                fontSize = 15.sp,
+                fontSize = (15f * fontScale).sp,
                 color = if (isCurrent) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f) else textColor
             )
         }

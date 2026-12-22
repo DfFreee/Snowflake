@@ -272,7 +272,31 @@ private fun route(path: String, p: Map<String, Any>): Route {
         "/artist/top/song" -> weapi("/api/artist/top/song", mapOf("id" to required("id")))
         "/cloudsearch" -> eapi("/api/cloudsearch/pc", mapOf("s" to required("keywords"), "type" to (p["type"] ?: 1), "limit" to (p["limit"] ?: 30), "offset" to (p["offset"] ?: 0), "total" to true))
         "/dj/detail" -> weapi("/api/djradio/v2/get", mapOf("id" to required("rid")))
-        "/dj/program" -> weapi("/api/dj/program/byradio", mapOf("radioId" to required("rid"), "limit" to (p["limit"] ?: 30), "offset" to (p["offset"] ?: 0), "asc" to false))
+        "/dj/program" -> weapi(
+            "/api/dj/program/byradio",
+            mapOf(
+                "radioId" to required("rid"),
+                "limit" to (p["limit"] ?: 30),
+                "offset" to (p["offset"] ?: 0),
+                "asc" to (p["asc"]?.toString()?.toBooleanStrictOrNull() ?: false)
+            )
+        )
+        "/dj/sublist" -> weapi(
+            "/api/djradio/get/subed",
+            mapOf(
+                "limit" to (p["limit"] ?: 100),
+                "offset" to (p["offset"] ?: 0),
+                "total" to true
+            )
+        )
+        "/dj/sub" -> weapi(
+            "/api/djradio/${if (p["t"].toString() == "1") "sub" else "unsub"}",
+            mapOf("id" to required("rid"))
+        )
+        "/user/audio" -> weapi(
+            "/api/djradio/get/byuser",
+            mapOf("userId" to required("uid"))
+        )
         "/likelist" -> eapi("/api/song/like/get", p.filterKeys { it == "uid" })
         "/register/anonimous" -> weapi(
             uri = "/api/register/anonimous",

@@ -12,6 +12,8 @@ import coil3.request.CachePolicy
 import coil3.request.crossfade
 import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.constants.unblockBaseUrlKey
+import com.rcmiku.music.diagnostics.CrashLogStore
+import com.rcmiku.music.network.NetworkConnectivityMonitor
 import com.rcmiku.music.playback.PlayerController
 import com.rcmiku.music.utils.SongListUtil
 import com.rcmiku.music.utils.UserAgentUtil
@@ -41,6 +43,8 @@ class JetMeloApp : Application(), SingletonImageLoader.Factory {
     @androidx.annotation.OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        CrashLogStore.install(this)
+        NetworkConnectivityMonitor.init(this)
         PlayerController.init(this)
         FileProvider.init(cacheDir.resolve("ncm"))
         SongListUtil.init(filesDir.resolve("playlist"))

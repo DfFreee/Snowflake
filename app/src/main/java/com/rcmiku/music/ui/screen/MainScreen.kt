@@ -6,6 +6,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -63,6 +65,7 @@ import com.rcmiku.music.appearance.WallpaperRepository
 import com.rcmiku.music.constants.EmphasizedAccelerateEasing
 import com.rcmiku.music.constants.EmphasizedDecelerateEasing
 import com.rcmiku.music.constants.MiniPlayerHeight
+import com.rcmiku.music.constants.autoCheckUpdateKey
 import com.rcmiku.music.constants.currentPlayMediaIdKey
 import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.constants.userIdKye
@@ -71,10 +74,14 @@ import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.island.DynamicIslandOverlayController
 import com.rcmiku.music.island.InAppIslandBus
 import com.rcmiku.music.island.InAppIslandEvent
+import com.rcmiku.music.network.NetworkConnectivityMonitor
 import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.recognize.RecognizeCaptureHub
+import com.rcmiku.music.ui.components.AppUpdateDialog
 import com.rcmiku.music.ui.components.InAppDynamicIsland
 import com.rcmiku.music.ui.components.tabs
+import com.rcmiku.music.update.AppUpdateManager
+import com.rcmiku.music.update.AvailableUpdate
 import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.compose.ui.graphics.ImageBitmap
@@ -125,6 +132,17 @@ fun MainScreen() {
         .collectAsState(initial = AppearanceSettings())
     val recognizeState by RecognizeCaptureHub.state.collectAsState()
     val isIntelligenceMode by IntelligenceModeState.active.collectAsState()
+    val isOnline by NetworkConnectivityMonitor.isOnline.collectAsState()
+    val autoCheckUpdate by rememberPreference(autoCheckUpdateKey, true)
+    var pendingUpdate by remember { mutableStateOf<AvailableUpdate?>(null) }
+
+    LaunchedEffect(autoCheckUpdate) {
+        if (!autoCheckUpdate) return@LaunchedEffect
+        delay(2_500L)
+        if (!NetworkConnectivityMonitor.isOnline.value) return@LaunchedEffect
+        AppUpdateManager.checkForUpdate(context, silent = true)
+            .getOrNull()?.let { pendingUpdate = it }
+    }
     val hazeState = remember { HazeState() }
     val chromeHazeState = remember { HazeState() }
     val rootBackdropBounds = remember { PreblurredBackdropBounds() }
@@ -490,6 +508,45 @@ fun MainScreen() {
                     }
                 )
 
+                // Subtle non-intrusive offline indicator (never forces switching to local music)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !isOnline && !showPlayer && !isOnCropScreen,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 6.dp, start = 16.dp, end = 16.dp)
+                        .zIndex(9f)
+                ) {
+                    androidx.compose.material3.Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                        shadowElevation = 4.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            androidx.compose.material3.Text(
+                                text = "当前处于离线状态",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            androidx.compose.material3.Text(
+                                text = "查看本地音乐",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                modifier = Modifier.clickable {
+                                    navController.navigate(Screen.LocalMusic.route)
+                                }
+                            )
+                        }
+                    }
+                }
+
                 // Always mount in-app capsule for dislike undo / intelligence feedback,
                 // suppressing duplicate track-change & recognize pills when global island is active.
                 if (!isOnCropScreen) {
@@ -502,6 +559,13 @@ fun MainScreen() {
                             scope.launch { DislikedTrackRepository.remove(context, songId) }
                         },
                         modifier = Modifier.zIndex(10f)
+                    )
+                }
+
+                pendingUpdate?.let { update ->
+                    AppUpdateDialog(
+                        update = update,
+                        onDismiss = { pendingUpdate = null }
                     )
                 }
             }

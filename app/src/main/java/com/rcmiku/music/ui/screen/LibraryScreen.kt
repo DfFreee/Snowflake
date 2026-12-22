@@ -343,23 +343,32 @@ fun LibraryScreen(
                     }
 
                     item(key = "quick_tiles") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CompactLibraryTile(
+                                    title = stringResource(R.string.local_music),
+                                    subtitle = "本地音频与混播",
+                                    icon = LibraryMusic,
+                                    onClick = { navController.navigate(Screen.LocalMusic.route) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                CompactLibraryTile(
+                                    title = "屏蔽管理",
+                                    subtitle = "歌曲与歌手黑名单",
+                                    icon = HeartBroken,
+                                    onClick = { navController.navigate(Screen.DislikedTracks.route) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                             CompactLibraryTile(
-                                title = stringResource(R.string.local_music),
-                                subtitle = "本地音频与混播",
+                                title = "我的播客",
+                                subtitle = "已订阅与我创建的播客电台",
                                 icon = LibraryMusic,
-                                onClick = { navController.navigate(Screen.LocalMusic.route) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            CompactLibraryTile(
-                                title = "屏蔽管理",
-                                subtitle = "歌曲与歌手黑名单",
-                                icon = HeartBroken,
-                                onClick = { navController.navigate(Screen.DislikedTracks.route) },
-                                modifier = Modifier.weight(1f)
+                                onClick = { navController.navigate(Screen.PodcastLibrary.route) },
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }

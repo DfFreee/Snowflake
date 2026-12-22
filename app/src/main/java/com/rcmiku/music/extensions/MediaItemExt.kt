@@ -1,17 +1,25 @@
 package com.rcmiku.music.extensions
 
+import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.music.constants.biliAudioFallbackKey
+import com.rcmiku.music.data.CustomAudioSourceStore
 import com.rcmiku.music.local.LocalAudioTrack
 import com.rcmiku.music.local.LocalMediaId
+import com.rcmiku.music.playback.BiliAudioFallbackClient
+import com.rcmiku.music.playback.PlaybackQualityFallbackPolicy
 import com.rcmiku.music.utils.CoverImageSize
+import com.rcmiku.music.utils.dataStore
 import com.rcmiku.music.utils.toCoverImageUrl
+import com.rcmiku.ncmapi.api.UNBLOCK_BASE_URL
 import com.rcmiku.ncmapi.api.player.PlayerApi
 import com.rcmiku.ncmapi.api.player.SongLevel
+import kotlinx.coroutines.flow.first
 import com.rcmiku.ncmapi.model.CloudSong
 import com.rcmiku.ncmapi.model.Radio
 import com.rcmiku.ncmapi.model.Song
@@ -138,4 +146,68 @@ suspend fun updateMediaItemUri(path: String, query: String?, songLevel: SongLeve
     val songId = if (query != null) "$path?$query" else path
     return PlayerApi.songPlayUrlV1(songId, songLevel = songLevel)
         .getOrNull()?.data?.firstOrNull()?.url?.toUri()
+}
+
+/**
+ * Full V1.3.0 smart resolution chain:
+ * 1) Manual Bilibili override for this songId (CustomAudioSourceStore)
+ * 2) Netease official URL walking down quality ladder (HIRES -> LOSSLESS -> EXHIGH -> HIGHER -> STANDARD)
+ * 3) Optional self-hosted UNBLOCK_BASE_URL (only when user explicitly configured it)
+ * 4) Optional public Bilibili DASH audio-only fallback (when biliAudioFallbackKey is enabled)
+ */
+suspend fun resolveSmartPlaybackUri(
+    context: Context,
+    path: String,
+    query: String?,
+    preferredLevel: SongLevel,
+    songTitle: String,
+    artistName: String,
+    durationMs: Long,
+    onUsedBiliFallback: () -> Unit = {}
+): Uri? {
+    val songIdRaw = if (query != null) "$path?$query" else path
+    val numericId = path.trimStart('/').substringBefore('?').toLongOrNull()
+
+    // 1) Manual Bilibili source override
+    if (numericId != null) {
+        val override = CustomAudioSourceStore.getOverride(context, numericId)
+        if (override != null) {
+            val overriddenUrl = BiliAudioFallbackClient.resolveAudioUrlByBvid(override.bvid).getOrNull()
+            if (!overriddenUrl.isNullOrBlank()) {
+                return overriddenUrl.toUri()
+            }
+        }
+    }
+
+    // 2) Netease quality degradation ladder (skips 30s trial segments automatically)
+    for (level in PlaybackQualityFallbackPolicy.qualityLadder(preferredLevel)) {
+        val resp = PlayerApi.songPlayUrlOfficialOnly(songIdRaw, songLevel = level).getOrNull()
+        if (PlayerApi.isPlayableFullResponse(resp)) {
+            val url = resp?.data?.firstOrNull { !it.url.isNullOrBlank() }?.url
+            if (!url.isNullOrBlank()) return url.toUri()
+        }
+    }
+
+    // 3) User-configured unblock server (strictly skipped when blank)
+    if (UNBLOCK_BASE_URL.isNotBlank()) {
+        val unblocked = PlayerApi.songPlayUrlUnblockOnly(songIdRaw).getOrNull()
+        val url = unblocked?.data?.firstOrNull { !it.url.isNullOrBlank() }?.url
+        if (!url.isNullOrBlank()) return url.toUri()
+    }
+
+    // 4) Optional public Bilibili DASH audio-only fallback
+    val biliEnabled = context.dataStore.data.first()[biliAudioFallbackKey] ?: false
+    if (biliEnabled && songTitle.isNotBlank()) {
+        val biliUrl = BiliAudioFallbackClient.resolveBestAudio(
+            songTitle = songTitle,
+            artistName = artistName,
+            targetDurationSec = (durationMs / 1000L).toInt().coerceAtLeast(0)
+        ).getOrNull()?.second
+        if (!biliUrl.isNullOrBlank()) {
+            onUsedBiliFallback()
+            return biliUrl.toUri()
+        }
+    }
+
+    return null
 }

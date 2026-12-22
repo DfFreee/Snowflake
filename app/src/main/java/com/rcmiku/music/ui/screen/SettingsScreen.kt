@@ -1,8 +1,12 @@
 package com.rcmiku.music.ui.screen
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -27,6 +31,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -73,25 +80,36 @@ import com.rcmiku.music.constants.SettingItemSubCorner
 import com.rcmiku.music.constants.alwaysSkipPreviousKey
 import com.rcmiku.music.constants.audioCacheMaxSizeKey
 import com.rcmiku.music.constants.audioQualityKey
+import com.rcmiku.music.constants.autoCheckUpdateKey
 import com.rcmiku.music.constants.autoSkipNextOnErrorKey
+import com.rcmiku.music.constants.biliAudioFallbackKey
 import com.rcmiku.music.constants.dynamicThemeColorKey
+import com.rcmiku.music.constants.githubMirrorPrefixKey
 import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.constants.themeSeedColorKey
 import com.rcmiku.music.constants.unblockBaseUrlKey
 import com.rcmiku.music.constants.use40DpIconKey
 import com.rcmiku.music.data.DislikedTrackRepository
+import com.rcmiku.music.data.SettingsBackupManager
+import com.rcmiku.music.diagnostics.CrashLogStore
 import com.rcmiku.music.island.DynamicIslandOverlayController
 import com.rcmiku.music.playback.AudioCache
+import com.rcmiku.music.ui.components.AppUpdateDialog
 import com.rcmiku.music.ui.components.CacheManagementDialog
 import com.rcmiku.music.ui.components.Dialog
 import com.rcmiku.music.ui.components.SongQualityDialog
 import com.rcmiku.music.ui.components.ThemeSeedDialog
 import com.rcmiku.music.ui.components.UrlEditDialog
 import com.rcmiku.music.ui.components.formatCacheSize
+import com.rcmiku.music.update.AppUpdateManager
+import com.rcmiku.music.update.AvailableUpdate
 import com.rcmiku.music.ui.glass.snowflakeGlass
 import com.rcmiku.music.ui.icons.AudioLines
+import com.rcmiku.music.ui.icons.Cloud
 import com.rcmiku.music.ui.icons.Dns
+import com.rcmiku.music.ui.icons.Github
 import com.rcmiku.music.ui.icons.GraphicEq
+import com.rcmiku.music.ui.icons.LibraryAdd
 import com.rcmiku.music.ui.icons.Login
 import com.rcmiku.music.ui.icons.Logout
 import com.rcmiku.music.ui.icons.PlayPause
@@ -121,6 +139,9 @@ fun SettingsScreen(navController: NavHostController) {
     var themeSeed by rememberEnumPreference(themeSeedColorKey, defaultValue = AppThemeSeed.PURPLE)
     var autoSkipNextOnError by rememberPreference(autoSkipNextOnErrorKey, false)
     var alwaysSkipPrevious by rememberPreference(alwaysSkipPreviousKey, true)
+    var biliAudioFallback by rememberPreference(biliAudioFallbackKey, false)
+    var autoCheckUpdate by rememberPreference(autoCheckUpdateKey, true)
+    var githubMirrorPrefix by rememberPreference(githubMirrorPrefixKey, "")
     var ncmCookie by rememberPreference(ncmCookieKey, "")
     var unblockBaseUrl by rememberPreference(unblockBaseUrlKey, "")
     var audioCacheMaxSize by rememberPreference(
@@ -149,9 +170,78 @@ fun SettingsScreen(navController: NavHostController) {
     var showQualityDialog by remember { mutableStateOf(false) }
     var showThemeSeedDialog by remember { mutableStateOf(false) }
     var showUnblockUrlDialog by remember { mutableStateOf(false) }
+    var showMirrorPrefixDialog by remember { mutableStateOf(false) }
     var showCacheDialog by remember { mutableStateOf(false) }
     var showLicenseDialog by remember { mutableStateOf(false) }
+    var showCrashLogDialog by remember { mutableStateOf(false) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<AvailableUpdate?>(null) }
+    var crashLogSnapshot by remember { mutableStateOf<String?>(null) }
     var logout by rememberSaveable { mutableStateOf(false) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            runCatching {
+                val jsonText = SettingsBackupManager.exportToJson(context)
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(jsonText.toByteArray(Charsets.UTF_8))
+                    } ?: error("无法写入所选文件")
+                }
+            }.onSuccess {
+                Toast.makeText(context, "配置备份已导出（不含账号 Cookie 与私密地址）", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(context, "导出失败：${err.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            runCatching {
+                val raw = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    } ?: error("无法读取所选文件")
+                }
+                SettingsBackupManager.restoreFromJson(context, raw).getOrThrow()
+            }.onSuccess { summary ->
+                Toast.makeText(
+                    context,
+                    "已恢复：屏蔽歌 ${summary.dislikedTracksCount} / 歌手 ${summary.dislikedArtistsCount} / 偏移 ${summary.lyricOffsetsCount} / 换源 ${summary.customSourcesCount}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }.onFailure { err ->
+                Toast.makeText(context, "导入失败：${err.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val exportCrashLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        val text = crashLogSnapshot ?: return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(text.toByteArray(Charsets.UTF_8))
+                    } ?: error("无法写入文件")
+                }
+            }.onSuccess {
+                Toast.makeText(context, "崩溃日志已导出", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(context, "导出失败：${err.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     val dislikedTracks by remember { DislikedTrackRepository.observeTracks(context) }
         .collectAsState(initial = emptyList())
     val dislikedArtists by remember { DislikedTrackRepository.observeArtists(context) }
@@ -275,10 +365,90 @@ fun SettingsScreen(navController: NavHostController) {
             onClick = { alwaysSkipPrevious = !alwaysSkipPrevious }
         ),
         SettingItemData(
+            title = "B 站公开音频流兜底",
+            subtitle = "网易云无版权或仅 30 秒试听时，自动匹配 B 站公开音频流播放",
+            imageVector = Cloud,
+            trailingContent = {
+                Switch(
+                    checked = biliAudioFallback,
+                    onCheckedChange = { biliAudioFallback = it }
+                )
+                Spacer(Modifier.width(12.dp))
+            },
+            onClick = { biliAudioFallback = !biliAudioFallback }
+        ),
+        SettingItemData(
             title = stringResource(R.string.unblock_server),
             subtitle = unblockBaseUrl.ifBlank { "未配置（留空不启用）" },
             imageVector = Dns,
             onClick = { showUnblockUrlDialog = true }
+        ),
+        SettingItemData(
+            title = "导出配置备份",
+            subtitle = "JSON 导出屏蔽列表、外观与播放偏好（不含账号 Cookie）",
+            imageVector = Icons.Outlined.Share,
+            onClick = { exportBackupLauncher.launch("snowflake-backup.json") }
+        ),
+        SettingItemData(
+            title = "导入配置恢复",
+            subtitle = "从本地 JSON 备份文件恢复偏好与屏蔽列表",
+            imageVector = LibraryAdd,
+            onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain")) }
+        ),
+        SettingItemData(
+            title = "检查更新",
+            subtitle = if (isCheckingUpdate) {
+                "正在检查 GitHub Releases..."
+            } else {
+                "当前版本 v${AppUpdateManager.currentVersionName(context)}"
+            },
+            imageVector = Github,
+            onClick = {
+                if (isCheckingUpdate) return@SettingItemData
+                isCheckingUpdate = true
+                coroutineScope.launch {
+                    AppUpdateManager.checkForUpdate(context, silent = false)
+                        .onSuccess { update ->
+                            if (update != null) {
+                                availableUpdate = update
+                            } else {
+                                Toast.makeText(context, "当前已是最新版本", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .onFailure { err ->
+                            Toast.makeText(context, err.message ?: "检查更新失败", Toast.LENGTH_SHORT).show()
+                        }
+                    isCheckingUpdate = false
+                }
+            }
+        ),
+        SettingItemData(
+            title = "启动时静默检查更新",
+            subtitle = "每日最多自动检查 1 次新版本",
+            imageVector = Icons.Outlined.Refresh,
+            trailingContent = {
+                Switch(
+                    checked = autoCheckUpdate,
+                    onCheckedChange = { autoCheckUpdate = it }
+                )
+                Spacer(Modifier.width(12.dp))
+            },
+            onClick = { autoCheckUpdate = !autoCheckUpdate }
+        ),
+        SettingItemData(
+            title = "GitHub 下载加速前缀（可选）",
+            subtitle = githubMirrorPrefix.ifBlank { "留空直连 GitHub" },
+            imageVector = Dns,
+            onClick = { showMirrorPrefixDialog = true }
+        ),
+        SettingItemData(
+            title = "诊断与崩溃日志",
+            subtitle = "查看、复制或导出最近一次崩溃堆栈",
+            imageVector = Icons.Outlined.Info,
+            onClick = {
+                crashLogSnapshot = CrashLogStore.readLastCrash(context)
+                showCrashLogDialog = true
+            }
         )
     )
 
@@ -477,7 +647,7 @@ fun SettingsScreen(navController: NavHostController) {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Snowflake v1.2.8",
+                        text = "Snowflake v1.3.0",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                         modifier = Modifier
@@ -501,7 +671,7 @@ fun SettingsScreen(navController: NavHostController) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Snowflake v1.2.8 遵循 GNU General Public License v3.0 (GPLv3)。",
+                        text = "Snowflake v1.3.0 遵循 GNU General Public License v3.0 (GPLv3)。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
@@ -592,6 +762,84 @@ fun SettingsScreen(navController: NavHostController) {
             placeholder = "可选：填写自建第三方匹配音源地址，留空则不启用",
             onDismiss = { showUnblockUrlDialog = false },
             onConfirm = { unblockBaseUrl = it }
+        )
+    }
+
+    if (showMirrorPrefixDialog) {
+        UrlEditDialog(
+            title = "GitHub 下载加速前缀（可选）",
+            currentUrl = githubMirrorPrefix,
+            defaultUrl = "",
+            placeholder = "可选：如 https://your-mirror.example/，留空直连 GitHub",
+            onDismiss = { showMirrorPrefixDialog = false },
+            onConfirm = { githubMirrorPrefix = it.trim() }
+        )
+    }
+
+    availableUpdate?.let { update ->
+        AppUpdateDialog(
+            update = update,
+            onDismiss = { availableUpdate = null }
+        )
+    }
+
+    if (showCrashLogDialog) {
+        AlertDialog(
+            onDismissRequest = { showCrashLogDialog = false },
+            title = { Text("诊断与崩溃日志") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val logText = crashLogSnapshot
+                    if (logText.isNullOrBlank()) {
+                        Text(
+                            text = "运行良好，暂无崩溃记录",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    } else {
+                        Text(
+                            text = logText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                val logText = crashLogSnapshot
+                if (!logText.isNullOrBlank()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Snowflake Crash Log", logText))
+                                Toast.makeText(context, "已复制崩溃日志", Toast.LENGTH_SHORT).show()
+                            }
+                        ) { Text("复制") }
+                        TextButton(
+                            onClick = { exportCrashLauncher.launch("snowflake-crash.txt") }
+                        ) { Text("导出文件") }
+                    }
+                } else {
+                    TextButton(onClick = { showCrashLogDialog = false }) { Text("关闭") }
+                }
+            },
+            dismissButton = {
+                if (!crashLogSnapshot.isNullOrBlank()) {
+                    TextButton(
+                        onClick = {
+                            CrashLogStore.clearLastCrash(context)
+                            crashLogSnapshot = null
+                            Toast.makeText(context, "已清除崩溃日志", Toast.LENGTH_SHORT).show()
+                        }
+                    ) { Text("清除") }
+                }
+            }
         )
     }
 }
