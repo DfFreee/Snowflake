@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -55,6 +56,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.rcmiku.music.MainActivity
 import com.rcmiku.music.R
 import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.music.constants.alwaysSkipPreviousKey
 import com.rcmiku.music.constants.audioQualityKey
 import com.rcmiku.music.constants.use40DpIconKey
 import com.rcmiku.music.constants.userIdKye
@@ -93,6 +95,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicBoolean
 
 @UnstableApi
 class PlaybackService : MediaSessionService() {
@@ -107,6 +110,7 @@ class PlaybackService : MediaSessionService() {
     private var audioManager: AudioManager? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var noisyReceiverRegistered = false
+    private val alwaysSkipPrevious = AtomicBoolean(true)
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -290,7 +294,22 @@ class PlaybackService : MediaSessionService() {
                 .setAudioOffloadPreferences(audioOffloadPreferences)
                 .build()
         player.repeatMode = REPEAT_MODE_ALL
-        mediaSession = MediaSession.Builder(this, player)
+        val sessionPlayer = object : ForwardingPlayer(player) {
+            override fun seekToPrevious() {
+                when (
+                    PreviousTrackActionPolicy.resolveAction(
+                        alwaysSkipPrevious = alwaysSkipPrevious.get(),
+                        hasPreviousMediaItem = hasPreviousMediaItem(),
+                        currentPositionMs = currentPosition,
+                        restartThresholdMs = maxSeekToPreviousPosition
+                    )
+                ) {
+                    PreviousTrackAction.SKIP_TO_PREVIOUS_ITEM -> seekToPreviousMediaItem()
+                    PreviousTrackAction.RESTART_CURRENT_ITEM -> seekTo(0L)
+                }
+            }
+        }
+        mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(
                 PendingIntent.getActivity(
                     this,
@@ -301,12 +320,13 @@ class PlaybackService : MediaSessionService() {
             ).setCallback(MediaSessionCallback())
             .setCustomLayout(ImmutableList.of(favoriteButton, dislikeButton)).build()
         observeIconPreference()
+        observeAlwaysSkipPrevious()
         observeFavoriteSongIds()
         observeScrobble(player)
         registerOutputDisconnectGuards()
         DynamicIslandOverlayController.bindPlaybackHost(
             service = this,
-            player = player,
+            player = sessionPlayer,
             actions = object : DynamicIslandOverlayController.PlaybackHostActions {
                 override fun toggleLike(songId: Long, currentlyLiked: Boolean) {
                     this@PlaybackService.toggleLike(!currentlyLiked, songId)
@@ -321,7 +341,7 @@ class PlaybackService : MediaSessionService() {
                             isIntelligenceOrFm = isIntel
                         )
                     }
-                    player.removeSongAndAdvance(mediaId)
+                    sessionPlayer.removeSongAndAdvance(mediaId)
                     updateCustomLayout()
                 }
             }
@@ -607,6 +627,17 @@ class PlaybackService : MediaSessionService() {
             applicationContext.dataStore.data.debounce(1000)
                 .map { it[use40DpIconKey] ?: false }.distinctUntilChanged().collect {
                     updateCustomLayout()
+                }
+        }
+    }
+
+    private fun observeAlwaysSkipPrevious() {
+        scope.launch {
+            applicationContext.dataStore.data
+                .map { it[alwaysSkipPreviousKey] ?: true }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    alwaysSkipPrevious.set(enabled)
                 }
         }
     }

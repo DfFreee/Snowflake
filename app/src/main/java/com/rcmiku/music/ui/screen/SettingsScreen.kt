@@ -70,6 +70,7 @@ import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.constants.SettingItemCorner
 import com.rcmiku.music.constants.SettingItemHeight
 import com.rcmiku.music.constants.SettingItemSubCorner
+import com.rcmiku.music.constants.alwaysSkipPreviousKey
 import com.rcmiku.music.constants.audioCacheMaxSizeKey
 import com.rcmiku.music.constants.audioQualityKey
 import com.rcmiku.music.constants.autoSkipNextOnErrorKey
@@ -95,6 +96,7 @@ import com.rcmiku.music.ui.icons.Login
 import com.rcmiku.music.ui.icons.Logout
 import com.rcmiku.music.ui.icons.PlayPause
 import com.rcmiku.music.ui.icons.SkipNext
+import com.rcmiku.music.ui.icons.SkipPreviousFill
 import com.rcmiku.music.ui.icons.HeartBroken
 import com.rcmiku.music.ui.navigation.Screen
 import com.rcmiku.music.ui.theme.AppThemeSeed
@@ -118,6 +120,7 @@ fun SettingsScreen(navController: NavHostController) {
     var useDynamicThemeColor by rememberPreference(dynamicThemeColorKey, false)
     var themeSeed by rememberEnumPreference(themeSeedColorKey, defaultValue = AppThemeSeed.PURPLE)
     var autoSkipNextOnError by rememberPreference(autoSkipNextOnErrorKey, false)
+    var alwaysSkipPrevious by rememberPreference(alwaysSkipPreviousKey, true)
     var ncmCookie by rememberPreference(ncmCookieKey, "")
     var unblockBaseUrl by rememberPreference(unblockBaseUrlKey, "")
     var audioCacheMaxSize by rememberPreference(
@@ -257,6 +260,19 @@ fun SettingsScreen(navController: NavHostController) {
                 Spacer(Modifier.width(12.dp))
             },
             onClick = { autoSkipNextOnError = !autoSkipNextOnError }
+        ),
+        SettingItemData(
+            title = "切上一首直接换曲",
+            subtitle = "关闭时，播放超过 3 秒按上一首将从头重播当前歌曲",
+            imageVector = SkipPreviousFill,
+            trailingContent = {
+                Switch(
+                    checked = alwaysSkipPrevious,
+                    onCheckedChange = { alwaysSkipPrevious = it }
+                )
+                Spacer(Modifier.width(12.dp))
+            },
+            onClick = { alwaysSkipPrevious = !alwaysSkipPrevious }
         ),
         SettingItemData(
             title = stringResource(R.string.unblock_server),
@@ -461,7 +477,7 @@ fun SettingsScreen(navController: NavHostController) {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Snowflake v1.2.7",
+                        text = "Snowflake v1.2.8",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                         modifier = Modifier
@@ -485,7 +501,7 @@ fun SettingsScreen(navController: NavHostController) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Snowflake v1.2.7 遵循 GNU General Public License v3.0 (GPLv3)。",
+                        text = "Snowflake v1.2.8 遵循 GNU General Public License v3.0 (GPLv3)。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(

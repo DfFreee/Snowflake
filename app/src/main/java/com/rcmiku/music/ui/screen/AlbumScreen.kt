@@ -47,7 +47,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import com.rcmiku.music.ui.components.SnowflakePullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -182,7 +182,7 @@ fun AlbumScreen(
                 }
             }
         ) { padding ->
-            PullToRefreshBox(
+            SnowflakePullToRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = { albumScreenViewModel.refresh() },
                 modifier = Modifier
