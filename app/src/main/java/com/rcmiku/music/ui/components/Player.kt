@@ -91,7 +91,8 @@ import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
-import com.rcmiku.music.appearance.BackdropMode
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
 import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.favoriteSongIdsDatastore
@@ -100,8 +101,7 @@ import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
-import com.rcmiku.music.ui.glass.SnowflakeBackdropLayer
-import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
+import com.rcmiku.music.ui.glass.PlayerFrostedBackdrop
 import com.rcmiku.music.ui.icons.Album
 import com.rcmiku.music.ui.icons.Artist
 import com.rcmiku.music.ui.icons.AudioLines
@@ -244,12 +244,14 @@ fun Player(
         color = Color.Transparent,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
+            val isDark = isSystemInDarkTheme()
             val accent = LocalArtworkAccentColor.current
-            SnowflakeBackdropLayer(
-                settings = LocalAppearanceSettings.current.copy(
-                    backdropMode = BackdropMode.ALBUM_FLOW
-                ),
-                hazeState = null,
+            val subtleChromeBorder = BorderStroke(
+                width = 1.dp,
+                color = if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.85f)
+            )
+            PlayerFrostedBackdrop(
+                settings = LocalAppearanceSettings.current,
                 accentColor = accent,
                 artworkUri = mediaMetadata.artworkUri?.toString(),
                 modifier = Modifier.fillMaxSize()
@@ -268,21 +270,31 @@ fun Player(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(onClick = onBackPressed) {
-                        Icon(
-                            imageVector = ChevronDown,
-                            contentDescription = "收起播放器",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f),
+                        border = subtleChromeBorder,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        IconButton(onClick = onBackPressed) {
+                            Icon(
+                                imageVector = ChevronDown,
+                                contentDescription = "收起播放器",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
 
                     if (isIntelligenceMode) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.primaryContainer
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
+                            border = subtleChromeBorder,
+                            shadowElevation = 2.dp
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -295,7 +307,7 @@ fun Player(
                                 Text(
                                     text = stringResource(R.string.intelligence_mode),
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -303,17 +315,20 @@ fun Player(
                     } else if (isLocalTrack) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.secondaryContainer
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
+                            border = subtleChromeBorder,
+                            shadowElevation = 2.dp
                         ) {
                             Text(
                                 text = stringResource(R.string.local_track_tag),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                             )
                         }
                     }
-                    Spacer(Modifier.size(48.dp))
+                    Spacer(Modifier.size(40.dp))
                 }
 
                 // Album artwork with horizontal swipe-to-skip & smooth crossfade on track change
@@ -373,9 +388,21 @@ fun Player(
                     }
                 }
 
-                SnowflakeGlassSurface(
+                val controlPodColor = if (isDark) {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLowest
+                }
+                val controlPodBorder = BorderStroke(
+                    width = 1.dp,
+                    color = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.85f)
+                )
+                Surface(
                     shape = RoundedCornerShape(28.dp),
-                    opacityOverride = 0.28f,
+                    color = controlPodColor,
+                    tonalElevation = 2.dp,
+                    shadowElevation = 8.dp,
+                    border = controlPodBorder,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 6.dp)
@@ -477,10 +504,12 @@ fun Player(
                                                         style = MaterialTheme.typography.bodyMedium,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
-                                                    SnowflakeGlassSurface(
+                                                    Surface(
                                                         shape = RoundedCornerShape(14.dp),
+                                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                                         modifier = Modifier
                                                             .fillMaxWidth()
+                                                            .clip(RoundedCornerShape(14.dp))
                                                             .clickable {
                                                                 showDislikeChoiceDialog = false
                                                                 dislikeAction()
@@ -493,10 +522,12 @@ fun Player(
                                                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
                                                         )
                                                     }
-                                                    SnowflakeGlassSurface(
+                                                    Surface(
                                                         shape = RoundedCornerShape(14.dp),
+                                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                                         modifier = Modifier
                                                             .fillMaxWidth()
+                                                            .clip(RoundedCornerShape(14.dp))
                                                             .clickable {
                                                                 showDislikeChoiceDialog = false
                                                                 val targetMediaId = mediaId ?: currentSong?.id?.toString()

@@ -62,7 +62,8 @@ import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
-import com.rcmiku.music.appearance.BackdropMode
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
 import com.rcmiku.music.constants.MediaItemHeight
 import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.data.LibraryPlaylistRules
@@ -72,8 +73,7 @@ import com.rcmiku.music.extensions.removeSong
 import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
-import com.rcmiku.music.ui.glass.SnowflakeBackdropLayer
-import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
+import com.rcmiku.music.ui.glass.PlayerFrostedBackdrop
 import com.rcmiku.music.ui.icons.DragHandle
 import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.Repeat
@@ -121,13 +121,21 @@ fun PlayerQueue(
         modifier = Modifier.fillMaxHeight(),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            SnowflakeBackdropLayer(
-                settings = LocalAppearanceSettings.current.copy(
-                    backdropMode = BackdropMode.ALBUM_FLOW
-                ),
-                hazeState = null,
+            val isDark = isSystemInDarkTheme()
+            val headerColor = if (isDark) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLowest
+            }
+            val headerBorder = BorderStroke(
+                width = 1.dp,
+                color = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.85f)
+            )
+            PlayerFrostedBackdrop(
+                settings = LocalAppearanceSettings.current,
                 accentColor = LocalArtworkAccentColor.current,
                 artworkUri = mediaMetadata.artworkUri?.toString(),
+                isLyricSurface = true,
                 modifier = Modifier.fillMaxSize()
             )
             Column(
@@ -136,9 +144,12 @@ fun PlayerQueue(
                     .statusBarsPadding()
                     .padding(top = 12.dp)
             ) {
-                SnowflakeGlassSurface(
+                Surface(
                     shape = RoundedCornerShape(22.dp),
-                    opacityOverride = 0.34f,
+                    color = headerColor,
+                    tonalElevation = 2.dp,
+                    shadowElevation = 6.dp,
+                    border = headerBorder,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp)

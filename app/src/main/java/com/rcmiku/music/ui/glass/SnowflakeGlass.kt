@@ -17,6 +17,8 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -37,11 +39,13 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.appearance.BackdropMode
 import com.rcmiku.music.appearance.GlassBackdropCropMath
 import com.rcmiku.music.appearance.GlassRenderMode
 import com.rcmiku.music.appearance.GlassStyle
+import com.rcmiku.music.appearance.PlayerBackdropPolicy
 import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.appearance.WallpaperRepository
 import dev.chrisbanes.haze.ExperimentalHazeApi
@@ -445,6 +449,195 @@ fun SnowflakeBackdropLayer(
             }
         }
     }
+}
+
+/**
+ * Full-screen frosted glass atmosphere backdrop for Player, Lyric, and Queue (Scheme A).
+ * Respects global AppearanceSettings.backdropMode so there is zero visual mismatch with the
+ * solid control pod, while keeping edges soft and text contrast high in both light & dark themes.
+ */
+@Composable
+fun PlayerFrostedBackdrop(
+    settings: AppearanceSettings,
+    accentColor: Color,
+    artworkUri: String?,
+    modifier: Modifier = Modifier,
+    isLyricSurface: Boolean = false
+) {
+    val context = LocalContext.current
+    val isDark = isSystemInDarkTheme()
+
+    val glassBlurFile = remember(settings.customWallpaperVersion, settings.customGlassBlurVersion) {
+        WallpaperRepository.glassBlurredFile(context)
+    }
+    val wallpaperBlurFile = remember(settings.customWallpaperVersion, settings.customWallpaperBlurVersion) {
+        WallpaperRepository.wallpaperBlurredFile(context)
+    }
+    val hasGlassBlur = glassBlurFile.isFile
+    val hasWallpaperBlur = wallpaperBlurFile.isFile
+
+    val spec = remember(
+        settings.backdropMode,
+        settings.hasCustomWallpaper,
+        settings.glassBlurDp,
+        settings.wallpaperBlurDp,
+        artworkUri,
+        hasGlassBlur,
+        hasWallpaperBlur,
+        isDark,
+        isLyricSurface
+    ) {
+        PlayerBackdropPolicy.resolve(
+            settings = settings,
+            artworkUri = artworkUri,
+            hasGlassBlurFile = hasGlassBlur,
+            hasWallpaperBlurFile = hasWallpaperBlur,
+            isDark = isDark,
+            isLyricSurface = isLyricSurface,
+            apiLevel = Build.VERSION.SDK_INT
+        )
+    }
+
+    val veilBase = if (isDark) Color(0xFF0A101C) else Color(0xFFF3F7FD)
+    val tintAccent = accentColor.copy(alpha = if (isDark) 0.14f else 0.10f)
+
+    Box(modifier = modifier.fillMaxSize()) {
+        when (spec.source) {
+            PlayerBackdropPolicy.BackdropSource.SOLID_M3 -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .drawWithCache {
+                            val glow = Brush.radialGradient(
+                                colors = listOf(tintAccent, Color.Transparent),
+                                center = Offset(size.width * 0.5f, size.height * 0.28f),
+                                radius = size.maxDimension * 0.65f
+                            )
+                            onDrawBehind { drawRect(brush = glow) }
+                        }
+                )
+            }
+
+            PlayerBackdropPolicy.BackdropSource.CUSTOM_WALLPAPER_FROSTED -> {
+                val tier = PlayerBackdropPolicy.pickCustomWallpaperCacheTier(hasGlassBlur, hasWallpaperBlur)
+                val targetFile = when (tier) {
+                    PlayerBackdropPolicy.CustomWallpaperCacheTier.GLASS_BLURRED -> glassBlurFile
+                    PlayerBackdropPolicy.CustomWallpaperCacheTier.WALLPAPER_BLURRED -> wallpaperBlurFile
+                    PlayerBackdropPolicy.CustomWallpaperCacheTier.CRISP -> WallpaperRepository.wallpaperFile(context)
+                }
+                if (targetFile.isFile) {
+                    val cacheKey = when (tier) {
+                        PlayerBackdropPolicy.CustomWallpaperCacheTier.GLASS_BLURRED ->
+                            "player_bg_gb_${settings.customGlassBlurVersion}"
+                        PlayerBackdropPolicy.CustomWallpaperCacheTier.WALLPAPER_BLURRED ->
+                            "player_bg_wb_${settings.customWallpaperBlurVersion}"
+                        PlayerBackdropPolicy.CustomWallpaperCacheTier.CRISP ->
+                            "player_bg_raw_${settings.customWallpaperVersion}"
+                    }
+                    val imgMod = Modifier
+                        .fillMaxSize()
+                        .let { m ->
+                            if (spec.useHardwareBlur) {
+                                m.blur(spec.extraBlurDp.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                            } else m
+                        }
+                        .graphicsLayer {
+                            scaleX = settings.wallpaperScale
+                            scaleY = settings.wallpaperScale
+                            translationX = settings.wallpaperOffsetX * size.width * 0.25f
+                            translationY = settings.wallpaperOffsetY * size.height * 0.25f
+                        }
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(targetFile)
+                            .memoryCacheKey(cacheKey)
+                            .diskCacheKey(cacheKey)
+                            .crossfade(220)
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = imgMod
+                    )
+                    FrostAtmosphereVeil(
+                        veilBase = veilBase,
+                        veilAlpha = spec.frostVeilAlpha,
+                        tintAccent = tintAccent,
+                        isDark = isDark
+                    )
+                } else {
+                    AlbumFlowBackdrop(accentColor = accentColor, isDark = isDark)
+                }
+            }
+
+            PlayerBackdropPolicy.BackdropSource.ARTWORK_BLURRED -> {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(artworkUri)
+                        .crossfade(280)
+                        .build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(spec.extraBlurDp.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                        .graphicsLayer {
+                            scaleX = 1.12f
+                            scaleY = 1.12f
+                        }
+                )
+                FrostAtmosphereVeil(
+                    veilBase = veilBase,
+                    veilAlpha = spec.frostVeilAlpha,
+                    tintAccent = tintAccent,
+                    isDark = isDark
+                )
+            }
+
+            PlayerBackdropPolicy.BackdropSource.ALBUM_FLOW_FALLBACK -> {
+                AlbumFlowBackdrop(accentColor = accentColor, isDark = isDark)
+                if (spec.frostVeilAlpha > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(veilBase.copy(alpha = spec.frostVeilAlpha))
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FrostAtmosphereVeil(
+    veilBase: Color,
+    veilAlpha: Float,
+    tintAccent: Color,
+    isDark: Boolean
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val topGlow = Brush.verticalGradient(
+                    colors = listOf(
+                        if (isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.28f),
+                        Color.Transparent,
+                        if (isDark) Color.Black.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.14f)
+                    )
+                )
+                val accentGlow = Brush.radialGradient(
+                    colors = listOf(tintAccent, Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 0.26f),
+                    radius = size.maxDimension * 0.65f
+                )
+                onDrawBehind {
+                    drawRect(color = veilBase.copy(alpha = veilAlpha))
+                    drawRect(brush = accentGlow)
+                    drawRect(brush = topGlow)
+                }
+            }
+    )
 }
 
 /**

@@ -80,7 +80,8 @@ import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
-import com.rcmiku.music.appearance.BackdropMode
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
 import com.rcmiku.music.constants.MediaItemHeight
 import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.constants.showLyricRomajiKey
@@ -89,8 +90,7 @@ import com.rcmiku.music.data.LibraryPlaylistRules
 import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
-import com.rcmiku.music.ui.glass.SnowflakeBackdropLayer
-import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
+import com.rcmiku.music.ui.glass.PlayerFrostedBackdrop
 import com.rcmiku.music.ui.icons.PauseFill
 import com.rcmiku.music.ui.icons.SkipNextFill
 import com.rcmiku.music.ui.icons.SkipPreviousFill
@@ -239,13 +239,21 @@ fun Lyric(
         modifier = Modifier.fillMaxHeight(),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            SnowflakeBackdropLayer(
-                settings = LocalAppearanceSettings.current.copy(
-                    backdropMode = BackdropMode.ALBUM_FLOW
-                ),
-                hazeState = null,
+            val isDark = isSystemInDarkTheme()
+            val solidPillColor = if (isDark) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLowest
+            }
+            val solidPillBorder = BorderStroke(
+                width = 1.dp,
+                color = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.85f)
+            )
+            PlayerFrostedBackdrop(
+                settings = LocalAppearanceSettings.current,
                 accentColor = LocalArtworkAccentColor.current,
                 artworkUri = mediaMetadata.artworkUri?.toString(),
+                isLyricSurface = true,
                 modifier = Modifier.fillMaxSize()
             )
             Column(
@@ -438,9 +446,12 @@ fun Lyric(
                             .navigationBarsPadding()
                             .padding(bottom = 78.dp)
                     ) {
-                        SnowflakeGlassSurface(
+                        Surface(
                             shape = CircleShape,
-                            opacityOverride = 0.66f,
+                            color = solidPillColor,
+                            tonalElevation = 2.dp,
+                            shadowElevation = 6.dp,
+                            border = solidPillBorder,
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .clickable(onClick = snapToCurrentLine)
@@ -455,10 +466,13 @@ fun Lyric(
                         }
                     }
 
-                    // Compact frosted-glass playback capsule at the bottom of the lyrics view
-                    SnowflakeGlassSurface(
+                    // Solid high-contrast playback capsule matching the Player control pod
+                    Surface(
                         shape = CircleShape,
-                        opacityOverride = 0.56f,
+                        color = solidPillColor,
+                        tonalElevation = 2.dp,
+                        shadowElevation = 6.dp,
+                        border = solidPillBorder,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
