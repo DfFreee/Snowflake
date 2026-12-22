@@ -33,7 +33,8 @@ data class AppearanceSettings(
     val backdropMode: BackdropMode = BackdropMode.ALBUM_FLOW,
     val glassStyle: GlassStyle = GlassStyle.LIQUID_GLASS,
     val glassRenderMode: GlassRenderMode = GlassRenderMode.SMOOTH_PREBLURRED,
-    val blurRadiusDp: Float = DEFAULT_BLUR_RADIUS_DP,
+    val wallpaperBlurDp: Float = DEFAULT_WALLPAPER_BLUR_DP,
+    val glassBlurDp: Float = DEFAULT_GLASS_BLUR_DP,
     val glassOpacity: Float = DEFAULT_GLASS_OPACITY,
     val manualScrimAlpha: Float = AUTO_SCRIM_SENTINEL,
     val wallpaperScale: Float = 1.0f,
@@ -42,7 +43,8 @@ data class AppearanceSettings(
     val followArtworkColor: Boolean = true,
     val hasCustomWallpaper: Boolean = false,
     val customWallpaperVersion: Long = 0L,
-    val customBlurVersion: Long = 0L,
+    val customWallpaperBlurVersion: Long = 0L,
+    val customGlassBlurVersion: Long = 0L,
     val wallpaperLuminance: Float = 0.25f,
     val wallpaperDominantArgb: Int = DEFAULT_DOMINANT_ARGB,
     // Transient global Dynamic Island config (legacy offset/width/pause prefs ignored safely)
@@ -52,7 +54,9 @@ data class AppearanceSettings(
     companion object {
         const val MIN_BLUR_DP = 0f
         const val MAX_BLUR_DP = 32f
-        const val DEFAULT_BLUR_RADIUS_DP = 14f
+        const val DEFAULT_WALLPAPER_BLUR_DP = 0f
+        const val DEFAULT_GLASS_BLUR_DP = 18f
+        const val MAX_REALTIME_HAZE_BLUR_DP = 28f
 
         const val MIN_GLASS_OPACITY = 0.08f
         const val MAX_GLASS_OPACITY = 0.65f
@@ -64,6 +68,33 @@ data class AppearanceSettings(
         const val AUTO_SCRIM_SENTINEL = -1f
         const val DEFAULT_DOMINANT_ARGB = 0xFF2D6CA2.toInt()
     }
+}
+
+/**
+ * Pure Kotlin migration and effective-radius rules for decoupled wallpaper/glass blur sliders.
+ */
+object BlurSettingsMigration {
+    data class ResolvedBlur(
+        val wallpaperBlurDp: Float,
+        val glassBlurDp: Float
+    )
+
+    fun resolve(
+        savedWallpaperBlur: Float?,
+        savedGlassBlur: Float?,
+        legacyBlurRadius: Float?
+    ): ResolvedBlur {
+        val wallpaper = WallpaperReadability.clampBlurDp(
+            savedWallpaperBlur ?: AppearanceSettings.DEFAULT_WALLPAPER_BLUR_DP
+        )
+        val glass = WallpaperReadability.clampBlurDp(
+            savedGlassBlur ?: legacyBlurRadius ?: AppearanceSettings.DEFAULT_GLASS_BLUR_DP
+        )
+        return ResolvedBlur(wallpaperBlurDp = wallpaper, glassBlurDp = glass)
+    }
+
+    fun effectiveGlassCacheBlurDp(wallpaperBlurDp: Float, glassBlurDp: Float): Float =
+        WallpaperReadability.clampBlurDp(maxOf(wallpaperBlurDp, glassBlurDp))
 }
 
 object GlobalIslandConfigRules {
@@ -232,7 +263,9 @@ object AppearanceRepository {
     private val backdropModeKey = stringPreferencesKey("appearance_backdrop_mode")
     private val glassStyleKey = stringPreferencesKey("appearance_glass_style")
     private val glassRenderModeKey = stringPreferencesKey("appearance_glass_render_mode")
-    private val blurRadiusKey = floatPreferencesKey("appearance_blur_radius_dp")
+    private val legacyBlurRadiusKey = floatPreferencesKey("appearance_blur_radius_dp")
+    private val wallpaperBlurKey = floatPreferencesKey("appearance_wallpaper_blur_dp")
+    private val glassBlurKey = floatPreferencesKey("appearance_glass_blur_dp")
     private val glassOpacityKey = floatPreferencesKey("appearance_glass_opacity")
     private val manualScrimKey = floatPreferencesKey("appearance_manual_scrim")
     private val wallpaperScaleKey = floatPreferencesKey("appearance_wallpaper_scale")
@@ -241,7 +274,9 @@ object AppearanceRepository {
     private val followArtworkKey = booleanPreferencesKey("appearance_follow_artwork_color")
     private val hasCustomWallpaperKey = booleanPreferencesKey("appearance_has_custom_wallpaper")
     private val customWallpaperVersionKey = longPreferencesKey("appearance_custom_wallpaper_version")
-    private val customBlurVersionKey = longPreferencesKey("appearance_custom_blur_version")
+    private val legacyCustomBlurVersionKey = longPreferencesKey("appearance_custom_blur_version")
+    private val customWallpaperBlurVersionKey = longPreferencesKey("appearance_custom_wallpaper_blur_version")
+    private val customGlassBlurVersionKey = longPreferencesKey("appearance_custom_glass_blur_version")
     private val wallpaperLuminanceKey = floatPreferencesKey("appearance_wallpaper_luminance")
     private val wallpaperDominantKey = intPreferencesKey("appearance_wallpaper_dominant_argb")
 
@@ -251,8 +286,13 @@ object AppearanceRepository {
     fun observe(context: Context): Flow<AppearanceSettings> =
         context.dataStore.data.map { prefs -> readFrom(prefs) }.distinctUntilChanged()
 
-    private fun readFrom(prefs: androidx.datastore.preferences.core.Preferences): AppearanceSettings =
-        AppearanceSettings(
+    private fun readFrom(prefs: androidx.datastore.preferences.core.Preferences): AppearanceSettings {
+        val resolvedBlur = BlurSettingsMigration.resolve(
+            savedWallpaperBlur = prefs[wallpaperBlurKey],
+            savedGlassBlur = prefs[glassBlurKey],
+            legacyBlurRadius = prefs[legacyBlurRadiusKey]
+        )
+        return AppearanceSettings(
             backdropMode = runCatching {
                 BackdropMode.valueOf(prefs[backdropModeKey] ?: BackdropMode.ALBUM_FLOW.name)
             }.getOrDefault(BackdropMode.ALBUM_FLOW),
@@ -264,9 +304,8 @@ object AppearanceRepository {
                     prefs[glassRenderModeKey] ?: GlassRenderMode.SMOOTH_PREBLURRED.name
                 )
             }.getOrDefault(GlassRenderMode.SMOOTH_PREBLURRED),
-            blurRadiusDp = WallpaperReadability.clampBlurDp(
-                prefs[blurRadiusKey] ?: AppearanceSettings.DEFAULT_BLUR_RADIUS_DP
-            ),
+            wallpaperBlurDp = resolvedBlur.wallpaperBlurDp,
+            glassBlurDp = resolvedBlur.glassBlurDp,
             glassOpacity = WallpaperReadability.clampGlassOpacity(
                 prefs[glassOpacityKey] ?: AppearanceSettings.DEFAULT_GLASS_OPACITY
             ),
@@ -279,13 +318,17 @@ object AppearanceRepository {
             followArtworkColor = prefs[followArtworkKey] ?: true,
             hasCustomWallpaper = prefs[hasCustomWallpaperKey] ?: false,
             customWallpaperVersion = prefs[customWallpaperVersionKey] ?: 0L,
-            customBlurVersion = prefs[customBlurVersionKey] ?: 0L,
+            customWallpaperBlurVersion = prefs[customWallpaperBlurVersionKey] ?: 0L,
+            customGlassBlurVersion = prefs[customGlassBlurVersionKey]
+                ?: prefs[legacyCustomBlurVersionKey]
+                ?: 0L,
             wallpaperLuminance = (prefs[wallpaperLuminanceKey] ?: 0.25f).coerceIn(0f, 1f),
             wallpaperDominantArgb = prefs[wallpaperDominantKey]
                 ?: AppearanceSettings.DEFAULT_DOMINANT_ARGB,
             globalIslandEnabled = prefs[globalIslandEnabledKey] ?: false,
             islandHideInLandscape = prefs[islandHideLandscapeKey] ?: true
         )
+    }
 
     suspend fun update(context: Context, transform: (AppearanceSettings) -> AppearanceSettings) {
         context.dataStore.edit { prefs ->
@@ -293,7 +336,8 @@ object AppearanceRepository {
             prefs[backdropModeKey] = next.backdropMode.name
             prefs[glassStyleKey] = next.glassStyle.name
             prefs[glassRenderModeKey] = next.glassRenderMode.name
-            prefs[blurRadiusKey] = WallpaperReadability.clampBlurDp(next.blurRadiusDp)
+            prefs[wallpaperBlurKey] = WallpaperReadability.clampBlurDp(next.wallpaperBlurDp)
+            prefs[glassBlurKey] = WallpaperReadability.clampBlurDp(next.glassBlurDp)
             prefs[glassOpacityKey] = WallpaperReadability.clampGlassOpacity(next.glassOpacity)
             prefs[manualScrimKey] = if (next.manualScrimAlpha < 0f) {
                 AppearanceSettings.AUTO_SCRIM_SENTINEL
@@ -306,7 +350,8 @@ object AppearanceRepository {
             prefs[followArtworkKey] = next.followArtworkColor
             prefs[hasCustomWallpaperKey] = next.hasCustomWallpaper
             prefs[customWallpaperVersionKey] = next.customWallpaperVersion
-            prefs[customBlurVersionKey] = next.customBlurVersion
+            prefs[customWallpaperBlurVersionKey] = next.customWallpaperBlurVersion
+            prefs[customGlassBlurVersionKey] = next.customGlassBlurVersion
             prefs[wallpaperLuminanceKey] = next.wallpaperLuminance.coerceIn(0f, 1f)
             prefs[wallpaperDominantKey] = next.wallpaperDominantArgb
             prefs[globalIslandEnabledKey] = next.globalIslandEnabled
@@ -318,7 +363,8 @@ object AppearanceRepository {
         update(context) { current ->
             current.copy(
                 glassRenderMode = GlassRenderMode.SMOOTH_PREBLURRED,
-                blurRadiusDp = AppearanceSettings.DEFAULT_BLUR_RADIUS_DP,
+                wallpaperBlurDp = AppearanceSettings.DEFAULT_WALLPAPER_BLUR_DP,
+                glassBlurDp = AppearanceSettings.DEFAULT_GLASS_BLUR_DP,
                 glassOpacity = AppearanceSettings.DEFAULT_GLASS_OPACITY,
                 manualScrimAlpha = AppearanceSettings.AUTO_SCRIM_SENTINEL,
                 wallpaperScale = 1.0f,

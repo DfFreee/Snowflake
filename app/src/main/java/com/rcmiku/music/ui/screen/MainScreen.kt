@@ -75,9 +75,21 @@ import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.recognize.RecognizeCaptureHub
 import com.rcmiku.music.ui.components.InAppDynamicIsland
 import com.rcmiku.music.ui.components.tabs
+import android.graphics.BitmapFactory
+import android.os.Build
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import com.rcmiku.music.appearance.GlassRenderMode
+import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
+import com.rcmiku.music.ui.glass.LocalChromeHazeState
 import com.rcmiku.music.ui.glass.LocalHazeState
+import com.rcmiku.music.ui.glass.LocalPreblurredGlassBackdrop
+import com.rcmiku.music.ui.glass.PreblurredBackdropBounds
+import com.rcmiku.music.ui.glass.PreblurredGlassBackdrop
 import com.rcmiku.music.ui.glass.SnowflakeBackdropLayer
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.navigation.NavGraph
@@ -88,6 +100,7 @@ import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.utils.CookieProvider
 import com.rcmiku.ncmapi.utils.json
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -113,6 +126,55 @@ fun MainScreen() {
     val recognizeState by RecognizeCaptureHub.state.collectAsState()
     val isIntelligenceMode by IntelligenceModeState.active.collectAsState()
     val hazeState = remember { HazeState() }
+    val chromeHazeState = remember { HazeState() }
+    val rootBackdropBounds = remember { PreblurredBackdropBounds() }
+    var glassBackdropBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+
+    // Lazily ensure V1.2.4 split blur caches exist for upgraded users and decode glass blur on IO
+    LaunchedEffect(
+        appearance.backdropMode,
+        appearance.hasCustomWallpaper,
+        appearance.customWallpaperVersion,
+        appearance.customWallpaperBlurVersion,
+        appearance.customGlassBlurVersion,
+        appearance.wallpaperBlurDp,
+        appearance.glassBlurDp,
+        appearance.glassRenderMode
+    ) {
+        if (!appearance.hasCustomWallpaper || appearance.backdropMode != BackdropMode.CUSTOM_IMAGE) {
+            glassBackdropBitmap = null
+            return@LaunchedEffect
+        }
+        val crispExists = withContext(Dispatchers.IO) { WallpaperRepository.wallpaperFile(context).isFile }
+        if (!crispExists) {
+            glassBackdropBitmap = null
+            return@LaunchedEffect
+        }
+        val missingWallpaperBlur = appearance.wallpaperBlurDp > 0.5f &&
+            withContext(Dispatchers.IO) { !WallpaperRepository.wallpaperBlurredFile(context).isFile }
+        val glassBlurNeeded = maxOf(appearance.wallpaperBlurDp, appearance.glassBlurDp) > 0.5f
+        val missingGlassBlur = glassBlurNeeded &&
+            withContext(Dispatchers.IO) { !WallpaperRepository.glassBlurredFile(context).isFile }
+        if (missingWallpaperBlur || missingGlassBlur) {
+            WallpaperRepository.regenerateAllBlurs(
+                context = context,
+                wallpaperBlurDp = appearance.wallpaperBlurDp,
+                glassBlurDp = appearance.glassBlurDp
+            )
+            return@LaunchedEffect
+        }
+        if (appearance.glassRenderMode == GlassRenderMode.SMOOTH_PREBLURRED && appearance.glassBlurDp > 0.5f) {
+            val decoded = withContext(Dispatchers.IO) {
+                val file = WallpaperRepository.glassBlurredFile(context)
+                if (file.isFile) {
+                    runCatching { BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() }.getOrNull()
+                } else null
+            }
+            glassBackdropBitmap = decoded
+        } else {
+            glassBackdropBitmap = null
+        }
+    }
 
     val playerState = LocalPlayerState.current
     // Stored in mutableLongStateOf and passed as lambdas to leaf Canvas nodes
@@ -251,17 +313,53 @@ fun MainScreen() {
         null
     }
 
+    val isDarkTheme = androidx.compose.foundation.isSystemInDarkTheme()
+    val resolvedScrimAlpha = remember(appearance.manualScrimAlpha, appearance.wallpaperLuminance, isDarkTheme) {
+        WallpaperReadability.resolveScrimAlpha(appearance, isDarkTheme)
+    }
+    val preblurredGlassBackdrop = remember(
+        glassBackdropBitmap,
+        rootBackdropBounds,
+        appearance.wallpaperScale,
+        appearance.wallpaperOffsetX,
+        appearance.wallpaperOffsetY,
+        resolvedScrimAlpha,
+        isDarkTheme
+    ) {
+        PreblurredGlassBackdrop(
+            bitmap = glassBackdropBitmap,
+            bounds = rootBackdropBounds,
+            wallpaperScale = appearance.wallpaperScale,
+            wallpaperOffsetX = appearance.wallpaperOffsetX,
+            wallpaperOffsetY = appearance.wallpaperOffsetY,
+            scrimAlpha = resolvedScrimAlpha,
+            isDark = isDarkTheme
+        )
+    }
+    val useRealtimeChromeHaze = appearance.glassRenderMode == GlassRenderMode.REALTIME_HAZE &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
     JetMeloTheme(customAccentSeed = dynamicAccentSeed) {
         CompositionLocalProvider(
             LocalHazeState provides hazeState,
+            LocalChromeHazeState provides chromeHazeState,
             LocalAppearanceSettings provides appearance,
-            LocalArtworkAccentColor provides artworkAccentColor
+            LocalArtworkAccentColor provides artworkAccentColor,
+            LocalPreblurredGlassBackdrop provides preblurredGlassBackdrop
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { coords ->
+                        rootBackdropBounds.rootOffsetInWindow = coords.positionInWindow()
+                        rootBackdropBounds.rootSize = coords.size
+                    }
+            ) {
                 // Full-bleed edge-to-edge backdrop behind status bar & bottom gesture pill
                 SnowflakeBackdropLayer(
                     settings = appearance,
                     hazeState = hazeState,
+                    chromeHazeState = chromeHazeState,
                     accentColor = artworkAccentColor,
                     artworkUri = currentArtworkUri
                 )
@@ -292,6 +390,7 @@ fun MainScreen() {
                                 SnowflakeGlassSurface(
                                     shape = CircleShape,
                                     opacityOverride = 0.36f,
+                                    hazeStateOverride = LocalChromeHazeState.current,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(64.dp)
@@ -373,11 +472,21 @@ fun MainScreen() {
                             }
                         }
 
-                        NavGraph(
-                            navController = navController,
-                            bottomPadding = bottomPadding + if (showNavigationBar && !showPlayer) 8.dp else 0.dp,
-                            showMiniPlayer = showMiniPlayer
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .let { m ->
+                                    if (useRealtimeChromeHaze) {
+                                        m.hazeSource(state = chromeHazeState, zIndex = 1f)
+                                    } else m
+                                }
+                        ) {
+                            NavGraph(
+                                navController = navController,
+                                bottomPadding = bottomPadding + if (showNavigationBar && !showPlayer) 8.dp else 0.dp,
+                                showMiniPlayer = showMiniPlayer
+                            )
+                        }
                     }
                 )
 

@@ -55,6 +55,7 @@ import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.constants.MiniPlayerHeight
 import com.rcmiku.music.constants.ThumbnailCornerRadius
+import com.rcmiku.music.ui.glass.LocalChromeHazeState
 import com.rcmiku.music.ui.glass.snowflakeGlass
 import com.rcmiku.music.ui.icons.Pause
 import com.rcmiku.music.ui.icons.PlayArrow
@@ -102,7 +103,11 @@ fun MiniPlayer(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 4.dp)
                 .height(MiniPlayerHeight)
-                .snowflakeGlass(shape = pillShape, opacityOverride = 0.34f)
+                .snowflakeGlass(
+                    shape = pillShape,
+                    opacityOverride = 0.34f,
+                    hazeStateOverride = LocalChromeHazeState.current
+                )
                 .pointerInput(mediaController) {
                     detectHorizontalDragGestures(
                         onDragStart = { rawDragX = 0f },

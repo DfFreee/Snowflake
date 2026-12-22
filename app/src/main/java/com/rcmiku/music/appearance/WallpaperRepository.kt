@@ -15,7 +15,9 @@ object WallpaperRepository {
     private const val WALLPAPER_DIR = "wallpaper"
     private const val SOURCE_BG_NAME = "custom_bg_source.webp"
     private const val CUSTOM_BG_NAME = "custom_bg.webp"
-    private const val BLURRED_BG_NAME = "custom_bg_blur.webp"
+    private const val LEGACY_BLURRED_BG_NAME = "custom_bg_blur.webp"
+    private const val WALLPAPER_BLURRED_BG_NAME = "custom_bg_wallpaper_blur.webp"
+    private const val GLASS_BLURRED_BG_NAME = "custom_bg_glass_blur.webp"
     private const val MAX_SOURCE_EDGE_PX = 3000
     private const val MAX_FINAL_EDGE_PX = 2400
 
@@ -25,8 +27,14 @@ object WallpaperRepository {
     fun wallpaperFile(context: Context): File =
         File(File(context.filesDir, WALLPAPER_DIR), CUSTOM_BG_NAME)
 
-    fun blurredFile(context: Context): File =
-        File(File(context.filesDir, WALLPAPER_DIR), BLURRED_BG_NAME)
+    fun wallpaperBlurredFile(context: Context): File =
+        File(File(context.filesDir, WALLPAPER_DIR), WALLPAPER_BLURRED_BG_NAME)
+
+    fun glassBlurredFile(context: Context): File =
+        File(File(context.filesDir, WALLPAPER_DIR), GLASS_BLURRED_BG_NAME)
+
+    private fun legacyBlurredFile(context: Context): File =
+        File(File(context.filesDir, WALLPAPER_DIR), LEGACY_BLURRED_BG_NAME)
 
     fun hasSourceWallpaper(context: Context): Boolean = sourceFile(context).isFile
 
@@ -47,7 +55,8 @@ object WallpaperRepository {
 
     /**
      * Step 2 of interactive cropping: crops custom_bg_source.webp using WallpaperCropMath,
-     * saves crisp custom_bg.webp + fast pre-blurred custom_bg_blur.webp, and updates metadata.
+     * saves crisp custom_bg.webp + dual downsampled blur caches (wallpaper + frosted glass),
+     * and updates metadata.
      */
     suspend fun applyCroppedWallpaper(
         context: Context,
@@ -56,7 +65,8 @@ object WallpaperRepository {
         userZoom: Float,
         offsetX: Float,
         offsetY: Float,
-        blurRadiusDp: Float
+        wallpaperBlurDp: Float,
+        glassBlurDp: Float
     ): Result<WallpaperAnalysis> = withContext(Dispatchers.IO) {
         runCatching {
             val src = sourceFile(context)
@@ -88,7 +98,13 @@ object WallpaperRepository {
 
             val analysis = sampleBitmap(finalBitmap)
             saveWebp(finalBitmap, wallpaperFile(context), quality = 88)
-            generateAndSaveBlur(finalBitmap, blurRadiusDp, blurredFile(context))
+            bakeOrClearBlur(finalBitmap, wallpaperBlurDp, wallpaperBlurredFile(context))
+            bakeOrClearBlur(
+                finalBitmap,
+                BlurSettingsMigration.effectiveGlassCacheBlurDp(wallpaperBlurDp, glassBlurDp),
+                glassBlurredFile(context)
+            )
+            legacyBlurredFile(context).takeIf { it.exists() }?.delete()
             finalBitmap.recycle()
 
             val stamp = System.currentTimeMillis()
@@ -97,7 +113,8 @@ object WallpaperRepository {
                     backdropMode = BackdropMode.CUSTOM_IMAGE,
                     hasCustomWallpaper = true,
                     customWallpaperVersion = stamp,
-                    customBlurVersion = stamp,
+                    customWallpaperBlurVersion = stamp,
+                    customGlassBlurVersion = stamp,
                     wallpaperLuminance = analysis.luminance,
                     wallpaperDominantArgb = analysis.dominantArgb,
                     wallpaperScale = 1.0f,
@@ -110,17 +127,17 @@ object WallpaperRepository {
     }
 
     /**
-     * Re-bakes the downsampled pre-blurred wallpaper when the user adjusts the blur slider.
+     * Re-bakes the offline wallpaper blur cache shared by BOTH render engines.
      */
-    suspend fun regeneratePreblurred(context: Context, blurRadiusDp: Float): Boolean =
+    suspend fun regenerateWallpaperBlur(context: Context, wallpaperBlurDp: Float): Boolean =
         withContext(Dispatchers.Default) {
             val crisp = wallpaperFile(context)
             if (!crisp.isFile) return@withContext false
             val bmp = BitmapFactory.decodeFile(crisp.absolutePath) ?: return@withContext false
             try {
-                generateAndSaveBlur(bmp, blurRadiusDp, blurredFile(context))
+                bakeOrClearBlur(bmp, wallpaperBlurDp, wallpaperBlurredFile(context))
                 AppearanceRepository.update(context) { current ->
-                    current.copy(customBlurVersion = System.currentTimeMillis())
+                    current.copy(customWallpaperBlurVersion = System.currentTimeMillis())
                 }
                 true
             } catch (_: Exception) {
@@ -130,8 +147,70 @@ object WallpaperRepository {
             }
         }
 
+    /**
+     * Re-bakes the offline frosted glass blur cache used by SMOOTH_PREBLURRED window-aligned cards.
+     */
+    suspend fun regenerateGlassBlur(
+        context: Context,
+        wallpaperBlurDp: Float,
+        glassBlurDp: Float
+    ): Boolean = withContext(Dispatchers.Default) {
+        val crisp = wallpaperFile(context)
+        if (!crisp.isFile) return@withContext false
+        val bmp = BitmapFactory.decodeFile(crisp.absolutePath) ?: return@withContext false
+        try {
+            val effective = BlurSettingsMigration.effectiveGlassCacheBlurDp(wallpaperBlurDp, glassBlurDp)
+            bakeOrClearBlur(bmp, effective, glassBlurredFile(context))
+            AppearanceRepository.update(context) { current ->
+                current.copy(customGlassBlurVersion = System.currentTimeMillis())
+            }
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    /**
+     * Re-bakes both wallpaper and glass blur caches from a single decode of custom_bg.webp.
+     */
+    suspend fun regenerateAllBlurs(
+        context: Context,
+        wallpaperBlurDp: Float,
+        glassBlurDp: Float
+    ): Boolean = withContext(Dispatchers.Default) {
+        val crisp = wallpaperFile(context)
+        if (!crisp.isFile) return@withContext false
+        val bmp = BitmapFactory.decodeFile(crisp.absolutePath) ?: return@withContext false
+        try {
+            bakeOrClearBlur(bmp, wallpaperBlurDp, wallpaperBlurredFile(context))
+            val effective = BlurSettingsMigration.effectiveGlassCacheBlurDp(wallpaperBlurDp, glassBlurDp)
+            bakeOrClearBlur(bmp, effective, glassBlurredFile(context))
+            legacyBlurredFile(context).takeIf { it.exists() }?.delete()
+            val stamp = System.currentTimeMillis()
+            AppearanceRepository.update(context) { current ->
+                current.copy(
+                    customWallpaperBlurVersion = stamp,
+                    customGlassBlurVersion = stamp
+                )
+            }
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            bmp.recycle()
+        }
+    }
+
     suspend fun clearCustomWallpaper(context: Context) = withContext(Dispatchers.IO) {
-        listOf(sourceFile(context), wallpaperFile(context), blurredFile(context)).forEach { f ->
+        listOf(
+            sourceFile(context),
+            wallpaperFile(context),
+            wallpaperBlurredFile(context),
+            glassBlurredFile(context),
+            legacyBlurredFile(context)
+        ).forEach { f ->
             if (f.exists()) f.delete()
         }
         val stamp = System.currentTimeMillis()
@@ -144,9 +223,18 @@ object WallpaperRepository {
                 },
                 hasCustomWallpaper = false,
                 customWallpaperVersion = stamp,
-                customBlurVersion = stamp
+                customWallpaperBlurVersion = stamp,
+                customGlassBlurVersion = stamp
             )
         }
+    }
+
+    private fun bakeOrClearBlur(source: Bitmap, blurRadiusDp: Float, outFile: File) {
+        if (blurRadiusDp <= 0.5f) {
+            if (outFile.exists()) outFile.delete()
+            return
+        }
+        generateAndSaveBlur(source, blurRadiusDp, outFile)
     }
 
     private fun generateAndSaveBlur(source: Bitmap, blurRadiusDp: Float, outFile: File) {

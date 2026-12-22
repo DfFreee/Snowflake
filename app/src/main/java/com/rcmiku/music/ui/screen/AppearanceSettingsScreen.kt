@@ -1,5 +1,6 @@
 package com.rcmiku.music.ui.screen
 
+import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -56,7 +57,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -77,13 +82,18 @@ import com.rcmiku.music.appearance.WallpaperRepository
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
 import com.rcmiku.music.ui.glass.LocalHazeState
+import com.rcmiku.music.ui.glass.LocalPreblurredGlassBackdrop
+import com.rcmiku.music.ui.glass.PreblurredBackdropBounds
+import com.rcmiku.music.ui.glass.PreblurredGlassBackdrop
 import com.rcmiku.music.ui.glass.SnowflakeBackdropLayer
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.icons.GraphicEq
 import com.rcmiku.music.ui.navigation.Screen
 import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -102,15 +112,53 @@ fun AppearanceSettingsScreen(
         WallpaperRepository.hasSourceWallpaper(context)
     }
 
-    // Debounced offline pre-blur regeneration when blur radius changes
-    var pendingBlurDp by remember { mutableStateOf<Float?>(null) }
-    LaunchedEffect(pendingBlurDp) {
-        val target = pendingBlurDp ?: return@LaunchedEffect
-        delay(280L)
+    // Debounced offline pre-blur regeneration when wallpaper or glass blur sliders change
+    var pendingWallpaperBlurDp by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(pendingWallpaperBlurDp) {
+        val target = pendingWallpaperBlurDp ?: return@LaunchedEffect
+        delay(220L)
         if (settings.hasCustomWallpaper) {
-            WallpaperRepository.regeneratePreblurred(context, target)
+            WallpaperRepository.regenerateWallpaperBlur(context, target)
+            if (target > settings.glassBlurDp) {
+                WallpaperRepository.regenerateGlassBlur(context, target, settings.glassBlurDp)
+            }
         }
-        pendingBlurDp = null
+        pendingWallpaperBlurDp = null
+    }
+
+    var pendingGlassBlurDp by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(pendingGlassBlurDp) {
+        val target = pendingGlassBlurDp ?: return@LaunchedEffect
+        delay(220L)
+        if (settings.hasCustomWallpaper) {
+            WallpaperRepository.regenerateGlassBlur(context, settings.wallpaperBlurDp, target)
+        }
+        pendingGlassBlurDp = null
+    }
+
+    // Decoded bitmap for miniature window-aligned frosted glass preview
+    var previewGlassBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(
+        settings.backdropMode,
+        settings.hasCustomWallpaper,
+        settings.customGlassBlurVersion,
+        settings.glassBlurDp,
+        settings.glassRenderMode
+    ) {
+        if (settings.hasCustomWallpaper &&
+            settings.backdropMode == BackdropMode.CUSTOM_IMAGE &&
+            settings.glassRenderMode == GlassRenderMode.SMOOTH_PREBLURRED &&
+            settings.glassBlurDp > 0.5f
+        ) {
+            previewGlassBitmap = withContext(Dispatchers.IO) {
+                val f = WallpaperRepository.glassBlurredFile(context)
+                if (f.isFile) {
+                    runCatching { BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() }.getOrNull()
+                } else null
+            }
+        } else {
+            previewGlassBitmap = null
+        }
     }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -153,9 +201,10 @@ fun AppearanceSettingsScreen(
                         scope.launch {
                             AppearanceRepository.resetVisualDefaults(context)
                             if (settings.hasCustomWallpaper) {
-                                WallpaperRepository.regeneratePreblurred(
-                                    context,
-                                    AppearanceSettings.DEFAULT_BLUR_RADIUS_DP
+                                WallpaperRepository.regenerateAllBlurs(
+                                    context = context,
+                                    wallpaperBlurDp = AppearanceSettings.DEFAULT_WALLPAPER_BLUR_DP,
+                                    glassBlurDp = AppearanceSettings.DEFAULT_GLASS_BLUR_DP
                                 )
                             }
                             Toast.makeText(context, "已恢复推荐视觉参数", Toast.LENGTH_SHORT).show()
@@ -185,11 +234,36 @@ fun AppearanceSettingsScreen(
             // Live miniature preview card
             item {
                 val previewHaze = remember { HazeState() }
+                val previewBounds = remember { PreblurredBackdropBounds() }
+                val previewScrim = WallpaperReadability.resolveScrimAlpha(settings, isDark)
+                val previewBackdrop = remember(
+                    previewGlassBitmap,
+                    previewBounds,
+                    settings.wallpaperScale,
+                    settings.wallpaperOffsetX,
+                    settings.wallpaperOffsetY,
+                    previewScrim,
+                    isDark
+                ) {
+                    PreblurredGlassBackdrop(
+                        bitmap = previewGlassBitmap,
+                        bounds = previewBounds,
+                        wallpaperScale = settings.wallpaperScale,
+                        wallpaperOffsetX = settings.wallpaperOffsetX,
+                        wallpaperOffsetY = settings.wallpaperOffsetY,
+                        scrimAlpha = previewScrim,
+                        isDark = isDark
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(172.dp)
                         .clip(RoundedCornerShape(24.dp))
+                        .onGloballyPositioned { coords ->
+                            previewBounds.rootOffsetInWindow = coords.positionInWindow()
+                            previewBounds.rootSize = coords.size
+                        }
                 ) {
                     SnowflakeBackdropLayer(
                         settings = settings,
@@ -200,7 +274,8 @@ fun AppearanceSettingsScreen(
                     )
                     CompositionLocalProvider(
                         LocalHazeState provides previewHaze,
-                        LocalAppearanceSettings provides settings
+                        LocalAppearanceSettings provides settings,
+                        LocalPreblurredGlassBackdrop provides previewBackdrop
                     ) {
                         Column(
                             modifier = Modifier
@@ -245,7 +320,7 @@ fun AppearanceSettingsScreen(
                                             maxLines = 1
                                         )
                                         Text(
-                                            text = "模糊 ${settings.blurRadiusDp.roundToInt()}dp · 透度 ${(settings.glassOpacity * 100).roundToInt()}%",
+                                            text = "壁纸 ${settings.wallpaperBlurDp.roundToInt()}dp · 玻璃 ${settings.glassBlurDp.roundToInt()}dp · 透度 ${(settings.glassOpacity * 100).roundToInt()}%",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -467,13 +542,15 @@ fun AppearanceSettingsScreen(
                                 )
                             }
                         }
-                        if (settings.glassRenderMode == GlassRenderMode.REALTIME_HAZE) {
-                            Text(
-                                text = "提示：旗舰实时模糊会占用较多 GPU 带宽，中端机建议关闭以保持 120Hz 丝滑。",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = if (settings.glassRenderMode == GlassRenderMode.REALTIME_HAZE) {
+                                "已启用 0.5× 降采样与轻量着色器加速，支持底栏/迷你条实时穿透模糊列表内容"
+                            } else {
+                                "零实时 GPU 模糊开销，对底层壁纸做窗口对齐毛玻璃，120Hz 省电满帧"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
 
                         Text(
                             text = "玻璃材质",
@@ -499,14 +576,27 @@ fun AppearanceSettingsScreen(
                         }
 
                         LabeledSlider(
-                            label = "背景模糊半径",
-                            valueLabel = "${settings.blurRadiusDp.roundToInt()} dp",
-                            value = settings.blurRadiusDp,
+                            label = "壁纸模糊度",
+                            valueLabel = "${settings.wallpaperBlurDp.roundToInt()} dp",
+                            value = settings.wallpaperBlurDp,
                             range = AppearanceSettings.MIN_BLUR_DP..AppearanceSettings.MAX_BLUR_DP,
                             onValueChange = { v ->
-                                pendingBlurDp = v
+                                pendingWallpaperBlurDp = v
                                 scope.launch {
-                                    AppearanceRepository.update(context) { it.copy(blurRadiusDp = v) }
+                                    AppearanceRepository.update(context) { it.copy(wallpaperBlurDp = v) }
+                                }
+                            }
+                        )
+
+                        LabeledSlider(
+                            label = "玻璃卡片模糊度",
+                            valueLabel = "${settings.glassBlurDp.roundToInt()} dp",
+                            value = settings.glassBlurDp,
+                            range = AppearanceSettings.MIN_BLUR_DP..AppearanceSettings.MAX_BLUR_DP,
+                            onValueChange = { v ->
+                                pendingGlassBlurDp = v
+                                scope.launch {
+                                    AppearanceRepository.update(context) { it.copy(glassBlurDp = v) }
                                 }
                             }
                         )

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -21,21 +22,29 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.appearance.BackdropMode
+import com.rcmiku.music.appearance.GlassBackdropCropMath
 import com.rcmiku.music.appearance.GlassRenderMode
 import com.rcmiku.music.appearance.GlassStyle
 import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.appearance.WallpaperRepository
+import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -43,10 +52,46 @@ import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 
 val LocalHazeState = compositionLocalOf<HazeState?> { null }
+val LocalChromeHazeState = compositionLocalOf<HazeState?> { null }
 val LocalAppearanceSettings = compositionLocalOf { AppearanceSettings() }
 val LocalArtworkAccentColor = compositionLocalOf { Color(AppearanceSettings.DEFAULT_DOMINANT_ARGB) }
+val LocalPreblurredGlassBackdrop = compositionLocalOf<PreblurredGlassBackdrop?> { null }
+
+/**
+ * Plain mutable window bounds holder so root layout updates NEVER trigger recomposition.
+ */
+class PreblurredBackdropBounds {
+    var rootOffsetInWindow: Offset = Offset.Zero
+    var rootSize: IntSize = IntSize.Zero
+}
+
+private class CardWindowPosition {
+    var x: Float = 0f
+    var y: Float = 0f
+}
+
+@Immutable
+data class PreblurredGlassBackdrop(
+    val bitmap: ImageBitmap?,
+    val bounds: PreblurredBackdropBounds,
+    val wallpaperScale: Float,
+    val wallpaperOffsetX: Float,
+    val wallpaperOffsetY: Float,
+    val scrimAlpha: Float,
+    val isDark: Boolean
+)
+
+private class LiquidShaderUniformCache {
+    var width: Float = -1f
+    var height: Float = -1f
+    var r: Float = -1f
+    var g: Float = -1f
+    var b: Float = -1f
+    var strength: Float = -1f
+}
 
 // Clean-room AGSL shader used ONLY in optional flagship REALTIME_HAZE + LIQUID_GLASS mode.
+// Optimized for mid-range & 120Hz GPUs: zero exp() and zero sqrt() calls.
 private const val LIQUID_GLASS_AGSL = """
     uniform float2 uSize;
     uniform float4 uHighlight;
@@ -55,10 +100,13 @@ private const val LIQUID_GLASS_AGSL = """
     half4 main(float2 fragCoord) {
         float2 uv = fragCoord / max(uSize, float2(1.0));
         float diag = smoothstep(0.0, 0.55, 1.0 - (uv.x * 0.65 + uv.y * 0.85));
-        float topEdge = exp(-uv.y * 9.0) * 0.65;
-        float bottomShade = exp(-(1.0 - uv.y) * 10.0) * 0.18;
-        float dist = length((uv - float2(0.18, 0.08)) * float2(1.0, 1.5));
-        float glint = exp(-dist * dist * 12.0) * 0.45;
+        float tTop = clamp(1.0 - uv.y * 3.8, 0.0, 1.0);
+        float topEdge = tTop * tTop * tTop * 0.65;
+        float tBot = clamp(1.0 - (1.0 - uv.y) * 4.2, 0.0, 1.0);
+        float bottomShade = tBot * tBot * tBot * 0.18;
+        float2 d = (uv - float2(0.18, 0.08)) * float2(1.0, 1.5);
+        float g = clamp(1.0 - dot(d, d) * 3.2, 0.0, 1.0);
+        float glint = g * g * 0.45;
         float alpha = (diag * 0.14 + topEdge * 0.22 + glint * 0.26) * uStrength;
         half3 col = half3(uHighlight.rgb) * half(alpha) - half3(bottomShade * 0.08 * uStrength);
         return half4(clamp(col, 0.0, 1.0), half(clamp(alpha, 0.0, 0.35)));
@@ -72,13 +120,16 @@ fun Modifier.snowflakeGlass(
     tintColor: Color? = null,
     opacityOverride: Float? = null,
     borderWidth: Dp = 1.dp,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    hazeStateOverride: HazeState? = null
 ): Modifier {
     if (!enabled) return this
     val settings = LocalAppearanceSettings.current
-    val hazeState = LocalHazeState.current
+    val hazeState = hazeStateOverride ?: LocalHazeState.current
+    val preblurredBackdrop = LocalPreblurredGlassBackdrop.current
     val isDark = isSystemInDarkTheme()
-    val effectiveBlur = blurRadiusDp ?: settings.blurRadiusDp.dp
+    val rawBlur = blurRadiusDp ?: settings.glassBlurDp.dp
+    val effectiveBlur = rawBlur.coerceAtMost(AppearanceSettings.MAX_REALTIME_HAZE_BLUR_DP.dp)
     val effectiveOpacity = (opacityOverride ?: settings.glassOpacity).coerceIn(0.06f, 0.85f)
     val baseSurface = tintColor ?: if (isDark) Color(0xFF101828) else Color(0xFFF6FAFF)
 
@@ -92,30 +143,51 @@ fun Modifier.snowflakeGlass(
 
     val surfaceMod = if (useRealtimeHaze) {
         val hazeTint = baseSurface.copy(alpha = (effectiveOpacity * 0.92f).coerceIn(0.06f, 0.78f))
-        val hazed = clipped.hazeEffect(
-            state = hazeState,
-            style = HazeStyle(
+        val cachedStyle = remember(baseSurface, hazeTint, effectiveBlur, isLiquid) {
+            HazeStyle(
                 backgroundColor = baseSurface,
                 tint = HazeTint(hazeTint),
                 blurRadius = effectiveBlur,
-                noiseFactor = if (isLiquid) 0.04f else 0.08f
+                noiseFactor = if (isLiquid) 0f else 0.03f
             )
-        )
+        }
+        val hazed = clipped.hazeEffect(
+            state = hazeState,
+            style = cachedStyle
+        ) {
+            inputScale = HazeInputScale.Fixed(0.5f)
+        }
         if (isLiquid && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val shader = remember { runCatching { RuntimeShader(LIQUID_GLASS_AGSL) }.getOrNull() }
+            val uniformCache = remember { LiquidShaderUniformCache() }
             if (shader != null) {
                 val highlightColor = if (isDark) Color(0xFFD8F0FF) else Color.White
                 val strength = if (isDark) 0.95f else 0.75f
                 hazed.drawWithCache {
-                    shader.setFloatUniform("uSize", size.width, size.height)
-                    shader.setFloatUniform(
-                        "uHighlight",
-                        highlightColor.red,
-                        highlightColor.green,
-                        highlightColor.blue,
-                        1f
-                    )
-                    shader.setFloatUniform("uStrength", strength)
+                    if (uniformCache.width != size.width || uniformCache.height != size.height) {
+                        shader.setFloatUniform("uSize", size.width, size.height)
+                        uniformCache.width = size.width
+                        uniformCache.height = size.height
+                    }
+                    if (uniformCache.r != highlightColor.red ||
+                        uniformCache.g != highlightColor.green ||
+                        uniformCache.b != highlightColor.blue
+                    ) {
+                        shader.setFloatUniform(
+                            "uHighlight",
+                            highlightColor.red,
+                            highlightColor.green,
+                            highlightColor.blue,
+                            1f
+                        )
+                        uniformCache.r = highlightColor.red
+                        uniformCache.g = highlightColor.green
+                        uniformCache.b = highlightColor.blue
+                    }
+                    if (uniformCache.strength != strength) {
+                        shader.setFloatUniform("uStrength", strength)
+                        uniformCache.strength = strength
+                    }
                     val brush = ShaderBrush(shader)
                     onDrawWithContent {
                         drawContent()
@@ -126,41 +198,107 @@ fun Modifier.snowflakeGlass(
         } else hazed
     } else {
         // Default 120Hz SMOOTH_PREBLURRED mode: zero offscreen blur, zero per-frame AGSL cost!
-        // Uses cached gradient sheen + crystalline highlight over pre-blurred wallpaper, with
-        // firmer opacity floors on custom wallpapers so text & icons stay razor-sharp (WCAG >= 4.5:1).
+        // When a custom wallpaper is active with glassBlurDp > 0.5dp and the offline glass blur
+        // bitmap is ready, draws the exact window-aligned frosted wallpaper slice behind the card.
         val usingCustomWallpaper = settings.backdropMode == BackdropMode.CUSTOM_IMAGE && settings.hasCustomWallpaper
-        val topFloor = if (usingCustomWallpaper) {
-            if (isDark) 0.58f else 0.62f
+        val alignedBitmap = if (usingCustomWallpaper && rawBlur > 0.5.dp) {
+            preblurredBackdrop?.bitmap
         } else {
-            if (isDark) 0.34f else 0.44f
+            null
         }
-        val bottomFloor = if (usingCustomWallpaper) {
-            if (isDark) 0.48f else 0.50f
-        } else {
-            if (isDark) 0.22f else 0.30f
+        val topFloor = when {
+            alignedBitmap != null -> if (isDark) 0.50f else 0.56f
+            usingCustomWallpaper -> if (isDark) 0.58f else 0.62f
+            else -> if (isDark) 0.34f else 0.44f
         }
-        val fillTopAlpha = maxOf(topFloor, effectiveOpacity + if (isDark) 0.34f else 0.44f).coerceIn(0.28f, 0.90f)
-        val fillBottomAlpha = maxOf(bottomFloor, effectiveOpacity + if (isDark) 0.22f else 0.30f).coerceIn(0.20f, 0.84f)
+        val bottomFloor = when {
+            alignedBitmap != null -> if (isDark) 0.40f else 0.44f
+            usingCustomWallpaper -> if (isDark) 0.48f else 0.50f
+            else -> if (isDark) 0.22f else 0.30f
+        }
+        val fillTopAlpha = maxOf(topFloor, effectiveOpacity + if (isDark) 0.30f else 0.38f).coerceIn(0.28f, 0.90f)
+        val fillBottomAlpha = maxOf(bottomFloor, effectiveOpacity + if (isDark) 0.20f else 0.26f).coerceIn(0.20f, 0.84f)
         val sheenTop = if (isDark) Color.White.copy(alpha = if (isLiquid) 0.14f else 0.07f)
         else Color.White.copy(alpha = if (isLiquid) 0.38f else 0.20f)
         val bottomShade = Color.Black.copy(alpha = if (isDark) 0.10f else 0.04f)
-        clipped.drawWithCache {
-            val baseBrush = Brush.verticalGradient(
-                colors = listOf(
-                    baseSurface.copy(alpha = fillTopAlpha),
-                    baseSurface.copy(alpha = fillBottomAlpha)
+
+        val positionedMod = if (alignedBitmap != null && preblurredBackdrop != null) {
+            val cardPos = remember { CardWindowPosition() }
+            val scrimColor = (if (preblurredBackdrop.isDark) Color(0xFF070C16) else Color(0xFFF6F9FF))
+                .copy(alpha = preblurredBackdrop.scrimAlpha)
+            clipped
+                .onGloballyPositioned { coords ->
+                    val pos = coords.positionInWindow()
+                    cardPos.x = pos.x
+                    cardPos.y = pos.y
+                }
+                .drawWithCache {
+                    val baseBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            baseSurface.copy(alpha = fillTopAlpha),
+                            baseSurface.copy(alpha = fillBottomAlpha)
+                        )
+                    )
+                    val sheenBrush = Brush.linearGradient(
+                        colors = listOf(sheenTop, Color.Transparent, bottomShade),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height)
+                    )
+                    onDrawBehind {
+                        val bounds = preblurredBackdrop.bounds
+                        if (bounds.rootSize.width > 0 && bounds.rootSize.height > 0) {
+                            val transform = GlassBackdropCropMath.computeTransformedBounds(
+                                srcWidth = alignedBitmap.width.toFloat(),
+                                srcHeight = alignedBitmap.height.toFloat(),
+                                dstWidth = bounds.rootSize.width.toFloat(),
+                                dstHeight = bounds.rootSize.height.toFloat(),
+                                wallpaperScale = preblurredBackdrop.wallpaperScale,
+                                offsetX = preblurredBackdrop.wallpaperOffsetX,
+                                offsetY = preblurredBackdrop.wallpaperOffsetY
+                            )
+                            if (transform != null) {
+                                val dx = transform.left - (cardPos.x - bounds.rootOffsetInWindow.x)
+                                val dy = transform.top - (cardPos.y - bounds.rootOffsetInWindow.y)
+                                withTransform({
+                                    translate(left = dx, top = dy)
+                                    scale(
+                                        scaleX = transform.scale,
+                                        scaleY = transform.scale,
+                                        pivot = Offset.Zero
+                                    )
+                                }) {
+                                    drawImage(
+                                        image = alignedBitmap,
+                                        filterQuality = FilterQuality.Low
+                                    )
+                                }
+                                drawRect(color = scrimColor)
+                            }
+                        }
+                        drawRect(brush = baseBrush)
+                        drawRect(brush = sheenBrush)
+                    }
+                }
+        } else {
+            clipped.drawWithCache {
+                val baseBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        baseSurface.copy(alpha = fillTopAlpha),
+                        baseSurface.copy(alpha = fillBottomAlpha)
+                    )
                 )
-            )
-            val sheenBrush = Brush.linearGradient(
-                colors = listOf(sheenTop, Color.Transparent, bottomShade),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height)
-            )
-            onDrawBehind {
-                drawRect(brush = baseBrush)
-                drawRect(brush = sheenBrush)
+                val sheenBrush = Brush.linearGradient(
+                    colors = listOf(sheenTop, Color.Transparent, bottomShade),
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height)
+                )
+                onDrawBehind {
+                    drawRect(brush = baseBrush)
+                    drawRect(brush = sheenBrush)
+                }
             }
         }
+        positionedMod
     }
 
     val borderBrush = if (isLiquid) {
@@ -192,6 +330,7 @@ fun SnowflakeGlassSurface(
     tintColor: Color? = null,
     opacityOverride: Float? = null,
     borderWidth: Dp = 1.dp,
+    hazeStateOverride: HazeState? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
@@ -200,7 +339,8 @@ fun SnowflakeGlassSurface(
             blurRadiusDp = blurRadiusDp,
             tintColor = tintColor,
             opacityOverride = opacityOverride,
-            borderWidth = borderWidth
+            borderWidth = borderWidth,
+            hazeStateOverride = hazeStateOverride
         ),
         content = content
     )
@@ -208,6 +348,7 @@ fun SnowflakeGlassSurface(
 
 /**
  * Full-bleed root backdrop running edge-to-edge behind status bar & gesture pill.
+ * Uses wallpaperBlurDp uniformly in BOTH render engines.
  * Only attaches hazeSource when user explicitly switches to REALTIME_HAZE mode.
  */
 @Composable
@@ -217,22 +358,27 @@ fun SnowflakeBackdropLayer(
     accentColor: Color,
     artworkUri: String?,
     modifier: Modifier = Modifier,
+    chromeHazeState: HazeState? = null,
     forceCrispCustomWallpaper: Boolean = false
 ) {
     val context = LocalContext.current
     val isDark = isSystemInDarkTheme()
     val scrimAlpha = WallpaperReadability.resolveScrimAlpha(settings, isDark)
-    val attachHazeSource = hazeState != null &&
-        settings.glassRenderMode == GlassRenderMode.REALTIME_HAZE &&
+    val attachHazeSource = settings.glassRenderMode == GlassRenderMode.REALTIME_HAZE &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-    val baseModifier = if (attachHazeSource) {
-        modifier
-            .fillMaxSize()
-            .hazeSource(state = hazeState!!)
-    } else {
-        modifier.fillMaxSize()
-    }
+    val baseModifier = modifier
+        .fillMaxSize()
+        .let { m ->
+            if (attachHazeSource && hazeState != null) {
+                m.hazeSource(state = hazeState, zIndex = 0f)
+            } else m
+        }
+        .let { m ->
+            if (attachHazeSource && chromeHazeState != null) {
+                m.hazeSource(state = chromeHazeState, zIndex = 0f)
+            } else m
+        }
 
     Box(modifier = baseModifier) {
         when (settings.backdropMode) {
@@ -245,23 +391,22 @@ fun SnowflakeBackdropLayer(
             }
 
             BackdropMode.CUSTOM_IMAGE -> {
-                val usePreblurred = !forceCrispCustomWallpaper &&
-                    settings.glassRenderMode == GlassRenderMode.SMOOTH_PREBLURRED &&
-                    settings.blurRadiusDp > 0.5f
+                // Unified wallpaperBlurDp semantics across BOTH SMOOTH_PREBLURRED and REALTIME_HAZE!
+                val usePreblurred = !forceCrispCustomWallpaper && settings.wallpaperBlurDp > 0.5f
                 val targetFile = remember(
                     settings.customWallpaperVersion,
-                    settings.customBlurVersion,
+                    settings.customWallpaperBlurVersion,
                     usePreblurred
                 ) {
-                    if (usePreblurred && WallpaperRepository.blurredFile(context).isFile) {
-                        WallpaperRepository.blurredFile(context)
+                    if (usePreblurred && WallpaperRepository.wallpaperBlurredFile(context).isFile) {
+                        WallpaperRepository.wallpaperBlurredFile(context)
                     } else {
                         WallpaperRepository.wallpaperFile(context)
                     }
                 }
                 if (settings.hasCustomWallpaper && targetFile.isFile) {
-                    val cacheKey = if (usePreblurred) {
-                        "custom_bg_blur_${settings.customBlurVersion}"
+                    val cacheKey = if (usePreblurred && targetFile.name == WallpaperRepository.wallpaperBlurredFile(context).name) {
+                        "custom_bg_wb_${settings.customWallpaperBlurVersion}"
                     } else {
                         "custom_bg_${settings.customWallpaperVersion}"
                     }

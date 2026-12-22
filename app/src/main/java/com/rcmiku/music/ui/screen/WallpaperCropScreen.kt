@@ -276,7 +276,8 @@ fun WallpaperCropScreen(
                                         userZoom = userZoom,
                                         offsetX = offsetX,
                                         offsetY = offsetY,
-                                        blurRadiusDp = settings.blurRadiusDp
+                                        wallpaperBlurDp = settings.wallpaperBlurDp,
+                                        glassBlurDp = settings.glassBlurDp
                                     ).onSuccess {
                                         Toast.makeText(context, "壁纸已裁剪并应用", Toast.LENGTH_SHORT).show()
                                         navController.navigateUp()
