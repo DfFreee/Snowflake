@@ -68,7 +68,7 @@ import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.DislikedTrackRepository
-import com.rcmiku.music.island.GlobalDynamicIslandService
+import com.rcmiku.music.island.DynamicIslandOverlayController
 import com.rcmiku.music.island.InAppIslandBus
 import com.rcmiku.music.island.InAppIslandEvent
 import com.rcmiku.music.playback.IntelligenceModeState
@@ -194,12 +194,12 @@ fun MainScreen() {
     val currentArtist = playerState?.mediaMetadata?.artist?.toString().orEmpty()
     var currentPlayMediaId by rememberPreference(currentPlayMediaIdKey, 0)
 
-    // Keep global camera-cutout Dynamic Island service synced with user setting & permission
+    // Keep Dynamic Island overlay controller synced immediately on setting changes
     LaunchedEffect(appearance.globalIslandEnabled) {
-        GlobalDynamicIslandService.syncRunning(context, appearance.globalIslandEnabled)
+        DynamicIslandOverlayController.onSettingsOrPermissionChanged(context)
     }
     val globalIslandActive = appearance.globalIslandEnabled &&
-        GlobalDynamicIslandService.canDrawOverlays(context)
+        DynamicIslandOverlayController.canDrawOverlays(context)
 
     // Sample album artwork dominant accent color asynchronously when track changes
     var artworkAccentColor by remember {

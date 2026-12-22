@@ -44,6 +44,7 @@ import com.rcmiku.music.appearance.GlassRenderMode
 import com.rcmiku.music.appearance.GlassStyle
 import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.appearance.WallpaperRepository
+import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -113,6 +114,7 @@ private const val LIQUID_GLASS_AGSL = """
     }
 """
 
+@OptIn(ExperimentalHazeApi::class)
 @Composable
 fun Modifier.snowflakeGlass(
     shape: Shape,

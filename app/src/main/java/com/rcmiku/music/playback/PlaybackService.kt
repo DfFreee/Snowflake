@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -63,6 +64,7 @@ import com.rcmiku.music.data.LibraryRefreshBus
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.removeSongAndAdvance
 import com.rcmiku.music.extensions.updateMediaItemUri
+import com.rcmiku.music.island.DynamicIslandOverlayController
 import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.utils.FavoriteSongIdsUtil
 import com.rcmiku.music.utils.dataStore
@@ -302,6 +304,33 @@ class PlaybackService : MediaSessionService() {
         observeFavoriteSongIds()
         observeScrobble(player)
         registerOutputDisconnectGuards()
+        DynamicIslandOverlayController.bindPlaybackHost(
+            service = this,
+            player = player,
+            actions = object : DynamicIslandOverlayController.PlaybackHostActions {
+                override fun toggleLike(songId: Long, currentlyLiked: Boolean) {
+                    this@PlaybackService.toggleLike(!currentlyLiked, songId)
+                }
+
+                override fun dislikeCurrentTrack(song: Song, mediaId: String) {
+                    val isIntel = IntelligenceModeState.active.value
+                    scope.launch {
+                        DislikedTrackRepository.dislikeSong(
+                            context = applicationContext,
+                            song = song,
+                            isIntelligenceOrFm = isIntel
+                        )
+                    }
+                    player.removeSongAndAdvance(mediaId)
+                    updateCustomLayout()
+                }
+            }
+        )
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        DynamicIslandOverlayController.onConfigurationChanged(this, newConfig)
     }
 
     private fun registerOutputDisconnectGuards() {
@@ -335,6 +364,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        DynamicIslandOverlayController.unbindPlaybackHost(this)
         unregisterOutputDisconnectGuards()
         scrobbleJob?.cancel()
         scope.cancel()

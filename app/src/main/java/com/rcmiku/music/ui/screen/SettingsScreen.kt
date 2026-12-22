@@ -79,7 +79,7 @@ import com.rcmiku.music.constants.themeSeedColorKey
 import com.rcmiku.music.constants.unblockBaseUrlKey
 import com.rcmiku.music.constants.use40DpIconKey
 import com.rcmiku.music.data.DislikedTrackRepository
-import com.rcmiku.music.island.GlobalDynamicIslandService
+import com.rcmiku.music.island.DynamicIslandOverlayController
 import com.rcmiku.music.playback.AudioCache
 import com.rcmiku.music.ui.components.CacheManagementDialog
 import com.rcmiku.music.ui.components.Dialog
@@ -128,14 +128,12 @@ fun SettingsScreen(navController: NavHostController) {
 
     val appearance by remember { AppearanceRepository.observe(context) }
         .collectAsState(initial = AppearanceSettings())
-    var canOverlay by remember { mutableStateOf(GlobalDynamicIslandService.canDrawOverlays(context)) }
+    var canOverlay by remember { mutableStateOf(DynamicIslandOverlayController.canDrawOverlays(context)) }
     val overlaySettingsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
-        canOverlay = GlobalDynamicIslandService.canDrawOverlays(context)
-        if (canOverlay && appearance.globalIslandEnabled) {
-            GlobalDynamicIslandService.syncRunning(context, true)
-        }
+        canOverlay = DynamicIslandOverlayController.canDrawOverlays(context)
+        DynamicIslandOverlayController.onSettingsOrPermissionChanged(context)
     }
     val openOverlaySettings: () -> Unit = {
         val intent = Intent(
@@ -373,7 +371,7 @@ fun SettingsScreen(navController: NavHostController) {
                                         AppearanceRepository.update(context) {
                                             it.copy(globalIslandEnabled = checked)
                                         }
-                                        GlobalDynamicIslandService.syncRunning(context, checked)
+                                        DynamicIslandOverlayController.onSettingsOrPermissionChanged(context)
                                     }
                                 }
                             )
@@ -463,7 +461,7 @@ fun SettingsScreen(navController: NavHostController) {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Snowflake v1.2.4",
+                        text = "Snowflake v1.2.5",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                         modifier = Modifier
@@ -487,7 +485,7 @@ fun SettingsScreen(navController: NavHostController) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Snowflake v1.2.4 遵循 GNU General Public License v3.0 (GPLv3)。",
+                        text = "Snowflake v1.2.5 遵循 GNU General Public License v3.0 (GPLv3)。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(

@@ -10,6 +10,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
@@ -28,6 +29,7 @@ import androidx.core.content.IntentCompat
 import com.rcmiku.music.MainActivity
 import com.rcmiku.music.R
 import com.rcmiku.music.data.RecognizeHistoryRepository
+import com.rcmiku.music.island.DynamicIslandOverlayController
 import com.rcmiku.ncmapi.afp.AfpFingerprintEngine
 import com.rcmiku.ncmapi.api.recognize.RecognizeApi
 import kotlinx.coroutines.CoroutineScope
@@ -109,6 +111,7 @@ class AudioRecognizeForegroundService : Service() {
                         0
                     }
                 )
+                DynamicIslandOverlayController.bindRecognizeHost(this)
                 beginMicCapture()
             }
 
@@ -162,6 +165,7 @@ class AudioRecognizeForegroundService : Service() {
                     return START_NOT_STICKY
                 }
 
+                DynamicIslandOverlayController.bindRecognizeHost(this)
                 beginInternalCapture(resultCode, resultData)
             }
 
@@ -566,7 +570,13 @@ class AudioRecognizeForegroundService : Service() {
         stopSelf()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        DynamicIslandOverlayController.onConfigurationChanged(this, newConfig)
+    }
+
     override fun onDestroy() {
+        DynamicIslandOverlayController.unbindRecognizeHost(this)
         stopSelfSafely()
         serviceScope.cancel()
         super.onDestroy()
