@@ -1,15 +1,23 @@
 package com.rcmiku.music.viewModel
 
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
+import android.os.SystemClock
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.rcmiku.music.data.DislikedTrackFilter
+import com.rcmiku.music.data.DislikedTrackRepository
+import com.rcmiku.music.data.LibraryRefreshBus
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.api.account.UserPlaylistType
+import com.rcmiku.ncmapi.api.playlist.PlaylistApi
+import com.rcmiku.ncmapi.api.recommend.RecommendApi
 import com.rcmiku.ncmapi.model.FavoriteSongResponse
 import com.rcmiku.ncmapi.model.Playlist
+import com.rcmiku.ncmapi.model.Song
 import com.rcmiku.ncmapi.model.UserInfoBatch
+import com.rcmiku.ncmapi.utils.CookieProvider
 import com.rcmiku.ncmapi.utils.json
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -39,14 +47,37 @@ class LibraryScreenViewModel @Inject constructor(
     private val _userPlaylists = MutableStateFlow<List<Playlist>>(emptyList())
     val userPlaylists: StateFlow<List<Playlist>> = _userPlaylists.asStateFlow()
 
+    private var lastRefreshElapsedMs: Long = 0L
+
     init {
         viewModelScope.launch {
             context.dataStore.data.first().let { preferences ->
-                preferences[cachedUserInfoKey]?.let { cached -> runCatching { json.decodeFromString<UserInfoBatch>(cached) }.onSuccess { _userInfo.value = it } }
-                preferences[cachedFavoriteSongKey]?.let { cached -> runCatching { json.decodeFromString<FavoriteSongResponse>(cached) }.onSuccess { _favoriteSong.value = it } }
-                preferences[cachedUserPlaylistsKey]?.let { cached -> runCatching { json.decodeFromString<List<Playlist>>(cached) }.onSuccess { _userPlaylists.value = it } }
+                preferences[cachedUserInfoKey]?.let { cached ->
+                    runCatching { json.decodeFromString<UserInfoBatch>(cached) }
+                        .onSuccess { _userInfo.value = it }
+                }
+                preferences[cachedFavoriteSongKey]?.let { cached ->
+                    runCatching { json.decodeFromString<FavoriteSongResponse>(cached) }
+                        .onSuccess { _favoriteSong.value = it }
+                }
+                preferences[cachedUserPlaylistsKey]?.let { cached ->
+                    runCatching { json.decodeFromString<List<Playlist>>(cached) }
+                        .onSuccess { _userPlaylists.value = it }
+                }
             }
             observeUserIdChanges()
+        }
+
+        // Instant refresh whenever playlists, likes, or subscriptions change anywhere in the app
+        viewModelScope.launch {
+            LibraryRefreshBus.events.collect {
+                val uid = _userInfo.value?.account?.profile?.userId ?: return@collect
+                if (uid > 0L && CookieProvider.isLoggedIn()) {
+                    lastRefreshElapsedMs = SystemClock.elapsedRealtime()
+                    fetchFavoriteSong(uid)
+                    fetchUserPlaylists(uid)
+                }
+            }
         }
     }
 
@@ -55,8 +86,28 @@ class LibraryScreenViewModel @Inject constructor(
             AccountApi.accountInfo().onSuccess {
                 _userInfo.value = it
                 context.dataStore.edit { preferences -> preferences[cachedUserInfoKey] = json.encodeToString(it) }
+                val uid = it.account.profile.userId
+                if (uid > 0L) {
+                    lastRefreshElapsedMs = SystemClock.elapsedRealtime()
+                    fetchFavoriteSong(uid)
+                    fetchUserPlaylists(uid)
+                }
             }
         }
+    }
+
+    /**
+     * Silently refresh playlists & liked count on ON_RESUME / tab re-entry with a 3s throttle.
+     */
+    fun refreshIfStale(minIntervalMs: Long = 3_000L) {
+        if (!CookieProvider.isLoggedIn()) return
+        val uid = _userInfo.value?.account?.profile?.userId ?: return
+        if (uid <= 0L) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRefreshElapsedMs < minIntervalMs) return
+        lastRefreshElapsedMs = now
+        fetchFavoriteSong(uid)
+        fetchUserPlaylists(uid)
     }
 
     private fun fetchFavoriteSong(userId: Long) {
@@ -74,12 +125,31 @@ class LibraryScreenViewModel @Inject constructor(
                 userId = userId,
                 userPlaylistType = UserPlaylistType.CREATE
             ).onSuccess { response ->
-                val playlists = response.data?.playlist.orEmpty()
+                val playlists = response.data.playlist
                 _userPlaylists.value = playlists
                 context.dataStore.edit { preferences -> preferences[cachedUserPlaylistsKey] = json.encodeToString(playlists) }
             }
         }
     }
+
+    suspend fun loadIntelligenceFromFavorite(playlist: Playlist, currentSongId: Long?): Result<List<Song>> =
+        runCatching {
+            val tracks = PlaylistApi.playlistV6Detail(playlist.id)
+                .getOrThrow().playlist.getAllTracks()
+            if (tracks.isEmpty()) error("「我喜欢的音乐」中还没有歌曲")
+            val blocked = DislikedTrackRepository.observeIds(context).first()
+            val blockedArtists = DislikedTrackRepository.observeArtistIds(context).first()
+            val seed = tracks.firstOrNull { it.id == currentSongId }
+                ?: tracks.filterNot { it.id in blocked || it.ar.any { a -> a.id in blockedArtists } }.randomOrNull()
+                ?: tracks.first()
+            val intel = RecommendApi.intelligenceList(
+                songId = seed.id,
+                playlistId = playlist.id,
+                startMusicId = seed.id,
+                count = 50
+            ).getOrThrow()
+            DislikedTrackFilter.filterSongs(intel, blocked, blockedArtists).ifEmpty { listOf(seed) }
+        }
 
     fun clear() {
         _userInfo.value = null
@@ -94,10 +164,11 @@ class LibraryScreenViewModel @Inject constructor(
                 .mapLatest { it?.account?.profile?.userId }
                 .distinctUntilChanged()
                 .collectLatest { userId ->
-                    if (userId == null) {
+                    if (userId == null || userId <= 0L) {
                         _favoriteSong.value = null
                         _userPlaylists.value = emptyList()
                     } else {
+                        lastRefreshElapsedMs = SystemClock.elapsedRealtime()
                         fetchFavoriteSong(userId)
                         fetchUserPlaylists(userId)
                     }

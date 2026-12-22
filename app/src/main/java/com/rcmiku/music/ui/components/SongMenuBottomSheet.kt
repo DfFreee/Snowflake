@@ -48,6 +48,7 @@ import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.R
 import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.data.DislikedTrackRepository
+import com.rcmiku.music.data.LibraryRefreshBus
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.addToPlaylist
 import com.rcmiku.music.extensions.insertToPlaylist
@@ -321,6 +322,7 @@ fun SongMenuBottomSheet(
                                                         context,
                                                         songId
                                                     )
+                                                LibraryRefreshBus.notifyChanged()
                                             }.onFailure { error ->
                                                 reportLikeFailure(context, like, songId, userId, error)
                                             }
@@ -374,6 +376,51 @@ fun SongMenuBottomSheet(
                                 text = stringResource(R.string.dislike),
                                 style = MaterialTheme.typography.titleMedium
                             )
+                        }
+                    }
+                }
+
+                val primaryBlockArtist = song?.ar?.firstOrNull { it.id > 0L }
+                if (primaryBlockArtist != null) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(8.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(64.dp)
+                                    .clickable {
+                                        val targetSong = song
+                                        onDismiss()
+                                        scope.launch {
+                                            DislikedTrackRepository.dislikeArtist(
+                                                context = context,
+                                                artistId = primaryBlockArtist.id,
+                                                artistName = primaryBlockArtist.name
+                                            )
+                                            if (targetSong != null &&
+                                                mediaController?.currentMediaItem?.mediaId == targetSong.id.toString()
+                                            ) {
+                                                mediaController.removeSongAndAdvance(targetSong.id.toString())
+                                            }
+                                        }
+                                    }, verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Artist,
+                                    contentDescription = null,
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                                Text(
+                                    text = "屏蔽歌手：${primaryBlockArtist.name}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(end = 12.dp)
+                                )
+                            }
                         }
                     }
                 }

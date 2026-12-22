@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rcmiku.music.data.DislikedTrackFilter
 import com.rcmiku.music.data.DislikedTrackRepository
+import com.rcmiku.music.data.LibraryRefreshBus
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.api.playlist.PlaylistApi
@@ -117,6 +118,7 @@ class PlaylistScreenViewModel @Inject constructor(
             playlistId?.let {
                 PlaylistApi.playlistSub(id = it, isSub = isSub).onSuccess {
                     fetchPlaylistInfo()
+                    LibraryRefreshBus.notifyChanged()
                 }
             }
         }
@@ -127,8 +129,9 @@ class PlaylistScreenViewModel @Inject constructor(
         val tracks = _playlistDetail.value?.playlist?.getAllTracks().orEmpty()
         if (tracks.isEmpty()) error("歌单暂无歌曲")
         val blocked = DislikedTrackRepository.observeIds(context).first()
+        val blockedArtists = DislikedTrackRepository.observeArtistIds(context).first()
         val seed = tracks.firstOrNull { it.id == seedSongId }
-            ?: tracks.filterNot { it.id in blocked }.randomOrNull()
+            ?: tracks.filterNot { it.id in blocked || it.ar.any { a -> a.id in blockedArtists } }.randomOrNull()
             ?: tracks.first()
         val list = RecommendApi.intelligenceList(
             songId = seed.id,
@@ -136,7 +139,7 @@ class PlaylistScreenViewModel @Inject constructor(
             startMusicId = seed.id,
             count = 50
         ).getOrThrow()
-        DislikedTrackFilter.filterSongs(list, blocked).ifEmpty { listOf(seed) }
+        DislikedTrackFilter.filterSongs(list, blocked, blockedArtists).ifEmpty { listOf(seed) }
     }
 
 }

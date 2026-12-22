@@ -107,7 +107,7 @@ object RecognizeApi {
         }.sortedWith(
             compareByDescending<AudioMatchCandidate> { it.matchScore }
                 .thenBy { it.startTimeMs }
-        )
+        ).distinctBy { it.song.id }
 
         return AudioMatchResponse(code = code, candidates = candidates, rawBody = body)
     }

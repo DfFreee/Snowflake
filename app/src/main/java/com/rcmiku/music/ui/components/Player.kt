@@ -2,8 +2,10 @@ package com.rcmiku.music.ui.components
 
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,11 +23,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,6 +43,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -99,7 +104,7 @@ import com.rcmiku.ncmapi.utils.json
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun Player(
     mediaMetadata: MediaMetadata,
@@ -309,15 +314,17 @@ fun Player(
                             }
                         }
                         if (!isLocalTrack) {
-                            FilledTonalIconButton(
-                                onClick = {
-                                    val target = currentSong ?: onlineSongId?.let { id ->
-                                        Song(
-                                            id = id,
-                                            name = mediaMetadata.title?.toString().orEmpty(),
-                                            ar = listOf(Artist(name = mediaMetadata.artist?.toString().orEmpty()))
-                                        )
-                                    } ?: return@FilledTonalIconButton
+                            var showDislikeChoiceDialog by remember { mutableStateOf(false) }
+                            val primaryArtist = currentSong?.ar?.firstOrNull { it.id > 0L }
+                            val dislikeAction: () -> Unit = {
+                                val target = currentSong ?: onlineSongId?.let { id ->
+                                    Song(
+                                        id = id,
+                                        name = mediaMetadata.title?.toString().orEmpty(),
+                                        ar = listOf(Artist(name = mediaMetadata.artist?.toString().orEmpty()))
+                                    )
+                                }
+                                if (target != null) {
                                     val targetMediaId = mediaId ?: target.id.toString()
                                     coroutineScope.launch {
                                         DislikedTrackRepository.dislikeSong(
@@ -328,10 +335,95 @@ fun Player(
                                         mediaController?.removeSongAndAdvance(targetMediaId)
                                     }
                                 }
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier
+                                    .padding(4.dp)
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .combinedClickable(
+                                        onClick = dislikeAction,
+                                        onLongClick = {
+                                            if (primaryArtist != null) {
+                                                showDislikeChoiceDialog = true
+                                            } else {
+                                                dislikeAction()
+                                            }
+                                        }
+                                    )
                             ) {
-                                Icon(
-                                    imageVector = HeartBroken,
-                                    contentDescription = stringResource(R.string.dislike)
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = HeartBroken,
+                                        contentDescription = stringResource(R.string.dislike),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            if (showDislikeChoiceDialog && primaryArtist != null) {
+                                AlertDialog(
+                                    onDismissRequest = { showDislikeChoiceDialog = false },
+                                    title = { Text("不想听什么？") },
+                                    text = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                text = "长按碎心可选择仅屏蔽当前歌曲，或将歌手「${primaryArtist.name}」加入屏蔽列表。",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            SnowflakeGlassSurface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        showDislikeChoiceDialog = false
+                                                        dislikeAction()
+                                                    }
+                                            ) {
+                                                Text(
+                                                    text = "仅屏蔽这首歌",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                                                )
+                                            }
+                                            SnowflakeGlassSurface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        showDislikeChoiceDialog = false
+                                                        val targetMediaId = mediaId ?: currentSong?.id?.toString()
+                                                        coroutineScope.launch {
+                                                            DislikedTrackRepository.dislikeArtist(
+                                                                context = context,
+                                                                artistId = primaryArtist.id,
+                                                                artistName = primaryArtist.name
+                                                            )
+                                                            if (targetMediaId != null) {
+                                                                mediaController?.removeSongAndAdvance(targetMediaId)
+                                                            }
+                                                        }
+                                                    }
+                                            ) {
+                                                Text(
+                                                    text = "屏蔽歌手：${primaryArtist.name}",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = { showDislikeChoiceDialog = false }) {
+                                            Text("取消")
+                                        }
+                                    }
                                 )
                             }
                             FilledIconButton(

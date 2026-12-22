@@ -112,152 +112,105 @@ fun SearchScreen(
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }
     var selectSong by remember { mutableStateOf<Song?>(null) }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .semantics { isTraversalGroup = true }) {
-        SearchBar(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .semantics { traversalIndex = 0f },
-            inputField = {
-                SearchBarDefaults.InputField(
-                    query = searchValue,
-                    onQueryChange = {
-                        searchValue = it
-                        if (it.isNotEmpty())
-                            searchViewModel.fetchSearchKeyword(it)
-                    },
-                    onSearch = {
-                        expanded = false
-                        searchViewModel.updateSearchValue(it)
-                        focusManager.clearFocus()
-                        keyboardController?.hide()
-                    },
-                    expanded = expanded,
-                    onExpandedChange = {
-                        expanded = it
-                    },
-                    placeholder = { Text(stringResource(R.string.search)) },
-                    leadingIcon = {
-                        IconButton(onClick = {
-                            if (!expanded)
-                                navController.navigateUp()
-                            else
-                                expanded = false
-                        }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                contentDescription = null
-                            )
-                        }
-                    },
-                    trailingIcon = {
-                        IconButton(onClick = { navController.navigate(Screen.Recognize.route) }) {
-                            Icon(
-                                imageVector = GraphicEq,
-                                contentDescription = stringResource(R.string.song_recognize)
-                            )
-                        }
-                    }
-                )
+    val bottomContentPadding = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current
+
+    val searchInputField: @Composable () -> Unit = {
+        SearchBarDefaults.InputField(
+            query = searchValue,
+            onQueryChange = {
+                searchValue = it
+                if (it.isNotEmpty())
+                    searchViewModel.fetchSearchKeyword(it)
+            },
+            onSearch = {
+                expanded = false
+                searchViewModel.updateSearchValue(it)
+                focusManager.clearFocus()
+                keyboardController?.hide()
             },
             expanded = expanded,
-            onExpandedChange = {
-                expanded = it
+            onExpandedChange = { expanded = it },
+            placeholder = { Text(stringResource(R.string.search)) },
+            leadingIcon = {
+                IconButton(onClick = {
+                    if (!expanded)
+                        navController.navigateUp()
+                    else
+                        expanded = false
+                }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = null
+                    )
+                }
             },
-            content = {
-                LazyColumn {
-                    suggestKeywordResponseState?.data?.suggests?.let {
-                        items(it) { item ->
-                            SuggestItem(history = false, query = item.keyword, onInsert = {
-                                searchValue = item.keyword
-                                focusManager.clearFocus()
-                            }, onClick = {
-                                searchValue = item.keyword
-                                expanded = false
-                                searchViewModel.updateSearchValue(item.keyword)
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                            }, onDelete = {
-
-                            })
-                        }
-                    }
-
-                    if (searchHistoryState.isNotEmpty()) {
-                        item {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "搜索记录",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                TextButton(
-                                    onClick = {
-                                        searchViewModel.clearSearchHistory()
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Remove,
-                                        contentDescription = null
-                                    )
-                                    Text(text = "清空")
-                                }
-                            }
-                        }
-                    }
-
-                    items(searchHistoryState) {
-                        SuggestItem(history = true, query = it, onInsert = {
-                            searchValue = it
-                            focusManager.clearFocus()
-                        }, onClick = {
-                            searchValue = it
-                            expanded = false
-                            searchViewModel.updateSearchValue(it)
-                            focusManager.moveFocus(FocusDirection.Right)
-                            keyboardController?.hide()
-                        }, onDelete = {
-                            searchViewModel.deleteSearchQuery(it)
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        })
-                    }
+            trailingIcon = {
+                IconButton(onClick = { navController.navigate(Screen.Recognize.route) }) {
+                    Icon(
+                        imageVector = GraphicEq,
+                        contentDescription = stringResource(R.string.song_recognize)
+                    )
                 }
             }
         )
+    }
 
-        Column(Modifier.padding(top = 100.dp)) {
-            SecondaryTabRow(
-                selectedTabIndex = state,
-                indicator = {
-                    FancyIndicator(
-                        MaterialTheme.colorScheme.primary,
-                        Modifier.tabIndicatorOffset(state)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .semantics { isTraversalGroup = true }
+    ) {
+        if (!expanded) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    SearchBar(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .semantics { traversalIndex = 0f },
+                        inputField = searchInputField,
+                        expanded = false,
+                        onExpandedChange = { expanded = it },
+                        content = {}
                     )
                 }
-            ) {
-                tab.forEachIndexed { index, item ->
-                    Tab(
-                        modifier = Modifier.clip(MaterialTheme.shapes.small),
-                        selected = state == index,
-                        onClick = {
-                            state = index
-                            searchViewModel.updateSearchType(item.first)
-                        },
-                        text = { Text(item.second) })
-                }
-            }
 
-            LazyColumn(
-                modifier = Modifier.semantics { traversalIndex = 1f }
-            ) {
+                Spacer(Modifier.height(6.dp))
+
+                SecondaryTabRow(
+                    selectedTabIndex = state,
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    indicator = {
+                        FancyIndicator(
+                            MaterialTheme.colorScheme.primary,
+                            Modifier.tabIndicatorOffset(state)
+                        )
+                    }
+                ) {
+                    tab.forEachIndexed { index, item ->
+                        Tab(
+                            modifier = Modifier.clip(MaterialTheme.shapes.small),
+                            selected = state == index,
+                            onClick = {
+                                state = index
+                                searchViewModel.updateSearchType(item.first)
+                            },
+                            text = { Text(item.second) }
+                        )
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { traversalIndex = 1f },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        bottom = bottomContentPadding
+                    )
+                ) {
 
                 when (searchType) {
                     SearchType.Album -> {
@@ -379,7 +332,84 @@ fun SearchScreen(
                 }
 
                 item {
-                    Spacer(Modifier.padding(bottom = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current))
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+        }
+        }
+
+        if (expanded) {
+            SearchBar(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .semantics { traversalIndex = 0f },
+                inputField = searchInputField,
+                expanded = true,
+                onExpandedChange = { expanded = it }
+            ) {
+                LazyColumn(
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomContentPadding)
+                ) {
+                    suggestKeywordResponseState?.data?.suggests?.let {
+                        items(it) { item ->
+                            SuggestItem(history = false, query = item.keyword, onInsert = {
+                                searchValue = item.keyword
+                                focusManager.clearFocus()
+                            }, onClick = {
+                                searchValue = item.keyword
+                                expanded = false
+                                searchViewModel.updateSearchValue(item.keyword)
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            }, onDelete = {})
+                        }
+                    }
+
+                    if (searchHistoryState.isNotEmpty()) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "搜索记录",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                TextButton(
+                                    onClick = {
+                                        searchViewModel.clearSearchHistory()
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Remove,
+                                        contentDescription = null
+                                    )
+                                    Text(text = "清空")
+                                }
+                            }
+                        }
+                    }
+
+                    items(searchHistoryState) {
+                        SuggestItem(history = true, query = it, onInsert = {
+                            searchValue = it
+                            focusManager.clearFocus()
+                        }, onClick = {
+                            searchValue = it
+                            expanded = false
+                            searchViewModel.updateSearchValue(it)
+                            focusManager.moveFocus(FocusDirection.Right)
+                            keyboardController?.hide()
+                        }, onDelete = {
+                            searchViewModel.deleteSearchQuery(it)
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        })
+                    }
                 }
             }
         }

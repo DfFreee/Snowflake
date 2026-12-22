@@ -57,7 +57,9 @@ import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.constants.audioQualityKey
 import com.rcmiku.music.constants.use40DpIconKey
 import com.rcmiku.music.constants.userIdKye
+import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.DislikedTrackRepository
+import com.rcmiku.music.data.LibraryRefreshBus
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.removeSongAndAdvance
 import com.rcmiku.music.extensions.updateMediaItemUri
@@ -67,6 +69,7 @@ import com.rcmiku.music.utils.dataStore
 import com.rcmiku.music.utils.enumPreference
 import com.rcmiku.music.utils.preference
 import com.rcmiku.music.utils.reportLikeFailure
+import com.rcmiku.ncmapi.api.UNBLOCK_BASE_URL
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.api.player.SongLevel
 import com.rcmiku.ncmapi.model.Artist
@@ -380,6 +383,7 @@ class PlaybackService : MediaSessionService() {
                 } else {
                     FavoriteSongIdsUtil.removeSongId(applicationContext, songId)
                 }
+                LibraryRefreshBus.notifyChanged()
             }.onFailure { error ->
                 reportLikeFailure(applicationContext, like, songId, userId, error)
             }
@@ -403,6 +407,12 @@ class PlaybackService : MediaSessionService() {
                         "message=${error.message?.take(240)} cause=${error.cause?.javaClass?.simpleName}:" +
                         "${error.cause?.message?.take(180)}"
                 )
+                val notice = if (UNBLOCK_BASE_URL.isBlank()) {
+                    "该歌曲受版权或 VIP 限制暂无法播放，可尝试切换其他版本或在设置中配置解锁服务器"
+                } else {
+                    "该版本暂无法播放，请尝试切换其他版本"
+                }
+                DislikeFeedbackBus.showMessage(notice)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {

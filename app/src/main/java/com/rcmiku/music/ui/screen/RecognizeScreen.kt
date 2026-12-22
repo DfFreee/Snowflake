@@ -88,6 +88,7 @@ import com.rcmiku.music.extensions.insertToPlaylist
 import com.rcmiku.music.recognize.AudioRecognizeForegroundService
 import com.rcmiku.music.recognize.RecognizeCaptureHub
 import com.rcmiku.music.recognize.RecognizeSourceMode
+import com.rcmiku.music.recognize.RecognizeStateGuard
 import com.rcmiku.music.recognize.RecognizeUiState
 import com.rcmiku.music.ui.icons.Favorite
 import com.rcmiku.music.ui.icons.FavoriteFill
@@ -166,6 +167,8 @@ fun RecognizeScreen(
 
     fun triggerRecognize(mode: RecognizeSourceMode) {
         if (uiState is RecognizeUiState.Listening) {
+            // Immediate synchronous UI reset so single tap always cancels instantaneously
+            RecognizeCaptureHub.reset()
             AudioRecognizeForegroundService.stop(context)
             return
         }
@@ -210,6 +213,7 @@ fun RecognizeScreen(
                 } else {
                     FavoriteSongIdsUtil.removeSongId(context, song.id)
                 }
+                com.rcmiku.music.data.LibraryRefreshBus.notifyChanged()
             }.onFailure { err ->
                 reportLikeFailure(context, like, song.id, userId, err)
             }
@@ -332,7 +336,10 @@ fun RecognizeScreen(
                     )
 
                     if (isListening) {
-                        OutlinedButton(onClick = { AudioRecognizeForegroundService.stop(context) }) {
+                        OutlinedButton(onClick = {
+                            RecognizeCaptureHub.reset()
+                            AudioRecognizeForegroundService.stop(context)
+                        }) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = null,
@@ -347,25 +354,49 @@ fun RecognizeScreen(
 
             if (uiState is RecognizeUiState.Matched) {
                 val matched = uiState as RecognizeUiState.Matched
-                val primary = matched.candidates.firstOrNull()
-                if (primary != null) {
+                val topCandidates = RecognizeStateGuard.deduplicateTopCandidates(
+                    matched.candidates,
+                    RecognizeStateGuard.MAX_CANDIDATES
+                )
+                if (topCandidates.isNotEmpty()) {
                     item {
-                        RecognizeResultCard(
-                            candidate = primary,
-                            isLiked = primary.song.id in favoriteIds,
-                            extraCandidates = matched.candidates.drop(1),
-                            showExtra = showExtraCandidates,
-                            onToggleExtra = { showExtraCandidates = !showExtraCandidates },
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "匹配结果（${topCandidates.size}）",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            TextButton(onClick = {
+                                RecognizeCaptureHub.reset()
+                                triggerRecognize(selectedMode)
+                            }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.continue_recognize))
+                            }
+                        }
+                    }
+
+                    items(topCandidates.size, key = { idx -> "cand_${topCandidates[idx].song.id}" }) { index ->
+                        val cand = topCandidates[index]
+                        RecognizeCandidateCard(
+                            candidate = cand,
+                            rank = index + 1,
+                            isLiked = cand.song.id in favoriteIds,
                             onPlay = { song -> mediaController?.addSong(song) },
                             onPlayNext = { song ->
                                 mediaController?.insertToPlaylist(song)
                                 DislikeFeedbackBus.showMessage("已添加到下一首播放")
                             },
-                            onToggleLike = { song -> toggleLikeSong(song) },
-                            onRecognizeAgain = {
-                                RecognizeCaptureHub.reset()
-                                triggerRecognize(selectedMode)
-                            }
+                            onToggleLike = { song -> toggleLikeSong(song) }
                         )
                     }
                 }
@@ -493,52 +524,76 @@ private fun RippleRecognizeButton(
 }
 
 @Composable
-private fun RecognizeResultCard(
+private fun RecognizeCandidateCard(
     candidate: AudioMatchCandidate,
+    rank: Int,
     isLiked: Boolean,
-    extraCandidates: List<AudioMatchCandidate>,
-    showExtra: Boolean,
-    onToggleExtra: () -> Unit,
     onPlay: (Song) -> Unit,
     onPlayNext: (Song) -> Unit,
-    onToggleLike: (Song) -> Unit,
-    onRecognizeAgain: () -> Unit
+    onToggleLike: (Song) -> Unit
 ) {
     val song = candidate.song
+    val isBest = rank == 1
     Card(
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = RoundedCornerShape(if (isBest) 22.dp else 18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            containerColor = if (isBest) {
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.84f)
+            }
         ),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onPlay(song) }
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 AsyncImage(
                     model = song.al.picUrl.toCoverImageUrl(CoverImageSize.DETAIL),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(72.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .size(if (isBest) 68.dp else 54.dp)
+                        .clip(RoundedCornerShape(12.dp))
                 )
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isBest) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                        }
+                    ) {
+                        Text(
+                            text = if (isBest) "最佳匹配" else "候选 #$rank",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isBest) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
                     Text(
                         text = song.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        style = if (isBest) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (isBest) FontWeight.Bold else FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = song.ar.joinToString(" / ") { it.name }.ifBlank { "未知歌手" },
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -546,8 +601,8 @@ private fun RecognizeResultCard(
                     if (song.al.name.isNotBlank()) {
                         Text(
                             text = song.al.name,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -564,7 +619,7 @@ private fun RecognizeResultCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = { onPlay(song) },
@@ -589,67 +644,6 @@ private fun RecognizeResultCard(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text("下一首")
-                }
-                FilledTonalIconButton(onClick = onRecognizeAgain) {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = stringResource(R.string.continue_recognize)
-                    )
-                }
-            }
-
-            if (extraCandidates.isNotEmpty()) {
-                TextButton(
-                    onClick = onToggleExtra,
-                    modifier = Modifier.align(Alignment.End)
-                ) {
-                    Text(if (showExtra) "收起其他候选" else "查看其他 ${extraCandidates.size} 个候选")
-                }
-
-                AnimatedVisibility(visible = showExtra) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        HorizontalDivider()
-                        extraCandidates.forEach { other ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(MaterialTheme.shapes.small)
-                                    .clickable { onPlay(other.song) }
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                AsyncImage(
-                                    model = other.song.al.picUrl.toCoverImageUrl(CoverImageSize.LIST),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = other.song.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = other.song.ar.joinToString(" / ") { it.name },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Filled.PlayArrow,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }

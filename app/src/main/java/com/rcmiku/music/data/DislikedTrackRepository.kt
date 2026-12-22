@@ -2,6 +2,7 @@ package com.rcmiku.music.data
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
+import com.rcmiku.music.constants.dislikedArtistsKey
 import com.rcmiku.music.constants.dislikedTracksKey
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.ncmapi.api.recommend.RecommendApi
@@ -29,15 +30,62 @@ data class DislikedTrack(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+@Serializable
+data class DislikedArtist(
+    val artistId: Long,
+    val artistName: String,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
 enum class DislikedTrackSortOrder(val label: String) {
     RECENT("最近屏蔽"),
-    TITLE("歌名 A-Z")
+    TITLE("名称 A-Z")
 }
 
 object DislikedTrackFilter {
-    fun filterSongs(songs: List<Song>, dislikedIds: Set<Long>): List<Song> {
-        if (dislikedIds.isEmpty()) return songs
-        return songs.filterNot { it.id in dislikedIds }
+    fun filterSongs(
+        songs: List<Song>,
+        dislikedIds: Set<Long>,
+        dislikedArtistIds: Set<Long> = emptySet()
+    ): List<Song> {
+        if (dislikedIds.isEmpty() && dislikedArtistIds.isEmpty()) return songs
+        return songs.filterNot { song ->
+            song.id in dislikedIds ||
+                (dislikedArtistIds.isNotEmpty() && song.ar.any { it.id > 0L && it.id in dislikedArtistIds })
+        }
+    }
+
+    fun addArtist(current: List<DislikedArtist>, artist: DislikedArtist): List<DislikedArtist> {
+        if (artist.artistId <= 0L) return current
+        val filtered = current.filterNot { it.artistId == artist.artistId }
+        return listOf(artist) + filtered
+    }
+
+    fun removeArtist(current: List<DislikedArtist>, artistId: Long): List<DislikedArtist> =
+        current.filterNot { it.artistId == artistId }
+
+    fun removeArtists(current: List<DislikedArtist>, artistIds: Set<Long>): List<DislikedArtist> {
+        if (artistIds.isEmpty()) return current
+        return current.filterNot { it.artistId in artistIds }
+    }
+
+    fun filterAndSortArtists(
+        artists: List<DislikedArtist>,
+        query: String,
+        sortOrder: DislikedTrackSortOrder
+    ): List<DislikedArtist> {
+        val trimmed = query.trim().lowercase()
+        val filtered = if (trimmed.isEmpty()) {
+            artists
+        } else {
+            artists.filter { it.artistName.lowercase().contains(trimmed) }
+        }
+        return when (sortOrder) {
+            DislikedTrackSortOrder.RECENT -> filtered.sortedByDescending { it.timestamp }
+            DislikedTrackSortOrder.TITLE -> filtered.sortedWith(
+                compareBy<DislikedArtist> { it.artistName.lowercase() }.thenByDescending { it.timestamp }
+            )
+        }
     }
 
     fun addTrack(current: List<DislikedTrack>, track: DislikedTrack): List<DislikedTrack> {
@@ -190,6 +238,68 @@ object DislikedTrackRepository {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
             json.decodeFromString<List<DislikedTrack>>(raw)
+        }.getOrDefault(emptyList())
+    }
+
+    fun observeArtists(context: Context): Flow<List<DislikedArtist>> =
+        context.dataStore.data
+            .map { prefs -> decodeArtists(prefs[dislikedArtistsKey]) }
+            .distinctUntilChanged()
+
+    fun observeArtistIds(context: Context): Flow<Set<Long>> =
+        observeArtists(context)
+            .map { list -> list.mapTo(LinkedHashSet()) { it.artistId } }
+            .distinctUntilChanged()
+
+    suspend fun addArtist(context: Context, artist: DislikedArtist) {
+        context.dataStore.edit { prefs ->
+            val current = decodeArtists(prefs[dislikedArtistsKey])
+            val updated = DislikedTrackFilter.addArtist(current, artist)
+            prefs[dislikedArtistsKey] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeArtist(context: Context, artistId: Long) {
+        context.dataStore.edit { prefs ->
+            val current = decodeArtists(prefs[dislikedArtistsKey])
+            val updated = DislikedTrackFilter.removeArtist(current, artistId)
+            prefs[dislikedArtistsKey] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeArtistsBatch(context: Context, artistIds: Set<Long>) {
+        if (artistIds.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = decodeArtists(prefs[dislikedArtistsKey])
+            val updated = DislikedTrackFilter.removeArtists(current, artistIds)
+            prefs[dislikedArtistsKey] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun clearArtists(context: Context) {
+        context.dataStore.edit { prefs ->
+            prefs[dislikedArtistsKey] = "[]"
+        }
+    }
+
+    suspend fun dislikeArtist(context: Context, artistId: Long, artistName: String) {
+        if (artistId <= 0L) return
+        val cleanName = artistName.ifBlank { "未知歌手" }
+        addArtist(
+            context = context,
+            artist = DislikedArtist(
+                artistId = artistId,
+                artistName = cleanName,
+                timestamp = System.currentTimeMillis()
+            )
+        )
+        DislikeFeedbackBus.showMessage("已屏蔽歌手「$cleanName」")
+    }
+
+    private fun decodeArtists(raw: String?): List<DislikedArtist> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            json.decodeFromString<List<DislikedArtist>>(raw)
         }.getOrDefault(emptyList())
     }
 }

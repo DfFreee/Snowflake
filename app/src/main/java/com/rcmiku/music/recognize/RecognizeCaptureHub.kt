@@ -37,6 +37,29 @@ sealed interface RecognizeUiState {
     ) : RecognizeUiState
 }
 
+object RecognizeStateGuard {
+    const val MAX_CANDIDATES = 5
+
+    fun canEmitListening(stopping: Boolean, terminalReached: Boolean): Boolean =
+        !stopping && !terminalReached
+
+    fun deduplicateTopCandidates(
+        candidates: List<AudioMatchCandidate>,
+        limit: Int = MAX_CANDIDATES
+    ): List<AudioMatchCandidate> {
+        if (candidates.isEmpty() || limit <= 0) return emptyList()
+        val seen = LinkedHashSet<Long>()
+        val result = ArrayList<AudioMatchCandidate>(minOf(candidates.size, limit))
+        for (item in candidates) {
+            if (seen.add(item.song.id)) {
+                result.add(item)
+                if (result.size >= limit) break
+            }
+        }
+        return result
+    }
+}
+
 object RecognizeCaptureHub {
     private val _state = MutableStateFlow<RecognizeUiState>(RecognizeUiState.Idle)
     val state: StateFlow<RecognizeUiState> = _state.asStateFlow()

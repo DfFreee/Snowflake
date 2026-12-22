@@ -50,14 +50,19 @@ class HomeScreenViewModel @Inject constructor(@ApplicationContext private val co
         DislikedTrackRepository.observeIds(context)
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
+    val dislikedArtistIds: StateFlow<Set<Long>> =
+        DislikedTrackRepository.observeArtistIds(context)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
     val recommendSongs: StateFlow<Result<DailySongsResponse>?> =
-        combine(_rawRecommendSongs, dislikedIds) { rawResult, blockedIds ->
+        combine(_rawRecommendSongs, dislikedIds, dislikedArtistIds) { rawResult, blockedIds, blockedArtists ->
             rawResult?.map { response ->
                 response.copy(
                     data = DailySongsData(
                         dailySongs = DislikedTrackFilter.filterSongs(
                             response.data.dailySongs,
-                            blockedIds
+                            blockedIds,
+                            blockedArtists
                         )
                     )
                 )
@@ -140,8 +145,9 @@ class HomeScreenViewModel @Inject constructor(@ApplicationContext private val co
             if (tracks.isEmpty()) error("「我喜欢的音乐」中还没有歌曲")
 
             val blocked = DislikedTrackRepository.observeIds(context).first()
+            val blockedArtists = DislikedTrackRepository.observeArtistIds(context).first()
             val seedSong = tracks.firstOrNull { it.id == currentOnlineSongId }
-                ?: tracks.filterNot { it.id in blocked }.randomOrNull()
+                ?: tracks.filterNot { it.id in blocked || it.ar.any { a -> a.id in blockedArtists } }.randomOrNull()
                 ?: tracks.first()
 
             val intelligenceSongs = RecommendApi.intelligenceList(
@@ -151,7 +157,7 @@ class HomeScreenViewModel @Inject constructor(@ApplicationContext private val co
                 count = 50
             ).getOrThrow()
 
-            val filtered = DislikedTrackFilter.filterSongs(intelligenceSongs, blocked)
+            val filtered = DislikedTrackFilter.filterSongs(intelligenceSongs, blocked, blockedArtists)
             val finalSongs = if (filtered.isNotEmpty()) filtered else listOf(seedSong)
             IntelligenceLaunchResult(playlistId = likedPlaylist.id, songs = finalSongs)
         }

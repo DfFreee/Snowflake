@@ -145,6 +145,7 @@ fun SongListBottomSheet(
                                                 playlistId = selectedId,
                                                 songIds = listOf(songId)
                                             ).onSuccess {
+                                                com.rcmiku.music.data.LibraryRefreshBus.notifyChanged()
                                                 Toast.makeText(
                                                     context,
                                                     context.getText(R.string.add_success),
@@ -179,7 +180,9 @@ fun SongListBottomSheet(
                                                 playlistId = selectedId,
                                                 songIds = listOf(songId),
                                                 manipulateType = PlayManipulateType.DEL
-                                            )
+                                            ).onSuccess {
+                                                com.rcmiku.music.data.LibraryRefreshBus.notifyChanged()
+                                            }
                                             onDismiss()
                                         }
                                     }

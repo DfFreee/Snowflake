@@ -153,6 +153,8 @@ fun SettingsScreen(navController: NavHostController) {
     var logout by rememberSaveable { mutableStateOf(false) }
     val dislikedTracks by remember { DislikedTrackRepository.observeTracks(context) }
         .collectAsState(initial = emptyList())
+    val dislikedArtists by remember { DislikedTrackRepository.observeArtists(context) }
+        .collectAsState(initial = emptyList())
 
     val dynamicColorAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val appearanceSubtitle = when {
@@ -188,8 +190,12 @@ fun SettingsScreen(navController: NavHostController) {
             onClick = { showThemeSeedDialog = true }
         ),
         SettingItemData(
-            title = "屏蔽歌曲管理",
-            subtitle = if (dislikedTracks.isEmpty()) "暂无已屏蔽曲目" else "已屏蔽 ${dislikedTracks.size} 首",
+            title = "屏蔽管理",
+            subtitle = if (dislikedTracks.isEmpty() && dislikedArtists.isEmpty()) {
+                "管理屏蔽歌曲与歌手"
+            } else {
+                "已屏蔽 ${dislikedTracks.size} 首歌 · ${dislikedArtists.size} 位歌手"
+            },
             imageVector = HeartBroken,
             onClick = { navController.navigate(Screen.DislikedTracks.route) }
         ),
@@ -457,7 +463,7 @@ fun SettingsScreen(navController: NavHostController) {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Snowflake v1.1.4",
+                        text = "Snowflake v1.2.0",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                         modifier = Modifier
@@ -481,7 +487,7 @@ fun SettingsScreen(navController: NavHostController) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Snowflake v1.1.4 遵循 GNU General Public License v3.0 (GPLv3)。",
+                        text = "Snowflake v1.2.0 遵循 GNU General Public License v3.0 (GPLv3)。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(

@@ -82,6 +82,7 @@ class AudioRecognizeForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val stopping = AtomicBoolean(false)
+    private val terminalStateReached = AtomicBoolean(false)
 
     private var captureJob: Job? = null
     private var audioRecord: AudioRecord? = null
@@ -99,6 +100,7 @@ class AudioRecognizeForegroundService : Service() {
         when (intent?.action) {
             ACTION_START_MIC -> {
                 stopping.set(false)
+                terminalStateReached.set(false)
                 startForegroundSafe(
                     mode = RecognizeSourceMode.MIC,
                     foregroundType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -112,6 +114,7 @@ class AudioRecognizeForegroundService : Service() {
 
             ACTION_START_INTERNAL -> {
                 stopping.set(false)
+                terminalStateReached.set(false)
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val resultData = IntentCompat.getParcelableExtra(
                     intent,
@@ -163,6 +166,7 @@ class AudioRecognizeForegroundService : Service() {
             }
 
             ACTION_STOP -> {
+                terminalStateReached.set(true)
                 if (RecognizeCaptureHub.state.value is RecognizeUiState.Listening) {
                     RecognizeCaptureHub.reset()
                 }
@@ -276,15 +280,13 @@ class AudioRecognizeForegroundService : Service() {
         // Android 14+ requires registering a callback BEFORE capturing audio/video.
         val callback = object : MediaProjection.Callback() {
             override fun onStop() {
-                if (!stopping.get()) {
-                    if (RecognizeCaptureHub.state.value is RecognizeUiState.Listening) {
-                        RecognizeCaptureHub.update(
-                            RecognizeUiState.NoMatch(
-                                RecognizeSourceMode.INTERNAL,
-                                "内录授权已结束，可重新开始识曲"
-                            )
+                if (!stopping.get() && terminalStateReached.compareAndSet(false, true)) {
+                    RecognizeCaptureHub.update(
+                        RecognizeUiState.NoMatch(
+                            RecognizeSourceMode.INTERNAL,
+                            "内录授权已结束，可重新开始识曲"
                         )
-                    }
+                    )
                     stopSelfSafely()
                 }
             }
@@ -364,21 +366,23 @@ class AudioRecognizeForegroundService : Service() {
 
             try {
                 recorder.startRecording()
-                RecognizeCaptureHub.update(
-                    RecognizeUiState.Listening(
-                        mode = mode,
-                        elapsedSeconds = 0f,
-                        rmsLevel = 0f,
-                        currentAttempt = 0,
-                        statusText = if (mode == RecognizeSourceMode.INTERNAL) {
-                            "正在捕获设备音频…"
-                        } else {
-                            "正在聆听…"
-                        }
+                if (RecognizeStateGuard.canEmitListening(stopping.get(), terminalStateReached.get())) {
+                    RecognizeCaptureHub.update(
+                        RecognizeUiState.Listening(
+                            mode = mode,
+                            elapsedSeconds = 0f,
+                            rmsLevel = 0f,
+                            currentAttempt = 0,
+                            statusText = if (mode == RecognizeSourceMode.INTERNAL) {
+                                "正在捕获设备音频…"
+                            } else {
+                                "正在聆听…"
+                            }
+                        )
                     )
-                )
+                }
 
-                while (!stopping.get() && !matched && totalSamples < maxSamples) {
+                while (!stopping.get() && !terminalStateReached.get() && !matched && totalSamples < maxSamples) {
                     val read = recorder.read(readBuf, 0, readBuf.size)
                     if (read <= 0) {
                         if (read < 0) break
@@ -395,19 +399,21 @@ class AudioRecognizeForegroundService : Service() {
                     if (rms > peakRms) peakRms = rms
                     val elapsedSec = totalSamples.toFloat() / sampleRate.toFloat()
 
-                    RecognizeCaptureHub.update(
-                        RecognizeUiState.Listening(
-                            mode = mode,
-                            elapsedSeconds = elapsedSec,
-                            rmsLevel = rms,
-                            currentAttempt = nextAttemptIdx,
-                            statusText = if (nextAttemptIdx == 0) {
-                                if (mode == RecognizeSourceMode.INTERNAL) "正在捕获设备音频…" else "正在聆听…"
-                            } else {
-                                "正在匹配特征（第 ${nextAttemptIdx} 次）…"
-                            }
+                    if (RecognizeStateGuard.canEmitListening(stopping.get(), terminalStateReached.get())) {
+                        RecognizeCaptureHub.update(
+                            RecognizeUiState.Listening(
+                                mode = mode,
+                                elapsedSeconds = elapsedSec,
+                                rmsLevel = rms,
+                                currentAttempt = nextAttemptIdx,
+                                statusText = if (nextAttemptIdx == 0) {
+                                    if (mode == RecognizeSourceMode.INTERNAL) "正在捕获设备音频…" else "正在聆听…"
+                                } else {
+                                    "正在匹配特征（第 ${nextAttemptIdx} 次）…"
+                                }
+                            )
                         )
-                    )
+                    }
 
                     if (nextAttemptIdx < PROGRESSIVE_WINDOWS_SEC.size) {
                         val targetSec = PROGRESSIVE_WINDOWS_SEC[nextAttemptIdx]
@@ -423,31 +429,33 @@ class AudioRecognizeForegroundService : Service() {
                                     sampleRate = sampleRate,
                                     seconds = targetSec.toDouble()
                                 )
-                                if (hit && !stopping.get()) {
+                                if (hit) {
                                     matched = true
                                     stopSelfSafely()
                                 }
                             }
 
-                            RecognizeCaptureHub.update(
-                                RecognizeUiState.Listening(
-                                    mode = mode,
-                                    elapsedSeconds = elapsedSec,
-                                    rmsLevel = rms,
-                                    currentAttempt = attemptNum,
-                                    statusText = "正在匹配特征（第 $attemptNum 次）…"
+                            if (RecognizeStateGuard.canEmitListening(stopping.get(), terminalStateReached.get())) {
+                                RecognizeCaptureHub.update(
+                                    RecognizeUiState.Listening(
+                                        mode = mode,
+                                        elapsedSeconds = elapsedSec,
+                                        rmsLevel = rms,
+                                        currentAttempt = attemptNum,
+                                        statusText = "正在匹配特征（第 $attemptNum 次）…"
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }
 
                 // Wait briefly for the final in-flight attempt (e.g., 12s window)
-                if (!matched && !stopping.get()) {
+                if (!matched && !stopping.get() && !terminalStateReached.get()) {
                     matchInFlight?.join()
                 }
 
-                if (!matched && !stopping.get()) {
+                if (!matched && !stopping.get() && terminalStateReached.compareAndSet(false, true)) {
                     val message = if (mode == RecognizeSourceMode.INTERNAL && peakRms < SILENCE_PEAK_THRESHOLD) {
                         "未捕获到音频信号，目标应用可能限制了内录或当前未发声，可尝试切换麦克风识曲"
                     } else {
@@ -456,7 +464,7 @@ class AudioRecognizeForegroundService : Service() {
                     RecognizeCaptureHub.update(RecognizeUiState.NoMatch(mode, message))
                 }
             } catch (e: Exception) {
-                if (!stopping.get()) {
+                if (!stopping.get() && terminalStateReached.compareAndSet(false, true)) {
                     RecognizeCaptureHub.update(
                         RecognizeUiState.Error(
                             mode,
@@ -493,7 +501,11 @@ class AudioRecognizeForegroundService : Service() {
         ).getOrNull() ?: return false
 
         if (response.code == 200 && response.candidates.isNotEmpty() && !stopping.get()) {
-            val top = response.candidates.first()
+            val topCandidates = RecognizeStateGuard.deduplicateTopCandidates(response.candidates)
+            if (topCandidates.isEmpty()) return false
+            // Atomic terminal transition prevents any trailing audio frame from overwriting Matched!
+            if (!terminalStateReached.compareAndSet(false, true)) return false
+            val top = topCandidates.first()
             runCatching {
                 RecognizeHistoryRepository.add(
                     context = applicationContext,
@@ -502,7 +514,7 @@ class AudioRecognizeForegroundService : Service() {
                 )
             }
             RecognizeCaptureHub.update(
-                RecognizeUiState.Matched(mode = mode, candidates = response.candidates)
+                RecognizeUiState.Matched(mode = mode, candidates = topCandidates)
             )
             return true
         }
