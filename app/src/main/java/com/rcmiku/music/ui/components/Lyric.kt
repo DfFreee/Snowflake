@@ -16,7 +16,9 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.EaseInOutBack
 import androidx.compose.animation.core.EaseInOutCubic
@@ -136,6 +138,8 @@ import com.rcmiku.music.utils.ParsedLyrics
 import com.rcmiku.music.utils.YrcLine
 import com.rcmiku.music.utils.YrcParser
 import com.rcmiku.music.utils.rememberPreference
+import com.rcmiku.music.viewModel.LyricEmptyUiState
+import com.rcmiku.music.viewModel.LyricEmptyUiStatePolicy
 import com.rcmiku.music.viewModel.LyricViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -166,6 +170,7 @@ fun Lyric(
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val lyric by lyricViewModel.lyric.collectAsState()
+    val isLyricLoading by lyricViewModel.isLoading.collectAsState()
     val matchedLabel by lyricViewModel.matchedLabel.collectAsState()
     val searchCandidates by lyricViewModel.searchCandidates.collectAsState()
     val isSearchingLyric by lyricViewModel.isSearching.collectAsState()
@@ -243,6 +248,16 @@ fun Lyric(
                 romalrc = lyric?.romalrc?.lyric
             )
         }
+    }
+
+    var loadingElapsedMs by remember(currentMediaId) { mutableLongStateOf(0L) }
+    LaunchedEffect(currentMediaId, isLyricLoading, parsedLyrics) {
+        if (parsedLyrics !is ParsedLyrics.Empty || !isLyricLoading) return@LaunchedEffect
+        loadingElapsedMs = 0L
+        delay(LyricEmptyUiStatePolicy.BLANK_WINDOW_MS)
+        loadingElapsedMs = LyricEmptyUiStatePolicy.BLANK_WINDOW_MS
+        delay(LyricEmptyUiStatePolicy.LOADING_TIMEOUT_MS - LyricEmptyUiStatePolicy.BLANK_WINDOW_MS)
+        loadingElapsedMs = LyricEmptyUiStatePolicy.LOADING_TIMEOUT_MS
     }
 
     var currentIndex by remember { mutableIntStateOf(0) }
@@ -629,22 +644,62 @@ fun Lyric(
                         }
 
                         ParsedLyrics.Empty -> {
+                            val emptyState = LyricEmptyUiStatePolicy.resolve(
+                                isLoading = isLyricLoading,
+                                elapsedMs = loadingElapsedMs,
+                                hasLyrics = false
+                            )
                             Box(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.lyric_empty),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (!currentMediaId.isNullOrBlank()) {
-                                        SnowflakeSecondaryButton(onClick = { showLyricSearchSheet = true }) {
-                                            Text("匹配歌词 / 导入 .lrc")
+                                AnimatedContent(
+                                    targetState = emptyState,
+                                    transitionSpec = {
+                                        fadeIn(tween(220)) togetherWith fadeOut(tween(150))
+                                    },
+                                    label = "lyricEmptyState"
+                                ) { state ->
+                                    when (state) {
+                                        LyricEmptyUiState.HIDDEN,
+                                        LyricEmptyUiState.BLANK_LOADING -> {
+                                            Box(modifier = Modifier.fillMaxSize())
+                                        }
+
+                                        LyricEmptyUiState.LOADING_HINT -> {
+                                            Box(
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "正在加载歌词…",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                                )
+                                            }
+                                        }
+
+                                        LyricEmptyUiState.EMPTY -> {
+                                            Box(
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(R.string.lyric_empty),
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    if (!currentMediaId.isNullOrBlank()) {
+                                                        SnowflakeSecondaryButton(onClick = { showLyricSearchSheet = true }) {
+                                                            Text("匹配歌词 / 导入 .lrc")
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }

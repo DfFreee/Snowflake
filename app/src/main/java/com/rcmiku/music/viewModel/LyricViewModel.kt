@@ -17,13 +17,23 @@ import com.rcmiku.ncmapi.model.Song
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
+
+private const val MAX_LYRIC_MEMORY_CACHE_SIZE = 24
+
+private data class CachedLyricEntry(
+    val lyric: LyricResponse,
+    val label: String?
+)
 
 @HiltViewModel
 class LyricViewModel @Inject constructor(
@@ -42,11 +52,49 @@ class LyricViewModel @Inject constructor(
     private val _isSearching = MutableStateFlow(false)
     val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
 
+    private val _isLoading = MutableStateFlow(false)
+    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+
+    private var currentLoadedMediaId: String? = null
+    private var loadJob: Job? = null
+    private val requestSeq = AtomicLong(0L)
+
+    private val lyricMemoryCache: MutableMap<String, CachedLyricEntry> =
+        Collections.synchronizedMap(
+            object : LinkedHashMap<String, CachedLyricEntry>(MAX_LYRIC_MEMORY_CACHE_SIZE, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedLyricEntry>?): Boolean =
+                    size > MAX_LYRIC_MEMORY_CACHE_SIZE
+            }
+        )
+
     private val autoMatchMemoryCache = ConcurrentHashMap<String, LyricResponse>()
+
+    private fun tryServeFromCache(mediaId: String): Boolean {
+        val cached = lyricMemoryCache[mediaId] ?: return false
+        loadJob?.cancel()
+        requestSeq.incrementAndGet()
+        currentLoadedMediaId = mediaId
+        _lyric.value = cached.lyric
+        _matchedLabel.value = cached.label
+        _isLoading.value = false
+        return true
+    }
+
+    private fun storeCache(mediaId: String, lyric: LyricResponse, label: String?) {
+        lyricMemoryCache[mediaId] = CachedLyricEntry(lyric = lyric, label = label)
+    }
+
+    private fun invalidateCache(mediaId: String) {
+        lyricMemoryCache.remove(mediaId)
+        autoMatchMemoryCache.remove(mediaId)
+    }
+
+    private fun hasUsableText(resp: LyricResponse?): Boolean =
+        resp != null && (!resp.yrc?.lyric.isNullOrBlank() || !resp.lrc?.lyric.isNullOrBlank())
 
     private suspend fun fetchNeteaseLyric(musicId: Long): LyricResponse? {
         val v1 = PlayerApi.lyricV1(musicId).getOrNull()
-        return if (v1 != null && (!v1.yrc?.lyric.isNullOrBlank() || !v1.lrc?.lyric.isNullOrBlank())) {
+        return if (hasUsableText(v1)) {
             v1
         } else {
             PlayerApi.songLyric(musicId).getOrNull() ?: v1
@@ -54,20 +102,43 @@ class LyricViewModel @Inject constructor(
     }
 
     fun fetchLyric(musicId: Long, mediaId: String = musicId.toString()) {
-        viewModelScope.launch {
-            _lyric.value = null
-            _matchedLabel.value = null
-            val binding = CustomLyricBindingStore.get(context, mediaId)
-            if (binding?.customLrcText != null) {
-                _lyric.value = LyricResponse(lrc = LyricContent(lyric = binding.customLrcText))
-                _matchedLabel.value = "已导入本地歌词"
-                return@launch
-            }
-            val targetId = binding?.neteaseSongId ?: musicId
-            _lyric.value = fetchNeteaseLyric(targetId)
-            if (binding?.neteaseSongId != null) {
-                _matchedLabel.value = listOf(binding.matchedTitle, binding.matchedArtist)
-                    .filter { it.isNotBlank() }.joinToString(" · ")
+        if (tryServeFromCache(mediaId)) return
+        loadJob?.cancel()
+        val token = requestSeq.incrementAndGet()
+        currentLoadedMediaId = mediaId
+        _lyric.value = null
+        _matchedLabel.value = null
+        _isLoading.value = true
+        loadJob = viewModelScope.launch {
+            try {
+                val binding = CustomLyricBindingStore.get(context, mediaId)
+                if (requestSeq.get() != token) return@launch
+                if (binding?.customLrcText != null) {
+                    val resp = LyricResponse(lrc = LyricContent(lyric = binding.customLrcText))
+                    val label = "已导入本地歌词"
+                    storeCache(mediaId, resp, label)
+                    _lyric.value = resp
+                    _matchedLabel.value = label
+                    return@launch
+                }
+                val targetId = binding?.neteaseSongId ?: musicId
+                val fetched = fetchNeteaseLyric(targetId)
+                if (requestSeq.get() != token) return@launch
+                val label = if (binding?.neteaseSongId != null) {
+                    listOf(binding.matchedTitle, binding.matchedArtist)
+                        .filter { it.isNotBlank() }.joinToString(" · ")
+                } else {
+                    null
+                }
+                if (fetched != null && hasUsableText(fetched)) {
+                    storeCache(mediaId, fetched, label)
+                }
+                _lyric.value = fetched
+                _matchedLabel.value = label
+            } finally {
+                if (requestSeq.get() == token) {
+                    _isLoading.value = false
+                }
             }
         }
     }
@@ -78,47 +149,75 @@ class LyricViewModel @Inject constructor(
         rawAuthor: String,
         durationSec: Int
     ) {
-        viewModelScope.launch {
-            _lyric.value = null
-            _matchedLabel.value = null
-            val binding = CustomLyricBindingStore.get(context, mediaId)
-            if (binding?.customLrcText != null) {
-                _lyric.value = LyricResponse(lrc = LyricContent(lyric = binding.customLrcText))
-                _matchedLabel.value = "已导入本地歌词"
-                return@launch
+        if (tryServeFromCache(mediaId)) return
+        loadJob?.cancel()
+        val token = requestSeq.incrementAndGet()
+        currentLoadedMediaId = mediaId
+        _lyric.value = null
+        _matchedLabel.value = null
+        _isLoading.value = true
+        loadJob = viewModelScope.launch {
+            try {
+                val binding = CustomLyricBindingStore.get(context, mediaId)
+                if (requestSeq.get() != token) return@launch
+                if (binding?.customLrcText != null) {
+                    val resp = LyricResponse(lrc = LyricContent(lyric = binding.customLrcText))
+                    val label = "已导入本地歌词"
+                    storeCache(mediaId, resp, label)
+                    _lyric.value = resp
+                    _matchedLabel.value = label
+                    return@launch
+                }
+                if (binding?.neteaseSongId != null) {
+                    val fetched = fetchNeteaseLyric(binding.neteaseSongId)
+                    if (requestSeq.get() != token) return@launch
+                    val label = listOf(binding.matchedTitle, binding.matchedArtist)
+                        .filter { it.isNotBlank() }.joinToString(" · ")
+                    if (fetched != null && hasUsableText(fetched)) {
+                        storeCache(mediaId, fetched, label)
+                    }
+                    _lyric.value = fetched
+                    _matchedLabel.value = label
+                    return@launch
+                }
+
+                autoMatchMemoryCache[mediaId]?.let { cached ->
+                    storeCache(mediaId, cached, null)
+                    _lyric.value = cached
+                    return@launch
+                }
+
+                val query = BiliLyricMatcher.cleanSearchQuery(rawTitle, rawAuthor)
+                if (query.isBlank()) return@launch
+                val candidates = SearchApi.search(
+                    offset = 0,
+                    limit = 10,
+                    keyword = query,
+                    type = SearchType.Song
+                ).getOrNull()?.data?.resources.orEmpty().mapNotNull { it.song }
+                if (requestSeq.get() != token) return@launch
+
+                val best = BiliLyricMatcher.pickBestSongMatch(
+                    cleanedTitle = BiliLyricMatcher.cleanTitle(rawTitle).ifBlank { query },
+                    rawAuthor = rawAuthor,
+                    targetDurationSec = durationSec,
+                    candidates = candidates
+                ) ?: return@launch
+
+                val fetched = fetchNeteaseLyric(best.id) ?: return@launch
+                if (requestSeq.get() != token) return@launch
+                val label = "已自动匹配：${best.name}"
+                autoMatchMemoryCache[mediaId] = fetched
+                if (hasUsableText(fetched)) {
+                    storeCache(mediaId, fetched, label)
+                }
+                _lyric.value = fetched
+                _matchedLabel.value = label
+            } finally {
+                if (requestSeq.get() == token) {
+                    _isLoading.value = false
+                }
             }
-            if (binding?.neteaseSongId != null) {
-                _lyric.value = fetchNeteaseLyric(binding.neteaseSongId)
-                _matchedLabel.value = listOf(binding.matchedTitle, binding.matchedArtist)
-                    .filter { it.isNotBlank() }.joinToString(" · ")
-                return@launch
-            }
-
-            autoMatchMemoryCache[mediaId]?.let { cached ->
-                _lyric.value = cached
-                return@launch
-            }
-
-            val query = BiliLyricMatcher.cleanSearchQuery(rawTitle, rawAuthor)
-            if (query.isBlank()) return@launch
-            val candidates = SearchApi.search(
-                offset = 0,
-                limit = 10,
-                keyword = query,
-                type = SearchType.Song
-            ).getOrNull()?.data?.resources.orEmpty().mapNotNull { it.song }
-
-            val best = BiliLyricMatcher.pickBestSongMatch(
-                cleanedTitle = BiliLyricMatcher.cleanTitle(rawTitle).ifBlank { query },
-                rawAuthor = rawAuthor,
-                targetDurationSec = durationSec,
-                candidates = candidates
-            ) ?: return@launch
-
-            val fetched = fetchNeteaseLyric(best.id) ?: return@launch
-            autoMatchMemoryCache[mediaId] = fetched
-            _lyric.value = fetched
-            _matchedLabel.value = "已自动匹配：${best.name}"
         }
     }
 
@@ -127,32 +226,58 @@ class LyricViewModel @Inject constructor(
         filePath: String?,
         contentUri: String?
     ) {
-        viewModelScope.launch {
-            _lyric.value = null
-            _matchedLabel.value = null
-            if (!mediaId.isNullOrBlank()) {
-                val binding = CustomLyricBindingStore.get(context, mediaId)
-                if (binding?.customLrcText != null) {
-                    _lyric.value = LyricResponse(lrc = LyricContent(lyric = binding.customLrcText))
-                    _matchedLabel.value = "已导入本地歌词"
-                    return@launch
+        if (!mediaId.isNullOrBlank() && tryServeFromCache(mediaId)) return
+        loadJob?.cancel()
+        val token = requestSeq.incrementAndGet()
+        currentLoadedMediaId = mediaId
+        _lyric.value = null
+        _matchedLabel.value = null
+        _isLoading.value = true
+        loadJob = viewModelScope.launch {
+            try {
+                if (!mediaId.isNullOrBlank()) {
+                    val binding = CustomLyricBindingStore.get(context, mediaId)
+                    if (requestSeq.get() != token) return@launch
+                    if (binding?.customLrcText != null) {
+                        val resp = LyricResponse(lrc = LyricContent(lyric = binding.customLrcText))
+                        val label = "已导入本地歌词"
+                        storeCache(mediaId, resp, label)
+                        _lyric.value = resp
+                        _matchedLabel.value = label
+                        return@launch
+                    }
+                    if (binding?.neteaseSongId != null) {
+                        val fetched = fetchNeteaseLyric(binding.neteaseSongId)
+                        if (requestSeq.get() != token) return@launch
+                        val label = listOf(binding.matchedTitle, binding.matchedArtist)
+                            .filter { it.isNotBlank() }.joinToString(" · ")
+                        if (fetched != null && hasUsableText(fetched)) {
+                            storeCache(mediaId, fetched, label)
+                        }
+                        _lyric.value = fetched
+                        _matchedLabel.value = label
+                        return@launch
+                    }
                 }
-                if (binding?.neteaseSongId != null) {
-                    _lyric.value = fetchNeteaseLyric(binding.neteaseSongId)
-                    _matchedLabel.value = listOf(binding.matchedTitle, binding.matchedArtist)
-                        .filter { it.isNotBlank() }.joinToString(" · ")
-                    return@launch
+                val text = LocalAudioScanner.loadLocalLyric(
+                    context = context,
+                    filePath = filePath,
+                    contentUri = contentUri
+                )
+                if (requestSeq.get() != token) return@launch
+                val resp = if (!text.isNullOrBlank()) {
+                    LyricResponse(lrc = LyricContent(lyric = text))
+                } else {
+                    null
                 }
-            }
-            val text = LocalAudioScanner.loadLocalLyric(
-                context = context,
-                filePath = filePath,
-                contentUri = contentUri
-            )
-            _lyric.value = if (!text.isNullOrBlank()) {
-                LyricResponse(lrc = LyricContent(lyric = text))
-            } else {
-                null
+                if (resp != null && !mediaId.isNullOrBlank()) {
+                    storeCache(mediaId, resp, null)
+                }
+                _lyric.value = resp
+            } finally {
+                if (requestSeq.get() == token) {
+                    _isLoading.value = false
+                }
             }
         }
     }
@@ -187,9 +312,17 @@ class LyricViewModel @Inject constructor(
                 title = song.name,
                 artist = artist
             )
-            autoMatchMemoryCache.remove(mediaId)
-            _lyric.value = fetchNeteaseLyric(song.id)
-            _matchedLabel.value = "已绑定：${song.name}"
+            invalidateCache(mediaId)
+            val fetched = fetchNeteaseLyric(song.id)
+            val label = "已绑定：${song.name}"
+            if (fetched != null && hasUsableText(fetched)) {
+                storeCache(mediaId, fetched, label)
+            }
+            if (currentLoadedMediaId == mediaId) {
+                _lyric.value = fetched
+                _matchedLabel.value = label
+                _isLoading.value = false
+            }
         }
     }
 
@@ -204,9 +337,15 @@ class LyricViewModel @Inject constructor(
             }
             if (!text.isNullOrBlank()) {
                 CustomLyricBindingStore.bindCustomLrc(context, mediaId, text)
-                autoMatchMemoryCache.remove(mediaId)
-                _lyric.value = LyricResponse(lrc = LyricContent(lyric = text))
-                _matchedLabel.value = "已导入本地歌词"
+                invalidateCache(mediaId)
+                val resp = LyricResponse(lrc = LyricContent(lyric = text))
+                val label = "已导入本地歌词"
+                storeCache(mediaId, resp, label)
+                if (currentLoadedMediaId == mediaId) {
+                    _lyric.value = resp
+                    _matchedLabel.value = label
+                    _isLoading.value = false
+                }
                 onResult(true)
             } else {
                 onResult(false)
@@ -227,7 +366,7 @@ class LyricViewModel @Inject constructor(
     ) {
         viewModelScope.launch {
             CustomLyricBindingStore.clearBinding(context, mediaId)
-            autoMatchMemoryCache.remove(mediaId)
+            invalidateCache(mediaId)
             when {
                 isBili -> fetchBiliLyric(mediaId, rawTitle, rawAuthor, durationSec)
                 isLocal -> fetchLocalLyric(mediaId, filePath, contentUri)
@@ -238,7 +377,11 @@ class LyricViewModel @Inject constructor(
     }
 
     fun clear() {
+        loadJob?.cancel()
+        requestSeq.incrementAndGet()
+        currentLoadedMediaId = null
         _lyric.value = null
         _matchedLabel.value = null
+        _isLoading.value = false
     }
 }
