@@ -17,6 +17,7 @@ class SettingsBackupManagerTest {
             appearance = AppearanceBackupDto(
                 wallpaperBlurDp = 0f,
                 glassBlurDp = 20f,
+                listTextReadabilityBackdrop = true,
                 globalIslandEnabled = true
             ),
             alwaysSkipPrevious = false,
@@ -55,7 +56,21 @@ class SettingsBackupManagerTest {
                         lastPlayedAtMs = 1_700_000_000_123L
                     )
                 )
-            )
+            ),
+            customLyricBindings = mapOf(
+                "bili:BV1fav123" to CustomLyricBinding(
+                    neteaseSongId = 123456L,
+                    matchedTitle = "晴天",
+                    matchedArtist = "周杰伦",
+                    updatedAtMs = 1_700_000_000_555L
+                )
+            ),
+            systemLyricPushEnabled = true,
+            floatingLyricEnabled = true,
+            floatingLyricFontSizeSp = 18f,
+            floatingLyricAlpha = 0.8f,
+            floatingLyricShowTranslation = false,
+            floatingLyricLocked = true
         )
 
         val encoded = SettingsBackupManager.encodePayload(original)
@@ -74,5 +89,10 @@ class SettingsBackupManagerTest {
         assertEquals(original, restored)
         assertEquals(1, restored.biliFavorites.size)
         assertEquals(600L, restored.localListeningStats.totalSeconds)
+        assertEquals(true, restored.appearance.listTextReadabilityBackdrop)
+        assertEquals(123456L, restored.customLyricBindings["bili:BV1fav123"]?.neteaseSongId)
+        assertEquals(true, restored.systemLyricPushEnabled)
+        assertEquals(true, restored.floatingLyricEnabled)
+        assertEquals(true, restored.floatingLyricLocked)
     }
 }

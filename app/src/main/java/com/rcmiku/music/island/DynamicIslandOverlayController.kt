@@ -97,8 +97,12 @@ import com.rcmiku.music.appearance.GlobalIslandConfigRules
 import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.BiliFavoriteStore
+import com.rcmiku.music.data.CustomLyricBindingStore
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.playback.BiliMediaId
+import com.rcmiku.music.utils.BiliLyricMatcher
+import com.rcmiku.ncmapi.api.search.SearchApi
+import com.rcmiku.ncmapi.api.search.SearchType
 import com.rcmiku.music.extensions.addSong
 import com.rcmiku.music.extensions.removeSongAndAdvance
 import com.rcmiku.music.local.LocalAudioScanner
@@ -995,37 +999,88 @@ private fun TransientDynamicIslandContent(
             parsedLyrics = ParsedLyrics.Empty
             return@LaunchedEffect
         }
+        // IMPORTANT: Snapshot all Player / MediaItem fields on the MAIN thread BEFORE
+        // entering Dispatchers.IO. Never touch playerProvider() or ExoPlayer off-main!
+        val currentItem = runCatching { playerProvider()?.currentMediaItem }.getOrNull()
+        val extras = currentItem?.mediaMetadata?.extras
+        val snapshot = IslandLyricTrackSnapshot.from(
+            mediaId = id,
+            title = title.ifBlank { currentItem?.mediaMetadata?.title?.toString().orEmpty() },
+            artist = artist.ifBlank { currentItem?.mediaMetadata?.artist?.toString().orEmpty() },
+            filePath = extras?.getString(MediaSessionConstants.EXTRA_LOCAL_PATH),
+            contentUri = extras?.getString(MediaSessionConstants.EXTRA_LOCAL_URI)
+                ?: currentItem?.localConfiguration?.uri?.toString(),
+            durationMs = (extras?.getLong(MediaSessionConstants.EXTRA_DURATION_MS) ?: 0L)
+                .takeIf { it > 0L } ?: durationMs.coerceAtLeast(0L)
+        )
         parsedLyrics = ParsedLyrics.Empty
         val loaded = withContext(Dispatchers.IO) {
-            val onlineId = LocalMediaId.parseOnlineSongId(id)
-            if (onlineId != null) {
-                val v1 = PlayerApi.lyricV1(onlineId).getOrNull()
-                val resp = if (v1 != null && (!v1.yrc?.lyric.isNullOrBlank() || !v1.lrc?.lyric.isNullOrBlank())) {
-                    v1
-                } else {
-                    PlayerApi.songLyric(onlineId).getOrNull() ?: v1
+            runCatching {
+                val binding = CustomLyricBindingStore.get(context, snapshot.mediaId)
+                if (!binding?.customLrcText.isNullOrBlank()) {
+                    return@runCatching YrcParser.parse(yrc = null, lrc = binding!!.customLrcText)
                 }
-                if (resp != null) {
-                    YrcParser.parse(
-                        yrc = resp.yrc?.lyric,
-                        ytlrc = resp.ytlrc?.lyric,
-                        yromalrc = resp.yromalrc?.lyric,
-                        lrc = resp.lrc?.lyric,
-                        tlyric = resp.tlyric?.lyric,
-                        romalrc = resp.romalrc?.lyric
-                    )
-                } else ParsedLyrics.Empty
-            } else {
-                val p = playerProvider()
-                val filePath = p?.currentMediaItem?.mediaMetadata?.extras?.getString(MediaSessionConstants.EXTRA_LOCAL_PATH)
-                val contentUri = p?.currentMediaItem?.localConfiguration?.uri?.toString()
-                val localText = LocalAudioScanner.loadLocalLyric(
-                    context = context,
-                    filePath = filePath,
-                    contentUri = contentUri
-                )
-                if (!localText.isNullOrBlank()) YrcParser.parse(yrc = null, lrc = localText) else ParsedLyrics.Empty
-            }
+                val boundNeteaseId = binding?.neteaseSongId ?: snapshot.onlineSongId
+                if (boundNeteaseId != null) {
+                    val v1 = PlayerApi.lyricV1(boundNeteaseId).getOrNull()
+                    val resp = if (v1 != null && (!v1.yrc?.lyric.isNullOrBlank() || !v1.lrc?.lyric.isNullOrBlank())) {
+                        v1
+                    } else {
+                        PlayerApi.songLyric(boundNeteaseId).getOrNull() ?: v1
+                    }
+                    return@runCatching if (resp != null) {
+                        YrcParser.parse(
+                            yrc = resp.yrc?.lyric,
+                            ytlrc = resp.ytlrc?.lyric,
+                            yromalrc = resp.yromalrc?.lyric,
+                            lrc = resp.lrc?.lyric,
+                            tlyric = resp.tlyric?.lyric,
+                            romalrc = resp.romalrc?.lyric
+                        )
+                    } else ParsedLyrics.Empty
+                }
+                when (snapshot.sourceKind) {
+                    IslandLyricSourceKind.LOCAL -> {
+                        val localText = LocalAudioScanner.loadLocalLyric(
+                            context = context,
+                            filePath = snapshot.filePath,
+                            contentUri = snapshot.contentUri
+                        )
+                        if (!localText.isNullOrBlank()) {
+                            YrcParser.parse(yrc = null, lrc = localText)
+                        } else ParsedLyrics.Empty
+                    }
+                    IslandLyricSourceKind.BILIBILI -> {
+                        val query = BiliLyricMatcher.cleanSearchQuery(snapshot.title, snapshot.artist)
+                        if (query.isBlank()) return@runCatching ParsedLyrics.Empty
+                        val candidates = SearchApi.search(0, 10, query, SearchType.Song)
+                            .getOrNull()?.data?.resources.orEmpty().mapNotNull { it.song }
+                        val best = BiliLyricMatcher.pickBestSongMatch(
+                            cleanedTitle = BiliLyricMatcher.cleanTitle(snapshot.title).ifBlank { query },
+                            rawAuthor = snapshot.artist,
+                            targetDurationSec = (snapshot.durationMs / 1000L).toInt().coerceAtLeast(0),
+                            candidates = candidates
+                        ) ?: return@runCatching ParsedLyrics.Empty
+                        val v1 = PlayerApi.lyricV1(best.id).getOrNull()
+                        val resp = if (v1 != null && (!v1.yrc?.lyric.isNullOrBlank() || !v1.lrc?.lyric.isNullOrBlank())) {
+                            v1
+                        } else {
+                            PlayerApi.songLyric(best.id).getOrNull() ?: v1
+                        }
+                        if (resp != null) {
+                            YrcParser.parse(
+                                yrc = resp.yrc?.lyric,
+                                ytlrc = resp.ytlrc?.lyric,
+                                yromalrc = resp.yromalrc?.lyric,
+                                lrc = resp.lrc?.lyric,
+                                tlyric = resp.tlyric?.lyric,
+                                romalrc = resp.romalrc?.lyric
+                            )
+                        } else ParsedLyrics.Empty
+                    }
+                    IslandLyricSourceKind.NETEASE -> ParsedLyrics.Empty
+                }
+            }.getOrDefault(ParsedLyrics.Empty)
         }
         parsedLyrics = loaded
     }

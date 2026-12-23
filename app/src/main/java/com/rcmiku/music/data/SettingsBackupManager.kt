@@ -9,8 +9,15 @@ import com.rcmiku.music.appearance.GlassRenderMode
 import com.rcmiku.music.appearance.GlassStyle
 import com.rcmiku.music.constants.alwaysSkipPreviousKey
 import com.rcmiku.music.constants.biliAudioFallbackKey
+import com.rcmiku.music.constants.floatingLyricAlphaKey
+import com.rcmiku.music.constants.floatingLyricEnabledKey
+import com.rcmiku.music.constants.floatingLyricFontSizeSpKey
+import com.rcmiku.music.constants.floatingLyricLockedKey
+import com.rcmiku.music.constants.floatingLyricShowTranslationKey
 import com.rcmiku.music.constants.lyricFontScaleKey
+import com.rcmiku.music.constants.systemLyricPushKey
 import com.rcmiku.music.island.DynamicIslandOverlayController
+import com.rcmiku.music.island.FloatingLyricOverlayController
 import com.rcmiku.music.utils.dataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -28,6 +35,7 @@ data class AppearanceBackupDto(
     val glassOpacity: Float = AppearanceSettings.DEFAULT_GLASS_OPACITY,
     val manualScrimAlpha: Float = AppearanceSettings.AUTO_SCRIM_SENTINEL,
     val followArtworkColor: Boolean = true,
+    val listTextReadabilityBackdrop: Boolean = false,
     val globalIslandEnabled: Boolean = false,
     val islandHideInLandscape: Boolean = true
 )
@@ -50,7 +58,14 @@ data class SnowflakeBackupPayload(
     val lyricOffsets: Map<String, Long> = emptyMap(),
     val customAudioSources: Map<Long, BiliSourceOverride> = emptyMap(),
     val biliFavorites: List<BiliFavoriteTrack> = emptyList(),
-    val localListeningStats: LocalListeningStats = LocalListeningStats()
+    val localListeningStats: LocalListeningStats = LocalListeningStats(),
+    val customLyricBindings: Map<String, CustomLyricBinding> = emptyMap(),
+    val systemLyricPushEnabled: Boolean = false,
+    val floatingLyricEnabled: Boolean = false,
+    val floatingLyricFontSizeSp: Float = 16f,
+    val floatingLyricAlpha: Float = 0.88f,
+    val floatingLyricShowTranslation: Boolean = true,
+    val floatingLyricLocked: Boolean = false
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1
@@ -90,6 +105,7 @@ object SettingsBackupManager {
         val sources = CustomAudioSourceStore.observeAll(context).first()
         val biliFavorites = BiliFavoriteStore.getAll(context)
         val listeningStats = LocalListeningStatsStore.get(context)
+        val lyricBindings = CustomLyricBindingStore.getAll(context)
 
         val payload = SnowflakeBackupPayload(
             schemaVersion = SnowflakeBackupPayload.CURRENT_SCHEMA_VERSION,
@@ -105,6 +121,7 @@ object SettingsBackupManager {
                 glassOpacity = appearance.glassOpacity,
                 manualScrimAlpha = appearance.manualScrimAlpha,
                 followArtworkColor = appearance.followArtworkColor,
+                listTextReadabilityBackdrop = appearance.listTextReadabilityBackdrop,
                 globalIslandEnabled = appearance.globalIslandEnabled,
                 islandHideInLandscape = appearance.islandHideInLandscape
             ),
@@ -114,7 +131,14 @@ object SettingsBackupManager {
             lyricOffsets = offsets,
             customAudioSources = sources,
             biliFavorites = biliFavorites,
-            localListeningStats = listeningStats
+            localListeningStats = listeningStats,
+            customLyricBindings = lyricBindings,
+            systemLyricPushEnabled = prefs[systemLyricPushKey] ?: false,
+            floatingLyricEnabled = prefs[floatingLyricEnabledKey] ?: false,
+            floatingLyricFontSizeSp = (prefs[floatingLyricFontSizeSpKey] ?: 16f).coerceIn(12f, 26f),
+            floatingLyricAlpha = (prefs[floatingLyricAlphaKey] ?: 0.88f).coerceIn(0.4f, 1.0f),
+            floatingLyricShowTranslation = prefs[floatingLyricShowTranslationKey] ?: true,
+            floatingLyricLocked = prefs[floatingLyricLockedKey] ?: false
         )
         return encodePayload(payload)
     }
@@ -143,6 +167,7 @@ object SettingsBackupManager {
                 glassOpacity = dto.glassOpacity,
                 manualScrimAlpha = dto.manualScrimAlpha,
                 followArtworkColor = dto.followArtworkColor,
+                listTextReadabilityBackdrop = dto.listTextReadabilityBackdrop,
                 globalIslandEnabled = dto.globalIslandEnabled,
                 islandHideInLandscape = dto.islandHideInLandscape
             )
@@ -152,13 +177,21 @@ object SettingsBackupManager {
             prefs[alwaysSkipPreviousKey] = payload.alwaysSkipPrevious
             prefs[biliAudioFallbackKey] = payload.biliAudioFallbackEnabled
             prefs[lyricFontScaleKey] = payload.lyricFontScale.coerceIn(0.8f, 1.4f)
+            prefs[systemLyricPushKey] = payload.systemLyricPushEnabled
+            prefs[floatingLyricEnabledKey] = payload.floatingLyricEnabled
+            prefs[floatingLyricFontSizeSpKey] = payload.floatingLyricFontSizeSp.coerceIn(12f, 26f)
+            prefs[floatingLyricAlphaKey] = payload.floatingLyricAlpha.coerceIn(0.4f, 1.0f)
+            prefs[floatingLyricShowTranslationKey] = payload.floatingLyricShowTranslation
+            prefs[floatingLyricLockedKey] = payload.floatingLyricLocked
         }
         LyricOffsetStore.replaceAll(context, payload.lyricOffsets)
         CustomAudioSourceStore.replaceAll(context, payload.customAudioSources)
         BiliFavoriteStore.replaceAll(context, payload.biliFavorites)
         LocalListeningStatsStore.replaceAll(context, payload.localListeningStats)
+        CustomLyricBindingStore.replaceAll(context, payload.customLyricBindings)
         withContext(Dispatchers.Main) {
             DynamicIslandOverlayController.onSettingsOrPermissionChanged(context)
+            FloatingLyricOverlayController.onSettingsOrPermissionChanged(context)
         }
 
         BackupRestoreSummary(

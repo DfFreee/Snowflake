@@ -1,7 +1,10 @@
 package com.rcmiku.music.ui.components
 
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.EaseInOutBack
@@ -43,15 +46,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -97,12 +107,14 @@ import com.rcmiku.music.constants.showLyricTranslationKey
 import com.rcmiku.music.data.LibraryPlaylistRules
 import com.rcmiku.music.data.LyricOffsetStore
 import com.rcmiku.music.local.LocalMediaId
+import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
 import com.rcmiku.music.ui.glass.PlayerFrostedBackdrop
 import com.rcmiku.music.ui.icons.PauseFill
 import com.rcmiku.music.ui.icons.SkipNextFill
 import com.rcmiku.music.ui.icons.SkipPreviousFill
+import com.rcmiku.music.utils.BiliLyricMatcher
 import com.rcmiku.music.utils.LrcLineEx
 import com.rcmiku.music.utils.ParsedLyrics
 import com.rcmiku.music.utils.YrcLine
@@ -120,6 +132,7 @@ import kotlinx.coroutines.launch
 fun computeLyricSeekPositionMs(lineTimeMs: Long, offsetMs: Long): Long =
     (lineTimeMs - offsetMs).coerceAtLeast(0L)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Lyric(
     position: Long,
@@ -137,6 +150,9 @@ fun Lyric(
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val lyric by lyricViewModel.lyric.collectAsState()
+    val matchedLabel by lyricViewModel.matchedLabel.collectAsState()
+    val searchCandidates by lyricViewModel.searchCandidates.collectAsState()
+    val isSearchingLyric by lyricViewModel.isSearching.collectAsState()
     val context = LocalContext.current
     var showTranslation by rememberPreference(showLyricTranslationKey, true)
     var showRomaji by rememberPreference(showLyricRomajiKey, false)
@@ -145,6 +161,23 @@ fun Lyric(
         .collectAsState(initial = emptyMap())
     val lyricOffsetMs = currentMediaId?.let { lyricOffsets[it] } ?: 0L
     var showTunePanel by remember { mutableStateOf(false) }
+    var showLyricSearchSheet by remember { mutableStateOf(false) }
+    val isBiliTrack = BiliMediaId.isBili(currentMediaId)
+    val isLocalTrack = LocalMediaId.isLocal(currentMediaId)
+    val importLrcLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val id = currentMediaId ?: return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        lyricViewModel.importLocalLrcUri(id, uri) { ok ->
+            Toast.makeText(
+                context,
+                if (ok) "已导入本地歌词文件" else "歌词文件读取失败或为空",
+                Toast.LENGTH_SHORT
+            ).show()
+            if (ok) showLyricSearchSheet = false
+        }
+    }
 
     val parsedLyrics = remember(lyric) {
         if (lyric == null) {
@@ -219,14 +252,25 @@ fun Lyric(
         } else if (LocalMediaId.isLocal(currentMediaId)) {
             val extras = currentMediaItem.mediaMetadata.extras
             lyricViewModel.fetchLocalLyric(
+                mediaId = currentMediaId,
                 filePath = extras?.getString(MediaSessionConstants.EXTRA_LOCAL_PATH),
                 contentUri = extras?.getString(MediaSessionConstants.EXTRA_LOCAL_URI)
                     ?: currentMediaItem.localConfiguration?.uri?.toString()
             )
+        } else if (BiliMediaId.isBili(currentMediaId)) {
+            val extras = currentMediaItem.mediaMetadata.extras
+            val durationSec = ((extras?.getLong(MediaSessionConstants.EXTRA_DURATION_MS) ?: 0L) / 1000L)
+                .toInt().coerceAtLeast(0)
+            lyricViewModel.fetchBiliLyric(
+                mediaId = currentMediaId,
+                rawTitle = mediaMetadata.title?.toString().orEmpty(),
+                rawAuthor = mediaMetadata.artist?.toString().orEmpty(),
+                durationSec = durationSec
+            )
         } else {
             val onlineId = LocalMediaId.parseOnlineSongId(currentMediaId)
             if (onlineId != null) {
-                lyricViewModel.fetchLyric(onlineId)
+                lyricViewModel.fetchLyric(onlineId, currentMediaId)
             } else {
                 lyricViewModel.clear()
             }
@@ -339,6 +383,15 @@ fun Lyric(
                                 onClick = { showRomaji = !showRomaji },
                                 label = { Text(stringResource(R.string.lyric_romaji)) }
                             )
+                        }
+                        if (isBiliTrack || isLocalTrack || parsedLyrics is ParsedLyrics.Empty) {
+                            IconButton(onClick = { showLyricSearchSheet = true }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = "搜歌词",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         IconButton(onClick = { showTunePanel = !showTunePanel }) {
                             Icon(
@@ -467,11 +520,21 @@ fun Lyric(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = stringResource(R.string.lyric_empty),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.lyric_empty),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (!currentMediaId.isNullOrBlank()) {
+                                        OutlinedButton(onClick = { showLyricSearchSheet = true }) {
+                                            Text("匹配歌词 / 导入 .lrc")
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -646,6 +709,153 @@ fun Lyric(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showLyricSearchSheet && !currentMediaId.isNullOrBlank()) {
+        val defaultQuery = remember(currentMediaId, mediaMetadata.title, mediaMetadata.artist) {
+            BiliLyricMatcher.cleanSearchQuery(
+                rawTitle = mediaMetadata.title?.toString().orEmpty(),
+                rawAuthor = mediaMetadata.artist?.toString().orEmpty()
+            ).ifBlank { mediaMetadata.title?.toString().orEmpty() }
+        }
+        var lyricQuery by remember(currentMediaId) { mutableStateOf(defaultQuery) }
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        LaunchedEffect(showLyricSearchSheet, currentMediaId) {
+            if (lyricQuery.isNotBlank()) {
+                lyricViewModel.searchLyricCandidates(lyricQuery)
+            }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showLyricSearchSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "匹配歌词",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                if (!matchedLabel.isNullOrBlank()) {
+                    Text(
+                        text = matchedLabel.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = lyricQuery,
+                        onValueChange = { lyricQuery = it },
+                        placeholder = { Text("输入歌名或歌手搜索歌词") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(onClick = { lyricViewModel.searchLyricCandidates(lyricQuery) }) {
+                        Text("搜索")
+                    }
+                }
+                if (isSearchingLyric) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 18.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(26.dp))
+                    }
+                } else if (searchCandidates.isNotEmpty()) {
+                    searchCandidates.forEach { song ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    lyricViewModel.bindNeteaseCandidate(currentMediaId, song)
+                                    Toast.makeText(context, "已绑定歌词：${song.name}", Toast.LENGTH_SHORT).show()
+                                    showLyricSearchSheet = false
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = song.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = song.ar.joinToString(" / ") { it.name },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                Text(
+                                    text = "%02d:%02d".format(
+                                        (song.dt / 1000L) / 60L,
+                                        (song.dt / 1000L) % 60L
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { importLrcLauncher.launch(arrayOf("text/*", "application/octet-stream")) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("导入本地 .lrc")
+                    }
+                    TextButton(
+                        onClick = {
+                            val extras = currentMediaItem?.mediaMetadata?.extras
+                            lyricViewModel.clearBindingAndReload(
+                                mediaId = currentMediaId,
+                                isBili = isBiliTrack,
+                                isLocal = isLocalTrack,
+                                onlineId = LocalMediaId.parseOnlineSongId(currentMediaId),
+                                rawTitle = mediaMetadata.title?.toString().orEmpty(),
+                                rawAuthor = mediaMetadata.artist?.toString().orEmpty(),
+                                durationSec = ((extras?.getLong(MediaSessionConstants.EXTRA_DURATION_MS) ?: 0L) / 1000L)
+                                    .toInt().coerceAtLeast(0),
+                                filePath = extras?.getString(MediaSessionConstants.EXTRA_LOCAL_PATH),
+                                contentUri = extras?.getString(MediaSessionConstants.EXTRA_LOCAL_URI)
+                                    ?: currentMediaItem?.localConfiguration?.uri?.toString()
+                            )
+                            Toast.makeText(context, "已清除自定义歌词绑定", Toast.LENGTH_SHORT).show()
+                            showLyricSearchSheet = false
+                        }
+                    ) {
+                        Text("清除绑定")
                     }
                 }
             }

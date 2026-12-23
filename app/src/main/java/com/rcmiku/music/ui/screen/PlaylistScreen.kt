@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,7 +34,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -41,12 +44,15 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -83,6 +89,7 @@ import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
+import com.rcmiku.music.appearance.BackdropMode
 import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.data.BiliFavoriteStore
 import com.rcmiku.music.data.BiliFavoriteTrack
@@ -109,7 +116,10 @@ import com.rcmiku.music.ui.components.rememberSongMultiSelectState
 import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.LibraryAdd
 import com.rcmiku.music.ui.icons.LibraryAddCheck
+import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.navigation.LocalBottomContentPadding
+import com.rcmiku.music.utils.TrackFilterAndSort
+import com.rcmiku.music.utils.TrackSortMode
 import com.rcmiku.music.utils.formatPlayCount
 import com.rcmiku.music.utils.formatTimestamp
 import com.rcmiku.music.utils.rememberPreference
@@ -152,6 +162,10 @@ fun PlaylistScreen(
     val bottomContentPadding = LocalBottomContentPadding.current
     val multiSelect = rememberSongMultiSelectState<Long>()
     var selectedBiliBvids by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showSearchBar by rememberSaveable { mutableStateOf(false) }
+    var filterQuery by rememberSaveable { mutableStateOf("") }
+    var sortMode by remember { mutableStateOf(TrackSortMode.DEFAULT) }
+    var showSortMenu by remember { mutableStateOf(false) }
 
     val detail = playlistDetailState?.playlist
     val tracks = detail?.tracks.orEmpty()
@@ -168,6 +182,12 @@ fun PlaylistScreen(
     val biliFavoritesAll by remember { BiliFavoriteStore.observeAll(context) }
         .collectAsState(initial = emptyList())
     val biliFavorites = if (isLikedPlaylist) biliFavoritesAll else emptyList()
+    val displayedTracks = remember(tracks, filterQuery, sortMode) {
+        TrackFilterAndSort.filterAndSortSongs(tracks, filterQuery, sortMode)
+    }
+    val displayedBiliFavorites = remember(biliFavorites, filterQuery, sortMode) {
+        TrackFilterAndSort.filterAndSortBiliTracks(biliFavorites, filterQuery, sortMode)
+    }
     val isOwner = remember(detail, currentUserId, isLikedPlaylist) {
         isLikedPlaylist || (currentUserId > 0L && detail?.creator?.userId == currentUserId)
     }
@@ -262,6 +282,41 @@ fun PlaylistScreen(
                                     }
                                 },
                                 actions = {
+                                    if (detail != null) {
+                                        IconButton(onClick = {
+                                            showSearchBar = !showSearchBar
+                                            if (!showSearchBar) filterQuery = ""
+                                        }) {
+                                            Icon(
+                                                imageVector = if (showSearchBar) Icons.Default.Close else Icons.Default.Search,
+                                                contentDescription = "歌单内搜歌"
+                                            )
+                                        }
+                                        Box {
+                                            IconButton(onClick = { showSortMenu = true }) {
+                                                Icon(
+                                                    imageVector = Icons.Default.MoreVert,
+                                                    contentDescription = "排序"
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = showSortMenu,
+                                                onDismissRequest = { showSortMenu = false }
+                                            ) {
+                                                TrackSortMode.entries.forEach { mode ->
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(if (sortMode == mode) "✓ ${mode.label}" else mode.label)
+                                                        },
+                                                        onClick = {
+                                                            sortMode = mode
+                                                            showSortMenu = false
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     if (isOwner && !isLikedPlaylist && detail != null) {
                                         IconButton(onClick = { showDeletePlaylistConfirm = true }) {
                                             Icon(
@@ -299,6 +354,31 @@ fun PlaylistScreen(
                             state = listState,
                             modifier = Modifier.fillMaxSize()
                         ) {
+                            if (showSearchBar) {
+                                item(key = "playlist_inline_search") {
+                                    OutlinedTextField(
+                                        value = filterQuery,
+                                        onValueChange = { filterQuery = it },
+                                        placeholder = { Text("在当前歌单中筛选歌名 / 歌手 / 专辑") },
+                                        singleLine = true,
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Search, contentDescription = null)
+                                        },
+                                        trailingIcon = {
+                                            if (filterQuery.isNotEmpty()) {
+                                                IconButton(onClick = { filterQuery = "" }) {
+                                                    Icon(Icons.Default.Close, contentDescription = "清除")
+                                                }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+
                             item(key = "playlist_header") {
                                 Column(
                                     modifier = Modifier
@@ -328,18 +408,38 @@ fun PlaylistScreen(
                                         modifier = Modifier.padding(horizontal = 10.dp)
                                     )
                                     Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        text = if (isLikedPlaylist && biliFavorites.isNotEmpty()) {
-                                            "共 $totalLikedItemCount 首（含 ${biliFavorites.size} 首 B站源）"
-                                        } else {
-                                            stringResource(
-                                                R.string.total_play_count,
-                                                formatPlayCount(detail.playCount)
-                                            ) + " " + formatTimestamp(detail.trackUpdateTime)
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    val appearance = LocalAppearanceSettings.current
+                                    val useMetaPill = appearance.backdropMode == BackdropMode.CUSTOM_IMAGE &&
+                                        appearance.hasCustomWallpaper
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = if (useMetaPill) {
+                                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.84f)
+                                        } else Color.Transparent,
+                                        border = if (useMetaPill) {
+                                            BorderStroke(
+                                                0.75.dp,
+                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                            )
+                                        } else null
+                                    ) {
+                                        Text(
+                                            text = if (isLikedPlaylist && biliFavorites.isNotEmpty()) {
+                                                "共 $totalLikedItemCount 首（含 ${biliFavorites.size} 首 B站源）"
+                                            } else {
+                                                stringResource(
+                                                    R.string.total_play_count,
+                                                    formatPlayCount(detail.playCount)
+                                                ) + " " + formatTimestamp(detail.trackUpdateTime)
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(
+                                                horizontal = if (useMetaPill) 12.dp else 0.dp,
+                                                vertical = if (useMetaPill) 4.dp else 0.dp
+                                            )
+                                        )
+                                    }
                                     Spacer(Modifier.height(6.dp))
                                     if (detail.description.isNotBlank()) {
                                         Text(
@@ -452,8 +552,8 @@ fun PlaylistScreen(
                                 }
                             }
 
-                            if (isLikedPlaylist && biliFavorites.isNotEmpty()) {
-                                itemsIndexed(biliFavorites, key = { _, it -> "bili_fav_${it.bvid}" }) { _, biliTrack ->
+                            if (isLikedPlaylist && displayedBiliFavorites.isNotEmpty()) {
+                                itemsIndexed(displayedBiliFavorites, key = { _, it -> "bili_fav_${it.bvid}" }) { _, biliTrack ->
                                     val isBiliChecked = biliTrack.bvid in selectedBiliBvids
                                     val isBiliActive = currentRawMediaId == BiliMediaId.fromBvid(biliTrack.bvid)
                                     BiliFavoriteRow(
@@ -495,7 +595,7 @@ fun PlaylistScreen(
                                 }
                             }
 
-                            itemsIndexed(tracks, key = { idx, song -> "pl_${song.id}_$idx" }) { index, song ->
+                            itemsIndexed(displayedTracks, key = { idx, song -> "pl_${song.id}_$idx" }) { index, song ->
                                 val isChecked = song.id in multiSelect.selectedKeys
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

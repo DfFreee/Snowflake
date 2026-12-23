@@ -96,6 +96,8 @@ import com.rcmiku.music.ui.components.SongMultiSelectTopBar
 import com.rcmiku.music.ui.components.rememberCrossfadeImageRequest
 import com.rcmiku.music.ui.components.rememberSongMultiSelectState
 import com.rcmiku.music.ui.icons.LibraryMusic
+import com.rcmiku.music.utils.TrackFilterAndSort
+import com.rcmiku.music.utils.TrackSortMode
 import com.rcmiku.music.utils.makeTimeString
 import com.rcmiku.music.viewModel.LocalMusicViewModel
 
@@ -148,21 +150,14 @@ fun LocalMusicScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showSearch by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    var sortMode by remember { mutableStateOf(TrackSortMode.DEFAULT) }
+    var showSortMenu by remember { mutableStateOf(false) }
     var selectedGroupKey by remember { mutableStateOf<String?>(null) }
     val multiSelect = rememberSongMultiSelectState<String>()
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
 
-    val filteredTracks = remember(tracks, query) {
-        if (query.isBlank()) {
-            tracks
-        } else {
-            val q = query.trim().lowercase()
-            tracks.filter {
-                it.title.lowercase().contains(q) ||
-                    it.artist.lowercase().contains(q) ||
-                    it.album.lowercase().contains(q)
-            }
-        }
+    val filteredTracks = remember(tracks, query, sortMode) {
+        TrackFilterAndSort.filterAndSortLocalTracks(tracks, query, sortMode)
     }
 
     val tabTitles = listOf(
@@ -239,6 +234,30 @@ fun LocalMusicScreen(
                                         imageVector = if (showSearch) Icons.Default.Close else Icons.Default.Search,
                                         contentDescription = stringResource(R.string.search)
                                     )
+                                }
+                                Box {
+                                    IconButton(onClick = { showSortMenu = true }) {
+                                        Icon(
+                                            imageVector = Icons.Default.MoreVert,
+                                            contentDescription = "排序"
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showSortMenu,
+                                        onDismissRequest = { showSortMenu = false }
+                                    ) {
+                                        TrackSortMode.entries.forEach { mode ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(if (sortMode == mode) "✓ ${mode.label}" else mode.label)
+                                                },
+                                                onClick = {
+                                                    sortMode = mode
+                                                    showSortMenu = false
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                                 IconButton(onClick = { viewModel.scan() }) {
                                     Icon(

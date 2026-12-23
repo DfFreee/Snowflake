@@ -63,31 +63,47 @@ import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.constants.alwaysSkipPreviousKey
 import com.rcmiku.music.constants.audioQualityKey
 import com.rcmiku.music.constants.autoSkipNextOnErrorKey
+import com.rcmiku.music.constants.floatingLyricEnabledKey
+import com.rcmiku.music.constants.systemLyricPushKey
 import com.rcmiku.music.constants.use40DpIconKey
 import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.data.BiliFavoriteStore
 import com.rcmiku.music.data.BiliFavoriteTrack
 import com.rcmiku.music.data.BiliSourceOverride
 import com.rcmiku.music.data.CustomAudioSourceStore
+import com.rcmiku.music.data.CustomLyricBindingStore
 import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.LibraryRefreshBus
 import com.rcmiku.music.data.LocalListeningStatsStore
+import com.rcmiku.music.data.LyricOffsetStore
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.removeSongAndAdvance
 import com.rcmiku.music.extensions.resolveSmartPlaybackUri
 import com.rcmiku.music.island.DynamicIslandOverlayController
+import com.rcmiku.music.island.FloatingLyricOverlayController
+import com.rcmiku.music.local.LocalAudioScanner
 import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.network.NetworkConnectivityMonitor
+import com.rcmiku.music.utils.BiliLyricMatcher
 import com.rcmiku.music.utils.FavoriteSongIdsUtil
+import com.rcmiku.music.utils.ParsedLyrics
+import com.rcmiku.music.utils.YrcParser
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.music.utils.enumPreference
 import com.rcmiku.music.utils.preference
 import com.rcmiku.music.utils.reportLikeFailure
+import com.rcmiku.music.widget.SnowflakeWidgetUpdater
+import com.rcmiku.music.widget.WidgetActions
 import com.rcmiku.ncmapi.api.UNBLOCK_BASE_URL
 import com.rcmiku.ncmapi.api.account.AccountApi
+import com.rcmiku.ncmapi.api.player.PlayerApi
 import com.rcmiku.ncmapi.api.player.SongLevel
+import com.rcmiku.ncmapi.api.search.SearchApi
+import com.rcmiku.ncmapi.api.search.SearchType
 import com.rcmiku.ncmapi.model.Artist
+import com.rcmiku.ncmapi.model.LyricContent
+import com.rcmiku.ncmapi.model.LyricResponse
 import com.rcmiku.ncmapi.model.Song
 import com.rcmiku.ncmapi.utils.CookieProvider
 import com.rcmiku.ncmapi.utils.DebugLog
@@ -126,6 +142,14 @@ class PlaybackService : MediaSessionService() {
     private var scrobbleState: ScrobbleState? = null
     private var statsJob: Job? = null
     private var statsSession: ListeningStatsSession? = null
+    private var lyricSyncJob: Job? = null
+    private var lyricFetchJob: Job? = null
+    private var currentParsedLyrics: ParsedLyrics = ParsedLyrics.Empty
+    private var currentLyricMediaId: String? = null
+    private var lyricOffsetsMap: Map<String, Long> = emptyMap()
+    private val systemLyricPushEnabled = AtomicBoolean(false)
+    private val floatingLyricEnabled = AtomicBoolean(false)
+    private var sessionSaveTickCounter = 0
     private var audioManager: AudioManager? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var noisyReceiverRegistered = false
@@ -418,8 +442,12 @@ class PlaybackService : MediaSessionService() {
         observeCustomAudioSources()
         observeBiliFavorites()
         observeFavoriteSongIds()
+        observeLyricOverlayPrefs()
         observeScrobble(player)
         registerOutputDisconnectGuards()
+        FloatingLyricOverlayController.init(this)
+        restorePlaybackSessionIfEmpty(sessionPlayer)
+        pushWidgetUpdate(sessionPlayer)
         DynamicIslandOverlayController.bindPlaybackHost(
             service = this,
             player = sessionPlayer,
@@ -442,6 +470,36 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val player = mediaSession?.player
+        when (intent?.action) {
+            WidgetActions.ACTION_PLAY_PAUSE -> if (player != null) {
+                if (player.isPlaying) {
+                    player.pause()
+                } else {
+                    if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
+                        player.prepare()
+                    }
+                    player.play()
+                }
+            }
+            WidgetActions.ACTION_PREV -> player?.seekToPrevious()
+            WidgetActions.ACTION_NEXT -> player?.seekToNextMediaItem()
+            WidgetActions.ACTION_LIKE -> if (player != null) {
+                val item = player.currentMediaItem
+                val bvid = BiliMediaId.parseBvid(item?.mediaId)
+                if (item != null && bvid != null) {
+                    toggleBiliLike(item, bvid)
+                } else {
+                    LocalMediaId.parseOnlineSongId(item?.mediaId)?.let {
+                        toggleLike(it !in favoriteSongIds, it)
+                    }
+                }
+            }
+        }
+        return super.onStartCommand(intent, flags, startId)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -480,9 +538,14 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        savePlaybackSessionAsync()
         DynamicIslandOverlayController.unbindPlaybackHost(this)
+        FloatingLyricOverlayController.release()
+        SystemLyricBridge.clearLyric(this)
         unregisterOutputDisconnectGuards()
         flushListeningStatsAsync()
+        lyricSyncJob?.cancel()
+        lyricFetchJob?.cancel()
         statsJob?.cancel()
         scrobbleJob?.cancel()
         scope.cancel()
@@ -497,6 +560,7 @@ class PlaybackService : MediaSessionService() {
 
     @OptIn(UnstableApi::class)
     override fun onTaskRemoved(rootIntent: Intent?) {
+        savePlaybackSessionAsync()
         pauseAllPlayersAndStopSelf()
     }
 
@@ -526,6 +590,7 @@ class PlaybackService : MediaSessionService() {
                 dislikeButton
             )
         )
+        mediaSession?.player?.let(::pushWidgetUpdate)
     }
 
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
@@ -625,6 +690,7 @@ class PlaybackService : MediaSessionService() {
                 for (i in 0 until count) {
                     cacheTrackMeta(player.getMediaItemAt(i))
                 }
+                savePlaybackSessionAsync()
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -641,21 +707,35 @@ class PlaybackService : MediaSessionService() {
                 cacheTrackMeta(mediaItem)
                 resetScrobble(player)
                 updateCustomLayout()
+                loadLyricsForOverlay(mediaItem)
+                savePlaybackSessionAsync()
                 if (player.isPlaying) {
                     startScrobbleTicker(player)
                     startStatsTicker(player)
+                    startLyricSyncTicker(player)
                 }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                FloatingLyricOverlayController.updatePlaying(isPlaying)
+                pushWidgetUpdate(player)
                 if (isPlaying) {
                     consecutiveFailures = 0
                     cacheTrackMeta(player.currentMediaItem)
                     startScrobbleTicker(player)
                     startStatsTicker(player)
+                    startLyricSyncTicker(player)
                 } else {
                     stopScrobbleTicker()
                     stopStatsTickerAndFlush()
+                    stopLyricSyncTicker()
+                    SystemLyricBridge.publishLyricLine(
+                        context = applicationContext,
+                        enabled = systemLyricPushEnabled.get(),
+                        lyricText = "",
+                        isPlaying = false
+                    )
+                    savePlaybackSessionAsync()
                 }
             }
 
@@ -890,6 +970,215 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun observeLyricOverlayPrefs() {
+        scope.launch {
+            applicationContext.dataStore.data
+                .map { it[systemLyricPushKey] ?: false }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    systemLyricPushEnabled.set(enabled)
+                    if (!enabled) {
+                        SystemLyricBridge.clearLyric(applicationContext)
+                    }
+                }
+        }
+        scope.launch {
+            applicationContext.dataStore.data
+                .map { it[floatingLyricEnabledKey] ?: false }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    floatingLyricEnabled.set(enabled)
+                    if (enabled) {
+                        mediaSession?.player?.currentMediaItem?.let(::loadLyricsForOverlay)
+                    }
+                }
+        }
+        scope.launch {
+            LyricOffsetStore.observeAll(applicationContext)
+                .collect { offsets -> lyricOffsetsMap = offsets }
+        }
+    }
+
+    private fun restorePlaybackSessionIfEmpty(player: Player) {
+        if (player.mediaItemCount > 0) return
+        val snapshot = PlaybackSessionStore.loadSync(applicationContext) ?: return
+        if (snapshot.items.isEmpty()) return
+        val items = with(PlaybackSessionStore) { snapshot.items.map { it.toMediaItem() } }
+        val safeIdx = snapshot.currentIndex.coerceIn(0, items.lastIndex)
+        player.setMediaItems(items, safeIdx, snapshot.positionMs.coerceAtLeast(0L))
+        player.repeatMode = snapshot.repeatMode
+        player.shuffleModeEnabled = snapshot.shuffleModeEnabled
+        player.setPlaybackSpeed(snapshot.playbackSpeed.coerceIn(0.5f, 3.0f))
+        player.playWhenReady = false
+    }
+
+    private fun savePlaybackSessionAsync() {
+        val player = mediaSession?.player ?: return
+        val count = player.mediaItemCount
+        if (count <= 0) return
+        val items = (0 until minOf(count, PlaybackSessionStore.MAX_SAVED_ITEMS))
+            .map { player.getMediaItemAt(it) }
+        val snapshot = PlaybackSessionStore.snapshotFromMediaItems(
+            items = items,
+            currentIndex = player.currentMediaItemIndex,
+            positionMs = player.currentPosition,
+            repeatMode = player.repeatMode,
+            shuffleModeEnabled = player.shuffleModeEnabled,
+            playbackSpeed = player.playbackParameters.speed
+        )
+        scope.launch {
+            PlaybackSessionStore.save(applicationContext, snapshot)
+        }
+    }
+
+    private fun pushWidgetUpdate(player: Player) {
+        val item = player.currentMediaItem
+        val meta = item?.mediaMetadata
+        val mediaId = item?.mediaId
+        val biliBvid = BiliMediaId.parseBvid(mediaId)
+        val onlineId = LocalMediaId.parseOnlineSongId(mediaId)
+        val showLike = biliBvid != null || onlineId != null
+        val isLiked = when {
+            biliBvid != null -> biliBvid.lowercase() in biliFavoriteBvids
+            onlineId != null -> favoriteSongIds.contains(onlineId)
+            else -> false
+        }
+        SnowflakeWidgetUpdater.updateAll(
+            context = applicationContext,
+            title = meta?.title?.toString().orEmpty(),
+            artist = meta?.artist?.toString().orEmpty(),
+            isPlaying = player.isPlaying,
+            isLiked = isLiked,
+            showLike = showLike,
+            artworkUri = meta?.artworkUri?.toString()
+        )
+    }
+
+    private fun loadLyricsForOverlay(mediaItem: MediaItem?) {
+        lyricFetchJob?.cancel()
+        currentParsedLyrics = ParsedLyrics.Empty
+        currentLyricMediaId = mediaItem?.mediaId
+        if (mediaItem == null) return
+        if (!floatingLyricEnabled.get() && !systemLyricPushEnabled.get()) return
+        val mediaId = mediaItem.mediaId
+        val meta = mediaItem.mediaMetadata
+        val extras = meta.extras
+        lyricFetchJob = scope.launch(Dispatchers.IO) {
+            val binding = CustomLyricBindingStore.get(applicationContext, mediaId)
+            val resp: LyricResponse? = when {
+                binding?.customLrcText != null ->
+                    LyricResponse(lrc = LyricContent(lyric = binding.customLrcText))
+                binding?.neteaseSongId != null ->
+                    PlayerApi.lyricV1(binding.neteaseSongId).getOrNull()
+                        ?: PlayerApi.songLyric(binding.neteaseSongId).getOrNull()
+                LocalMediaId.isLocal(mediaId) -> {
+                    val localText = LocalAudioScanner.loadLocalLyric(
+                        context = applicationContext,
+                        filePath = extras?.getString(MediaSessionConstants.EXTRA_LOCAL_PATH),
+                        contentUri = extras?.getString(MediaSessionConstants.EXTRA_LOCAL_URI)
+                            ?: mediaItem.localConfiguration?.uri?.toString()
+                    )
+                    localText?.takeIf { it.isNotBlank() }?.let {
+                        LyricResponse(lrc = LyricContent(lyric = it))
+                    }
+                }
+                BiliMediaId.isBili(mediaId) -> {
+                    val rawTitle = meta.title?.toString().orEmpty()
+                    val rawAuthor = meta.artist?.toString().orEmpty()
+                    val durationSec = ((extras?.getLong(MediaSessionConstants.EXTRA_DURATION_MS) ?: 0L) / 1000L)
+                        .toInt().coerceAtLeast(0)
+                    val query = BiliLyricMatcher.cleanSearchQuery(rawTitle, rawAuthor)
+                    if (query.isNotBlank()) {
+                        val candidates = SearchApi.search(0, 10, query, SearchType.Song)
+                            .getOrNull()?.data?.resources.orEmpty().mapNotNull { it.song }
+                        val best = BiliLyricMatcher.pickBestSongMatch(
+                            cleanedTitle = BiliLyricMatcher.cleanTitle(rawTitle).ifBlank { query },
+                            rawAuthor = rawAuthor,
+                            targetDurationSec = durationSec,
+                            candidates = candidates
+                        )
+                        best?.let {
+                            PlayerApi.lyricV1(it.id).getOrNull()
+                                ?: PlayerApi.songLyric(it.id).getOrNull()
+                        }
+                    } else null
+                }
+                else -> {
+                    val onlineId = LocalMediaId.parseOnlineSongId(mediaId)
+                    onlineId?.let {
+                        PlayerApi.lyricV1(it).getOrNull()
+                            ?: PlayerApi.songLyric(it).getOrNull()
+                    }
+                }
+            }
+            if (currentLyricMediaId == mediaId) {
+                currentParsedLyrics = if (resp == null) {
+                    ParsedLyrics.Empty
+                } else {
+                    YrcParser.parse(
+                        yrc = resp.yrc?.lyric,
+                        ytlrc = resp.ytlrc?.lyric,
+                        yromalrc = resp.yromalrc?.lyric,
+                        lrc = resp.lrc?.lyric,
+                        tlyric = resp.tlyric?.lyric,
+                        romalrc = resp.romalrc?.lyric
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startLyricSyncTicker(player: Player) {
+        if (lyricSyncJob?.isActive == true) return
+        lyricSyncJob = scope.launch {
+            while (isActive) {
+                delay(450L)
+                if (!player.isPlaying) break
+                val wantFloat = floatingLyricEnabled.get()
+                val wantPush = systemLyricPushEnabled.get()
+                if (!wantFloat && !wantPush) continue
+                val mediaId = player.currentMediaItem?.mediaId ?: continue
+                if (currentLyricMediaId != mediaId && lyricFetchJob?.isActive != true) {
+                    loadLyricsForOverlay(player.currentMediaItem)
+                }
+                val offsetMs = lyricOffsetsMap[mediaId] ?: 0L
+                val effectiveMs = (player.currentPosition + offsetMs).coerceAtLeast(0L)
+                val (lineText, transText) = when (val parsed = currentParsedLyrics) {
+                    is ParsedLyrics.Karaoke -> {
+                        val idx = YrcParser.findActiveKaraokeLineIndex(parsed.lines, effectiveMs)
+                        val line = parsed.lines.getOrNull(idx)
+                        (line?.fullText.orEmpty()) to line?.translation
+                    }
+                    is ParsedLyrics.PlainLrc -> {
+                        val idx = YrcParser.findActivePlainLineIndex(parsed.lines, effectiveMs)
+                        val line = parsed.lines.getOrNull(idx)
+                        (line?.text.orEmpty()) to line?.translation
+                    }
+                    ParsedLyrics.Empty -> "" to null
+                }
+                if (wantFloat) {
+                    FloatingLyricOverlayController.updateLyricLine(
+                        primary = lineText.ifBlank { player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty() },
+                        translation = transText
+                    )
+                }
+                if (wantPush) {
+                    SystemLyricBridge.publishLyricLine(
+                        context = applicationContext,
+                        enabled = true,
+                        lyricText = lineText,
+                        isPlaying = true
+                    )
+                }
+            }
+        }
+    }
+
+    private fun stopLyricSyncTicker() {
+        lyricSyncJob?.cancel()
+        lyricSyncJob = null
+    }
+
     private fun syncAudioOffloadForItem(player: Player, mediaItem: MediaItem?) {
         val mediaId = mediaItem?.mediaId
         val onlineId = LocalMediaId.parseOnlineSongId(mediaId)
@@ -955,6 +1244,11 @@ class PlaybackService : MediaSessionService() {
                 }
                 if (s.pendingSeconds >= 10L) {
                     flushListeningStatsAsync()
+                }
+                sessionSaveTickCounter += 1
+                if (sessionSaveTickCounter >= 15) {
+                    sessionSaveTickCounter = 0
+                    savePlaybackSessionAsync()
                 }
             }
         }

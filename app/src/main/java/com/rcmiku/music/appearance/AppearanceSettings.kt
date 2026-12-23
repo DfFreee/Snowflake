@@ -14,19 +14,19 @@ import kotlinx.coroutines.flow.map
 import kotlin.math.abs
 
 enum class BackdropMode(val label: String) {
-    ALBUM_FLOW("随封面流光"),
-    CUSTOM_IMAGE("自定义图片"),
-    SOLID_M3("纯净 M3")
+    ALBUM_FLOW("跟随封面"),
+    CUSTOM_IMAGE("自定义壁纸"),
+    SOLID_M3("纯色默认")
 }
 
 enum class GlassStyle(val label: String) {
-    FROSTED("磨砂玻璃"),
-    LIQUID_GLASS("液态玻璃")
+    FROSTED("普通磨砂"),
+    LIQUID_GLASS("液态高亮")
 }
 
 enum class GlassRenderMode(val label: String) {
-    SMOOTH_PREBLURRED("丝滑凝光（推荐）"),
-    REALTIME_HAZE("旗舰实时模糊")
+    SMOOTH_PREBLURRED("省电流畅（推荐）"),
+    REALTIME_HAZE("实时动态模糊")
 }
 
 data class AppearanceSettings(
@@ -41,6 +41,7 @@ data class AppearanceSettings(
     val wallpaperOffsetX: Float = 0f,
     val wallpaperOffsetY: Float = 0f,
     val followArtworkColor: Boolean = true,
+    val listTextReadabilityBackdrop: Boolean = false,
     val hasCustomWallpaper: Boolean = false,
     val customWallpaperVersion: Long = 0L,
     val customWallpaperBlurVersion: Long = 0L,
@@ -272,6 +273,7 @@ object AppearanceRepository {
     private val wallpaperOffsetXKey = floatPreferencesKey("appearance_wallpaper_offset_x")
     private val wallpaperOffsetYKey = floatPreferencesKey("appearance_wallpaper_offset_y")
     private val followArtworkKey = booleanPreferencesKey("appearance_follow_artwork_color")
+    private val listTextBackdropKey = booleanPreferencesKey("appearance_list_text_readability_backdrop")
     private val hasCustomWallpaperKey = booleanPreferencesKey("appearance_has_custom_wallpaper")
     private val customWallpaperVersionKey = longPreferencesKey("appearance_custom_wallpaper_version")
     private val legacyCustomBlurVersionKey = longPreferencesKey("appearance_custom_blur_version")
@@ -316,6 +318,7 @@ object AppearanceRepository {
             wallpaperOffsetX = WallpaperReadability.clampOffset(prefs[wallpaperOffsetXKey] ?: 0f),
             wallpaperOffsetY = WallpaperReadability.clampOffset(prefs[wallpaperOffsetYKey] ?: 0f),
             followArtworkColor = prefs[followArtworkKey] ?: true,
+            listTextReadabilityBackdrop = prefs[listTextBackdropKey] ?: false,
             hasCustomWallpaper = prefs[hasCustomWallpaperKey] ?: false,
             customWallpaperVersion = prefs[customWallpaperVersionKey] ?: 0L,
             customWallpaperBlurVersion = prefs[customWallpaperBlurVersionKey] ?: 0L,
@@ -348,6 +351,7 @@ object AppearanceRepository {
             prefs[wallpaperOffsetXKey] = WallpaperReadability.clampOffset(next.wallpaperOffsetX)
             prefs[wallpaperOffsetYKey] = WallpaperReadability.clampOffset(next.wallpaperOffsetY)
             prefs[followArtworkKey] = next.followArtworkColor
+            prefs[listTextBackdropKey] = next.listTextReadabilityBackdrop
             prefs[hasCustomWallpaperKey] = next.hasCustomWallpaper
             prefs[customWallpaperVersionKey] = next.customWallpaperVersion
             prefs[customWallpaperBlurVersionKey] = next.customWallpaperBlurVersion
@@ -369,7 +373,8 @@ object AppearanceRepository {
                 manualScrimAlpha = AppearanceSettings.AUTO_SCRIM_SENTINEL,
                 wallpaperScale = 1.0f,
                 wallpaperOffsetX = 0f,
-                wallpaperOffsetY = 0f
+                wallpaperOffsetY = 0f,
+                listTextReadabilityBackdrop = false
             )
         }
     }

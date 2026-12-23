@@ -320,7 +320,7 @@ fun AppearanceSettingsScreen(
                                             maxLines = 1
                                         )
                                         Text(
-                                            text = "壁纸 ${settings.wallpaperBlurDp.roundToInt()}dp · 玻璃 ${settings.glassBlurDp.roundToInt()}dp · 透度 ${(settings.glassOpacity * 100).roundToInt()}%",
+                                            text = "背景 ${settings.wallpaperBlurDp.roundToInt()}dp · 卡片 ${settings.glassBlurDp.roundToInt()}dp · 不透明 ${(settings.glassOpacity * 100).roundToInt()}%",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -521,7 +521,7 @@ fun AppearanceSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "渲染引擎（120Hz 性能优化）",
+                            text = "毛玻璃效果模式",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -544,16 +544,16 @@ fun AppearanceSettingsScreen(
                         }
                         Text(
                             text = if (settings.glassRenderMode == GlassRenderMode.REALTIME_HAZE) {
-                                "已启用 0.5× 降采样与轻量着色器加速，支持底栏/迷你条实时穿透模糊列表内容"
+                                "会跟着列表滚动实时模糊背景，质感更强但略耗电"
                             } else {
-                                "零实时 GPU 模糊开销，对底层壁纸做窗口对齐毛玻璃，120Hz 省电满帧"
+                                "预模糊壁纸，120Hz 满帧且不额外耗电"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
                         Text(
-                            text = "玻璃材质",
+                            text = "卡片质感",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -576,7 +576,7 @@ fun AppearanceSettingsScreen(
                         }
 
                         LabeledSlider(
-                            label = "壁纸模糊度",
+                            label = "背景模糊度",
                             valueLabel = "${settings.wallpaperBlurDp.roundToInt()} dp",
                             value = settings.wallpaperBlurDp,
                             range = AppearanceSettings.MIN_BLUR_DP..AppearanceSettings.MAX_BLUR_DP,
@@ -589,7 +589,7 @@ fun AppearanceSettingsScreen(
                         )
 
                         LabeledSlider(
-                            label = "玻璃卡片模糊度",
+                            label = "卡片模糊度",
                             valueLabel = "${settings.glassBlurDp.roundToInt()} dp",
                             value = settings.glassBlurDp,
                             range = AppearanceSettings.MIN_BLUR_DP..AppearanceSettings.MAX_BLUR_DP,
@@ -602,7 +602,7 @@ fun AppearanceSettingsScreen(
                         )
 
                         LabeledSlider(
-                            label = "玻璃卡片底色浓度",
+                            label = "卡片不透明度",
                             valueLabel = "${(settings.glassOpacity * 100).roundToInt()}%",
                             value = settings.glassOpacity,
                             range = AppearanceSettings.MIN_GLASS_OPACITY..AppearanceSettings.MAX_GLASS_OPACITY,
@@ -620,9 +620,9 @@ fun AppearanceSettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("自动可读性遮罩", style = MaterialTheme.typography.bodyMedium)
+                                Text("自动压暗背景（防字看不清）", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = "当前遮罩 ${(resolvedScrim * 100).roundToInt()}%（亮度 ${(settings.wallpaperLuminance * 100).roundToInt()}%）",
+                                    text = "当前压暗 ${(resolvedScrim * 100).roundToInt()}%（壁纸亮度 ${(settings.wallpaperLuminance * 100).roundToInt()}%）",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -647,7 +647,7 @@ fun AppearanceSettingsScreen(
 
                         if (settings.manualScrimAlpha >= 0f) {
                             LabeledSlider(
-                                label = "手动蒙版浓度",
+                                label = "手动背景压暗程度",
                                 valueLabel = "${(settings.manualScrimAlpha * 100).roundToInt()}%",
                                 value = settings.manualScrimAlpha,
                                 range = 0f..0.75f,
@@ -665,9 +665,34 @@ fun AppearanceSettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("跟随封面 / 壁纸动态取色", style = MaterialTheme.typography.bodyMedium)
+                                Text("列表文字加柔雾底托", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = "将采样主色柔化融入全局强调色",
+                                    text = "背景壁纸较复杂时开启，给歌曲列表加上柔和半透明底色，让歌名和歌手名更清楚",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.listTextReadabilityBackdrop,
+                                onCheckedChange = { checked ->
+                                    scope.launch {
+                                        AppearanceRepository.update(context) {
+                                            it.copy(listTextReadabilityBackdrop = checked)
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("按钮颜色跟随封面/壁纸", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "关闭后固定使用你在主题颜色里选的颜色",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

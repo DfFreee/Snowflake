@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.media.audiofx.AudioEffect
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
@@ -16,8 +17,10 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -27,10 +30,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
@@ -43,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -65,8 +69,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.media3.common.util.UnstableApi
@@ -84,8 +88,14 @@ import com.rcmiku.music.constants.autoCheckUpdateKey
 import com.rcmiku.music.constants.autoSkipNextOnErrorKey
 import com.rcmiku.music.constants.biliAudioFallbackKey
 import com.rcmiku.music.constants.dynamicThemeColorKey
+import com.rcmiku.music.constants.floatingLyricAlphaKey
+import com.rcmiku.music.constants.floatingLyricEnabledKey
+import com.rcmiku.music.constants.floatingLyricFontSizeSpKey
+import com.rcmiku.music.constants.floatingLyricLockedKey
+import com.rcmiku.music.constants.floatingLyricShowTranslationKey
 import com.rcmiku.music.constants.githubMirrorPrefixKey
 import com.rcmiku.music.constants.ncmCookieKey
+import com.rcmiku.music.constants.systemLyricPushKey
 import com.rcmiku.music.constants.themeSeedColorKey
 import com.rcmiku.music.constants.unblockBaseUrlKey
 import com.rcmiku.music.constants.use40DpIconKey
@@ -93,6 +103,7 @@ import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.SettingsBackupManager
 import com.rcmiku.music.diagnostics.CrashLogStore
 import com.rcmiku.music.island.DynamicIslandOverlayController
+import com.rcmiku.music.island.FloatingLyricOverlayController
 import com.rcmiku.music.playback.AudioCache
 import com.rcmiku.music.ui.components.AppUpdateDialog
 import com.rcmiku.music.ui.components.CacheManagementDialog
@@ -101,23 +112,24 @@ import com.rcmiku.music.ui.components.SongQualityDialog
 import com.rcmiku.music.ui.components.ThemeSeedDialog
 import com.rcmiku.music.ui.components.UrlEditDialog
 import com.rcmiku.music.ui.components.formatCacheSize
-import com.rcmiku.music.update.AppUpdateManager
-import com.rcmiku.music.update.AvailableUpdate
 import com.rcmiku.music.ui.glass.snowflakeGlass
 import com.rcmiku.music.ui.icons.AudioLines
 import com.rcmiku.music.ui.icons.Cloud
 import com.rcmiku.music.ui.icons.Dns
 import com.rcmiku.music.ui.icons.Github
 import com.rcmiku.music.ui.icons.GraphicEq
+import com.rcmiku.music.ui.icons.HeartBroken
 import com.rcmiku.music.ui.icons.LibraryAdd
 import com.rcmiku.music.ui.icons.Login
 import com.rcmiku.music.ui.icons.Logout
 import com.rcmiku.music.ui.icons.PlayPause
 import com.rcmiku.music.ui.icons.SkipNext
 import com.rcmiku.music.ui.icons.SkipPreviousFill
-import com.rcmiku.music.ui.icons.HeartBroken
+import com.rcmiku.music.ui.navigation.LocalBottomContentPadding
 import com.rcmiku.music.ui.navigation.Screen
 import com.rcmiku.music.ui.theme.AppThemeSeed
+import com.rcmiku.music.update.AppUpdateManager
+import com.rcmiku.music.update.AvailableUpdate
 import com.rcmiku.music.utils.getItemShape
 import com.rcmiku.music.utils.rememberEnumPreference
 import com.rcmiku.music.utils.rememberPreference
@@ -125,6 +137,7 @@ import com.rcmiku.ncmapi.api.player.SongLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class)
@@ -144,6 +157,12 @@ fun SettingsScreen(navController: NavHostController) {
     var githubMirrorPrefix by rememberPreference(githubMirrorPrefixKey, "")
     var ncmCookie by rememberPreference(ncmCookieKey, "")
     var unblockBaseUrl by rememberPreference(unblockBaseUrlKey, "")
+    var systemLyricPush by rememberPreference(systemLyricPushKey, false)
+    var floatingLyricEnabled by rememberPreference(floatingLyricEnabledKey, false)
+    var floatingLyricFontSize by rememberPreference(floatingLyricFontSizeSpKey, 16f)
+    var floatingLyricAlpha by rememberPreference(floatingLyricAlphaKey, 0.88f)
+    var floatingLyricShowTrans by rememberPreference(floatingLyricShowTranslationKey, true)
+    var floatingLyricLocked by rememberPreference(floatingLyricLockedKey, false)
     var audioCacheMaxSize by rememberPreference(
         audioCacheMaxSizeKey,
         AudioCache.DEFAULT_MAX_SIZE_BYTES,
@@ -158,6 +177,7 @@ fun SettingsScreen(navController: NavHostController) {
     ) {
         canOverlay = DynamicIslandOverlayController.canDrawOverlays(context)
         DynamicIslandOverlayController.onSettingsOrPermissionChanged(context)
+        FloatingLyricOverlayController.onSettingsOrPermissionChanged(context)
     }
     val openOverlaySettings: () -> Unit = {
         val intent = Intent(
@@ -192,7 +212,7 @@ fun SettingsScreen(navController: NavHostController) {
                     } ?: error("无法写入所选文件")
                 }
             }.onSuccess {
-                Toast.makeText(context, "配置备份已导出（不含账号 Cookie 与私密地址）", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "备份已导出（不含账号密码或私密地址）", Toast.LENGTH_SHORT).show()
             }.onFailure { err ->
                 Toast.makeText(context, "导出失败：${err.message}", Toast.LENGTH_SHORT).show()
             }
@@ -214,11 +234,11 @@ fun SettingsScreen(navController: NavHostController) {
             }.onSuccess { summary ->
                 Toast.makeText(
                     context,
-                    "已恢复：屏蔽歌 ${summary.dislikedTracksCount} / 歌手 ${summary.dislikedArtistsCount} / 偏移 ${summary.lyricOffsetsCount} / 换源 ${summary.customSourcesCount}",
+                    "已还原：屏蔽歌 ${summary.dislikedTracksCount} / 歌手 ${summary.dislikedArtistsCount} / 校准 ${summary.lyricOffsetsCount} / 换源 ${summary.customSourcesCount}",
                     Toast.LENGTH_LONG
                 ).show()
             }.onFailure { err ->
-                Toast.makeText(context, "导入失败：${err.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "恢复失败：${err.message}", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -236,22 +256,23 @@ fun SettingsScreen(navController: NavHostController) {
                     } ?: error("无法写入文件")
                 }
             }.onSuccess {
-                Toast.makeText(context, "崩溃日志已导出", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "日志已导出", Toast.LENGTH_SHORT).show()
             }.onFailure { err ->
                 Toast.makeText(context, "导出失败：${err.message}", Toast.LENGTH_SHORT).show()
             }
         }
     }
+
     val dislikedTracks by remember { DislikedTrackRepository.observeTracks(context) }
         .collectAsState(initial = emptyList())
     val dislikedArtists by remember { DislikedTrackRepository.observeArtists(context) }
         .collectAsState(initial = emptyList())
 
     val dynamicColorAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val appearanceSubtitle = when {
-        useDynamicThemeColor && dynamicColorAvailable -> "壁纸动态取色"
-        useDynamicThemeColor -> "壁纸动态取色 (当前不可用)"
-        else -> "主题色: ${themeSeed.label}"
+    val themeSubtitle = when {
+        useDynamicThemeColor && dynamicColorAvailable -> "跟随系统取色"
+        useDynamicThemeColor -> "跟随系统取色（当前设备不支持）"
+        else -> "当前颜色：${themeSeed.label}"
     }
 
     suspend fun refreshCacheSpace() {
@@ -264,45 +285,26 @@ fun SettingsScreen(navController: NavHostController) {
         refreshCacheSpace()
     }
 
-    val topItems = listOf(
+    // 1. 界面外观
+    val appearanceItems = listOf(
         SettingItemData(
-            title = stringResource(R.string.appearance_studio),
-            subtitle = "自定义壁纸 · 120Hz 预模糊玻璃 · 3 套应用图标",
+            title = "壁纸、毛玻璃与图标",
+            subtitle = "更换背景图、调节模糊度、切换桌面图标",
             imageVector = GraphicEq,
             onClick = { navController.navigate(Screen.Appearance.route) }
+        ),
+        SettingItemData(
+            title = "界面主题颜色",
+            subtitle = themeSubtitle,
+            imageVector = GraphicEq,
+            onClick = { showThemeSeedDialog = true }
         )
     )
 
-    val coreItems = listOf(
+    // 3. 播放与音源
+    val playbackItems = listOf(
         SettingItemData(
-            title = "主题色配置",
-            subtitle = appearanceSubtitle,
-            imageVector = GraphicEq,
-            onClick = { showThemeSeedDialog = true }
-        ),
-        SettingItemData(
-            title = "屏蔽管理",
-            subtitle = if (dislikedTracks.isEmpty() && dislikedArtists.isEmpty()) {
-                "管理屏蔽歌曲与歌手"
-            } else {
-                "已屏蔽 ${dislikedTracks.size} 首歌 · ${dislikedArtists.size} 位歌手"
-            },
-            imageVector = HeartBroken,
-            onClick = { navController.navigate(Screen.DislikedTracks.route) }
-        ),
-        SettingItemData(
-            title = stringResource(if (ncmCookie.isNotEmpty()) R.string.logout else R.string.login),
-            imageVector = if (ncmCookie.isNotEmpty()) Logout else Login,
-            onClick = {
-                if (ncmCookie.isNotEmpty()) {
-                    logout = true
-                } else {
-                    navController.navigate(Screen.Login.route)
-                }
-            }
-        ),
-        SettingItemData(
-            title = stringResource(R.string.audio_quality),
+            title = "默认播放音质",
             subtitle = when (audioQuality) {
                 SongLevel.STANDARD -> stringResource(R.string.standard)
                 SongLevel.HIGHER -> stringResource(R.string.higer)
@@ -314,93 +316,140 @@ fun SettingsScreen(navController: NavHostController) {
             onClick = { showQualityDialog = true }
         ),
         SettingItemData(
-            title = stringResource(R.string.cache_management),
-            subtitle = stringResource(
-                R.string.cache_summary,
-                formatCacheSize(audioCacheSpace),
-                formatCacheSize(audioCacheMaxSize),
-            ),
-            imageVector = AudioLines,
-            onClick = {
-                showCacheDialog = true
-                coroutineScope.launch { refreshCacheSpace() }
-            },
-        ),
-        SettingItemData(
-            title = stringResource(R.string.command_button),
-            subtitle = stringResource(R.string.command_button_subtitle),
-            imageVector = PlayPause,
-            trailingContent = {
-                Switch(
-                    checked = use40DpIcon,
-                    onCheckedChange = { use40DpIcon = it }
-                )
-                Spacer(Modifier.width(12.dp))
-            },
-            onClick = { use40DpIcon = !use40DpIcon }
-        ),
-        SettingItemData(
-            title = stringResource(R.string.auto_skip),
-            imageVector = SkipNext,
-            trailingContent = {
-                Switch(
-                    checked = autoSkipNextOnError,
-                    onCheckedChange = { autoSkipNextOnError = it }
-                )
-                Spacer(Modifier.width(12.dp))
-            },
-            onClick = { autoSkipNextOnError = !autoSkipNextOnError }
-        ),
-        SettingItemData(
-            title = "切上一首直接换曲",
-            subtitle = "关闭时，播放超过 3 秒按上一首将从头重播当前歌曲",
-            imageVector = SkipPreviousFill,
-            trailingContent = {
-                Switch(
-                    checked = alwaysSkipPrevious,
-                    onCheckedChange = { alwaysSkipPrevious = it }
-                )
-                Spacer(Modifier.width(12.dp))
-            },
-            onClick = { alwaysSkipPrevious = !alwaysSkipPrevious }
-        ),
-        SettingItemData(
-            title = "B 站公开音频流兜底",
-            subtitle = "网易云无版权或仅 30 秒试听时，自动匹配 B 站公开音频流播放",
+            title = "无版权自动切 B 站播放",
+            subtitle = "网易云灰歌或仅 30 秒试听时，自动匹配 B 站音源",
             imageVector = Cloud,
             trailingContent = {
-                Switch(
-                    checked = biliAudioFallback,
-                    onCheckedChange = { biliAudioFallback = it }
-                )
+                Switch(checked = biliAudioFallback, onCheckedChange = { biliAudioFallback = it })
                 Spacer(Modifier.width(12.dp))
             },
             onClick = { biliAudioFallback = !biliAudioFallback }
         ),
         SettingItemData(
-            title = stringResource(R.string.unblock_server),
-            subtitle = unblockBaseUrl.ifBlank { "未配置（留空不启用）" },
+            title = "自定义解灰接口（高级）",
+            subtitle = unblockBaseUrl.ifBlank { "懂折腾可填自建解灰地址，默认留空不用管" },
             imageVector = Dns,
             onClick = { showUnblockUrlDialog = true }
         ),
         SettingItemData(
-            title = "导出配置备份",
-            subtitle = "JSON 导出屏蔽列表、外观与播放偏好（不含账号 Cookie）",
+            title = "点“上一首”直接切歌",
+            subtitle = "关闭后，播超 3 秒点上一首会先回到本曲开头",
+            imageVector = SkipPreviousFill,
+            trailingContent = {
+                Switch(checked = alwaysSkipPrevious, onCheckedChange = { alwaysSkipPrevious = it })
+                Spacer(Modifier.width(12.dp))
+            },
+            onClick = { alwaysSkipPrevious = !alwaysSkipPrevious }
+        ),
+        SettingItemData(
+            title = "播放失败自动切下一首",
+            subtitle = "单曲加载失败时自动跳播队列里的下一首",
+            imageVector = SkipNext,
+            trailingContent = {
+                Switch(checked = autoSkipNextOnError, onCheckedChange = { autoSkipNextOnError = it })
+                Spacer(Modifier.width(12.dp))
+            },
+            onClick = { autoSkipNextOnError = !autoSkipNextOnError }
+        ),
+        SettingItemData(
+            title = "通知栏按钮缩小适配",
+            subtitle = "解决小米澎湃 OS 通知栏按钮显示过大的问题",
+            imageVector = PlayPause,
+            trailingContent = {
+                Switch(checked = use40DpIcon, onCheckedChange = { use40DpIcon = it })
+                Spacer(Modifier.width(12.dp))
+            },
+            onClick = { use40DpIcon = !use40DpIcon }
+        ),
+        SettingItemData(
+            title = "打开系统音效 / 均衡器",
+            subtitle = "跳转调用手机自带的杜比音效或均衡器",
+            imageVector = AudioLines,
+            onClick = {
+                val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+                    putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+                    putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                }
+                val launched = runCatching { context.startActivity(intent) }.isSuccess
+                if (!launched) {
+                    Toast.makeText(context, "当前设备未提供系统音效面板", Toast.LENGTH_SHORT).show()
+                }
+            }
+        ),
+        SettingItemData(
+            title = "已屏蔽的歌曲和歌手",
+            subtitle = if (dislikedTracks.isEmpty() && dislikedArtists.isEmpty()) {
+                "查看或恢复点过“碎心不感兴趣”的曲目与歌手"
+            } else {
+                "已屏蔽 ${dislikedTracks.size} 首歌 · ${dislikedArtists.size} 位歌手"
+            },
+            imageVector = HeartBroken,
+            onClick = { navController.navigate(Screen.DislikedTracks.route) }
+        )
+    )
+
+    // 4. 账号与存储
+    val accountStorageItems = listOf(
+        SettingItemData(
+            title = "网易云账号",
+            subtitle = if (ncmCookie.isNotEmpty()) {
+                "已登录网易云，点击退出当前账号"
+            } else {
+                "点击扫码、网页或 Cookie 登录"
+            },
+            imageVector = if (ncmCookie.isNotEmpty()) Logout else Login,
+            onClick = {
+                if (ncmCookie.isNotEmpty()) {
+                    logout = true
+                } else {
+                    navController.navigate(Screen.Login.route)
+                }
+            }
+        ),
+        SettingItemData(
+            title = "歌曲缓存与清理",
+            subtitle = "已用 ${formatCacheSize(audioCacheSpace)} / 上限 ${formatCacheSize(audioCacheMaxSize)}，点击调整上限或一键清理",
+            imageVector = AudioLines,
+            onClick = {
+                showCacheDialog = true
+                coroutineScope.launch { refreshCacheSpace() }
+            }
+        )
+    )
+
+    // 5. 备份与排错
+    val backupItems = listOf(
+        SettingItemData(
+            title = "导出设置与收藏备份",
+            subtitle = "保存为本地文件（含设置、屏蔽、B站收藏与听歌统计，不含账号密码）",
             imageVector = Icons.Outlined.Share,
             onClick = { exportBackupLauncher.launch("snowflake-backup.json") }
         ),
         SettingItemData(
-            title = "导入配置恢复",
-            subtitle = "从本地 JSON 备份文件恢复偏好与屏蔽列表",
+            title = "从备份文件恢复",
+            subtitle = "选择之前导出的备份文件一键还原",
             imageVector = LibraryAdd,
             onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain")) }
         ),
         SettingItemData(
-            title = "检查更新",
+            title = "闪退日志（反馈问题用）",
+            subtitle = "软件意外闪退后可在这里复制日志发给作者排查",
+            imageVector = Icons.Outlined.Info,
+            onClick = {
+                crashLogSnapshot = CrashLogStore.readLastCrash(context)
+                showCrashLogDialog = true
+            }
+        )
+    )
+
+    // 6. 更新与关于
+    val updateItems = listOf(
+        SettingItemData(
+            title = "检查新版本",
             subtitle = if (isCheckingUpdate) {
-                "正在检查 GitHub Releases..."
+                "正在检查 GitHub 最新版..."
             } else {
-                "当前版本 v${AppUpdateManager.currentVersionName(context)}"
+                "当前版本 v${AppUpdateManager.currentVersionName(context)}，点击检查 GitHub 最新版"
             },
             imageVector = Github,
             onClick = {
@@ -423,39 +472,27 @@ fun SettingsScreen(navController: NavHostController) {
             }
         ),
         SettingItemData(
-            title = "启动时静默检查更新",
-            subtitle = "每日最多自动检查 1 次新版本",
+            title = "启动时自动检查更新",
+            subtitle = "每天最多自动检查一次",
             imageVector = Icons.Outlined.Refresh,
             trailingContent = {
-                Switch(
-                    checked = autoCheckUpdate,
-                    onCheckedChange = { autoCheckUpdate = it }
-                )
+                Switch(checked = autoCheckUpdate, onCheckedChange = { autoCheckUpdate = it })
                 Spacer(Modifier.width(12.dp))
             },
             onClick = { autoCheckUpdate = !autoCheckUpdate }
         ),
         SettingItemData(
-            title = "GitHub 下载加速前缀（可选）",
-            subtitle = githubMirrorPrefix.ifBlank { "留空直连 GitHub" },
+            title = "更新下载加速代理（可选）",
+            subtitle = githubMirrorPrefix.ifBlank { "下载更新很慢时可填代理地址，留空则直连" },
             imageVector = Dns,
             onClick = { showMirrorPrefixDialog = true }
-        ),
-        SettingItemData(
-            title = "诊断与崩溃日志",
-            subtitle = "查看、复制或导出最近一次崩溃堆栈",
-            imageVector = Icons.Outlined.Info,
-            onClick = {
-                crashLogSnapshot = CrashLogStore.readLastCrash(context)
-                showCrashLogDialog = true
-            }
         )
     )
 
-    val bottomContentPadding = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current
+    val bottomContentPadding = LocalBottomContentPadding.current
     Scaffold(
         containerColor = Color.Transparent,
-        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -477,45 +514,26 @@ fun SettingsScreen(navController: NavHostController) {
         LazyColumn(
             modifier = Modifier.padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            contentPadding = PaddingValues(
                 top = padding.calculateTopPadding(),
                 bottom = bottomContentPadding
             )
         ) {
-            item {
-                Text(
-                    stringResource(R.string.basic_settings),
-                    modifier = Modifier.padding(12.dp),
-                    style = MaterialTheme.typography.titleSmall
-                )
-            }
-
-            itemsIndexed(topItems) { index, item ->
-                val shape = getItemShape(
-                    prevItem = topItems.getOrNull(index - 1),
-                    nextItem = topItems.getOrNull(index + 1),
-                    corner = SettingItemCorner,
-                    subCorner = SettingItemSubCorner,
-                )
+            // 1. 界面外观
+            item { SectionHeader("界面外观") }
+            itemsIndexed(appearanceItems) { index, item ->
                 SettingCard(
                     title = item.title,
                     description = item.subtitle,
-                    shape = shape,
+                    shape = getItemShape(appearanceItems.getOrNull(index - 1), appearanceItems.getOrNull(index + 1), SettingItemCorner, SettingItemSubCorner),
                     imageVector = item.imageVector,
                     onClick = item.onClick,
                     trailingContent = item.trailingContent
                 )
             }
 
-            // Prominent top-level Transient Dynamic Island & overlay permission section
-            item {
-                Text(
-                    text = "瞬时灵动提醒",
-                    modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 8.dp),
-                    style = MaterialTheme.typography.titleSmall
-                )
-            }
-
+            // 2. 灵动岛与歌词
+            item { SectionHeader("灵动岛与歌词") }
             item {
                 val islandCardShape = RoundedCornerShape(SettingItemCorner)
                 Card(
@@ -535,15 +553,12 @@ fun SettingsScreen(navController: NavHostController) {
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "切歌/识曲瞬时灵动提醒",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
+                                Text("顶部灵动岛弹窗", style = MaterialTheme.typography.titleMedium)
                                 Text(
                                     text = if (canOverlay) {
-                                        "悬浮窗权限已授权，切歌与识曲时弹出"
+                                        "切歌或识曲时在屏幕顶部弹出提醒，4 秒后自动收起"
                                     } else {
-                                        "需授权“显示在其他应用上层”权限"
+                                        "需先开启“显示在其他应用上层”权限"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -554,9 +569,7 @@ fun SettingsScreen(navController: NavHostController) {
                                 checked = appearance.globalIslandEnabled,
                                 onCheckedChange = { checked ->
                                     coroutineScope.launch {
-                                        AppearanceRepository.update(context) {
-                                            it.copy(globalIslandEnabled = checked)
-                                        }
+                                        AppearanceRepository.update(context) { it.copy(globalIslandEnabled = checked) }
                                         DynamicIslandOverlayController.onSettingsOrPermissionChanged(context)
                                     }
                                 }
@@ -567,19 +580,21 @@ fun SettingsScreen(navController: NavHostController) {
                             FilledTonalButton(
                                 onClick = openOverlaySettings,
                                 modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("前往授权悬浮窗权限")
-                            }
+                            ) { Text("前往开启悬浮窗权限") }
                         } else {
                             Text(
-                                text = "系统悬浮窗权限设置",
+                                text = "查看系统悬浮窗权限设置",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .clickable(onClick = openOverlaySettings)
-                                    .padding(vertical = 2.dp)
+                                modifier = Modifier.clickable(onClick = openOverlaySettings).padding(vertical = 2.dp)
                             )
                         }
+
+                        Text(
+                            text = "vivo 原子岛 / OPPO 流体云等系统对第三方应用有厂商白名单限制，未 Root 手机建议开启本弹窗替代。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -587,12 +602,9 @@ fun SettingsScreen(navController: NavHostController) {
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
+                                Text("横屏时隐藏灵动岛", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = "横屏时不弹出打扰",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                Text(
-                                    text = "横屏看视频或打游戏时保持静默",
+                                    text = "看视频、打游戏横屏时不弹出",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -601,55 +613,169 @@ fun SettingsScreen(navController: NavHostController) {
                                 checked = appearance.islandHideInLandscape,
                                 onCheckedChange = { checked ->
                                     coroutineScope.launch {
-                                        AppearanceRepository.update(context) {
-                                            it.copy(islandHideInLandscape = checked)
-                                        }
+                                        AppearanceRepository.update(context) { it.copy(islandHideInLandscape = checked) }
                                     }
                                 }
                             )
+                        }
+
+                        Spacer(Modifier.height(2.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("桌面悬浮歌词", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "在其他应用上方显示悬浮歌词，可拖动、调大小、防误触锁定",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = floatingLyricEnabled,
+                                onCheckedChange = { checked ->
+                                    floatingLyricEnabled = checked
+                                    FloatingLyricOverlayController.onSettingsOrPermissionChanged(context)
+                                    if (checked && !canOverlay) {
+                                        openOverlaySettings()
+                                    }
+                                }
+                            )
+                        }
+
+                        if (floatingLyricEnabled) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("歌词字号", style = MaterialTheme.typography.bodySmall)
+                                    Text("${floatingLyricFontSize.roundToInt()} sp", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Slider(
+                                    value = floatingLyricFontSize.coerceIn(12f, 26f),
+                                    onValueChange = { floatingLyricFontSize = it },
+                                    valueRange = 12f..26f
+                                )
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("悬浮条不透明度", style = MaterialTheme.typography.bodySmall)
+                                    Text("${(floatingLyricAlpha * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Slider(
+                                    value = floatingLyricAlpha.coerceIn(0.4f, 1.0f),
+                                    onValueChange = { floatingLyricAlpha = it },
+                                    valueRange = 0.4f..1.0f
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("同时显示翻译", style = MaterialTheme.typography.bodySmall)
+                                    Switch(checked = floatingLyricShowTrans, onCheckedChange = { floatingLyricShowTrans = it })
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("锁定悬浮歌词（防误触穿透）", style = MaterialTheme.typography.bodySmall)
+                                        Text(
+                                            text = "开启后点击可直接穿透到下层应用，可随时在此解锁",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(checked = floatingLyricLocked, onCheckedChange = { floatingLyricLocked = it })
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("推送歌词给系统岛 / 状态栏", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "兼容 SuperLyric 等玩机模块（未装模块开着也没影响）",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(checked = systemLyricPush, onCheckedChange = { systemLyricPush = it })
                         }
                     }
                 }
             }
 
-            item {
-                Text(
-                    text = "常规",
-                    modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 8.dp),
-                    style = MaterialTheme.typography.titleSmall
-                )
-            }
-
-            itemsIndexed(coreItems) { index, item ->
-                val shape = getItemShape(
-                    prevItem = coreItems.getOrNull(index - 1),
-                    nextItem = coreItems.getOrNull(index + 1),
-                    corner = SettingItemCorner,
-                    subCorner = SettingItemSubCorner,
-                )
+            // 3. 播放与音源
+            item { SectionHeader("播放与音源") }
+            itemsIndexed(playbackItems) { index, item ->
                 SettingCard(
                     title = item.title,
                     description = item.subtitle,
-                    shape = shape,
+                    shape = getItemShape(playbackItems.getOrNull(index - 1), playbackItems.getOrNull(index + 1), SettingItemCorner, SettingItemSubCorner),
                     imageVector = item.imageVector,
                     onClick = item.onClick,
                     trailingContent = item.trailingContent
                 )
             }
 
-            // Minimal, unobtrusive version footer; tap to view GPLv3 open-source notices.
+            // 4. 账号与存储
+            item { SectionHeader("账号与存储") }
+            itemsIndexed(accountStorageItems) { index, item ->
+                SettingCard(
+                    title = item.title,
+                    description = item.subtitle,
+                    shape = getItemShape(accountStorageItems.getOrNull(index - 1), accountStorageItems.getOrNull(index + 1), SettingItemCorner, SettingItemSubCorner),
+                    imageVector = item.imageVector,
+                    onClick = item.onClick,
+                    trailingContent = item.trailingContent
+                )
+            }
+
+            // 5. 备份与排错
+            item { SectionHeader("备份与排错") }
+            itemsIndexed(backupItems) { index, item ->
+                SettingCard(
+                    title = item.title,
+                    description = item.subtitle,
+                    shape = getItemShape(backupItems.getOrNull(index - 1), backupItems.getOrNull(index + 1), SettingItemCorner, SettingItemSubCorner),
+                    imageVector = item.imageVector,
+                    onClick = item.onClick,
+                    trailingContent = item.trailingContent
+                )
+            }
+
+            // 6. 更新与关于
+            item { SectionHeader("更新与关于") }
+            itemsIndexed(updateItems) { index, item ->
+                SettingCard(
+                    title = item.title,
+                    description = item.subtitle,
+                    shape = getItemShape(updateItems.getOrNull(index - 1), updateItems.getOrNull(index + 1), SettingItemCorner, SettingItemSubCorner),
+                    imageVector = item.imageVector,
+                    onClick = item.onClick,
+                    trailingContent = item.trailingContent
+                )
+            }
+
             item {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 24.dp, bottom = 16.dp)
+                        .padding(top = 20.dp, bottom = 16.dp)
                         .navigationBarsPadding(),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Snowflake v1.3.2",
+                        text = "Snowflake v1.4.0（点此查看开源声明）",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .clickable { showLicenseDialog = true }
                             .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -662,7 +788,7 @@ fun SettingsScreen(navController: NavHostController) {
     if (showLicenseDialog) {
         AlertDialog(
             onDismissRequest = { showLicenseDialog = false },
-            title = { Text("开源许可") },
+            title = { Text("开源声明") },
             text = {
                 Column(
                     modifier = Modifier
@@ -671,7 +797,7 @@ fun SettingsScreen(navController: NavHostController) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Snowflake v1.3.2 遵循 GNU General Public License v3.0 (GPLv3)。",
+                        text = "Snowflake v1.4.0 遵循 GNU General Public License v3.0 (GPLv3)。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
@@ -692,9 +818,7 @@ fun SettingsScreen(navController: NavHostController) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showLicenseDialog = false }) {
-                    Text(stringResource(R.string.done))
-                }
+                TextButton(onClick = { showLicenseDialog = false }) { Text(stringResource(R.string.done)) }
             }
         )
     }
@@ -750,16 +874,16 @@ fun SettingsScreen(navController: NavHostController) {
                 logout = false
             },
             onDismissRequest = { logout = false },
-            dialogTitle = stringResource(R.string.logout),
+            dialogTitle = "退出当前网易云账号",
         )
     }
 
     if (showUnblockUrlDialog) {
         UrlEditDialog(
-            title = stringResource(R.string.unblock_server),
+            title = "自定义解灰接口（高级）",
             currentUrl = unblockBaseUrl,
             defaultUrl = "",
-            placeholder = "可选：填写自建第三方匹配音源地址，留空则不启用",
+            placeholder = "懂折腾可填自建解灰地址，默认留空不用管",
             onDismiss = { showUnblockUrlDialog = false },
             onConfirm = { unblockBaseUrl = it }
         )
@@ -767,10 +891,10 @@ fun SettingsScreen(navController: NavHostController) {
 
     if (showMirrorPrefixDialog) {
         UrlEditDialog(
-            title = "GitHub 下载加速前缀（可选）",
+            title = "更新下载加速代理（可选）",
             currentUrl = githubMirrorPrefix,
             defaultUrl = "",
-            placeholder = "可选：如 https://your-mirror.example/，留空直连 GitHub",
+            placeholder = "例如 https://your-mirror.example/，留空则直连",
             onDismiss = { showMirrorPrefixDialog = false },
             onConfirm = { githubMirrorPrefix = it.trim() }
         )
@@ -786,7 +910,7 @@ fun SettingsScreen(navController: NavHostController) {
     if (showCrashLogDialog) {
         AlertDialog(
             onDismissRequest = { showCrashLogDialog = false },
-            title = { Text("诊断与崩溃日志") },
+            title = { Text("闪退日志") },
             text = {
                 Column(
                     modifier = Modifier
@@ -797,10 +921,7 @@ fun SettingsScreen(navController: NavHostController) {
                 ) {
                     val logText = crashLogSnapshot
                     if (logText.isNullOrBlank()) {
-                        Text(
-                            text = "运行良好，暂无崩溃记录",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        Text("运行良好，暂无闪退记录", style = MaterialTheme.typography.bodyMedium)
                     } else {
                         Text(
                             text = logText,
@@ -818,7 +939,7 @@ fun SettingsScreen(navController: NavHostController) {
                             onClick = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 cm?.setPrimaryClip(ClipData.newPlainText("Snowflake Crash Log", logText))
-                                Toast.makeText(context, "已复制崩溃日志", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "已复制日志", Toast.LENGTH_SHORT).show()
                             }
                         ) { Text("复制") }
                         TextButton(
@@ -835,13 +956,24 @@ fun SettingsScreen(navController: NavHostController) {
                         onClick = {
                             CrashLogStore.clearLastCrash(context)
                             crashLogSnapshot = null
-                            Toast.makeText(context, "已清除崩溃日志", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "已清除日志", Toast.LENGTH_SHORT).show()
                         }
                     ) { Text("清除") }
                 }
             }
         )
     }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        text = title,
+        modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 8.dp),
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary
+    )
 }
 
 @Composable

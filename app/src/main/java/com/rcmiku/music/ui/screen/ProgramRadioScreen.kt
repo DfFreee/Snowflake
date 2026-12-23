@@ -19,6 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import com.rcmiku.music.appearance.BackdropMode
+import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -210,12 +215,32 @@ fun ProgramRadioScreen(
                                     modifier = Modifier.padding(horizontal = 10.dp)
                                 )
                                 Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = subtitle,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                val appearance = LocalAppearanceSettings.current
+                                val useMetaPill = appearance.backdropMode == BackdropMode.CUSTOM_IMAGE &&
+                                    appearance.hasCustomWallpaper
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (useMetaPill) {
+                                        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.84f)
+                                    } else Color.Transparent,
+                                    border = if (useMetaPill) {
+                                        BorderStroke(
+                                            0.75.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                        )
+                                    } else null
+                                ) {
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(
+                                            horizontal = if (useMetaPill) 12.dp else 0.dp,
+                                            vertical = if (useMetaPill) 4.dp else 0.dp
+                                        )
+                                    )
+                                }
                                 Spacer(Modifier.height(6.dp))
                                 info.data.desc?.takeIf { it.isNotBlank() }?.let { description ->
                                     Text(

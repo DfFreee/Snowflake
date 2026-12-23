@@ -146,5 +146,5 @@
     <string name="continue_recognize">继续识别</string>
     <string name="recognize_history">识别历史</string>
     <string name="recognize_history_empty">暂无识别记录</string>
-    <string name="appearance_studio">外观与壁纸</string>
+    <string name="appearance_studio">壁纸、毛玻璃与图标</string>
 </resources>

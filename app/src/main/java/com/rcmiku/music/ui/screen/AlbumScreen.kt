@@ -31,6 +31,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import com.rcmiku.music.appearance.BackdropMode
+import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
@@ -252,13 +255,29 @@ fun AlbumScreen(
                                         .padding(horizontal = 10.dp)
                                 )
                                 Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = formatTimestamp(detail.album.publishTime),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 10.dp)
-                                )
+                                val appearance = LocalAppearanceSettings.current
+                                val useMetaPill = appearance.backdropMode == BackdropMode.CUSTOM_IMAGE &&
+                                    appearance.hasCustomWallpaper
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (useMetaPill) {
+                                        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.84f)
+                                    } else Color.Transparent,
+                                    border = if (useMetaPill) {
+                                        androidx.compose.foundation.BorderStroke(
+                                            0.75.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                        )
+                                    } else null
+                                ) {
+                                    Text(
+                                        text = formatTimestamp(detail.album.publishTime),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = if (useMetaPill) 4.dp else 0.dp)
+                                    )
+                                }
                                 Spacer(Modifier.height(10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     OutlinedButton(
