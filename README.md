@@ -27,22 +27,47 @@
 
 ## 实机界面预览
 
+### 双纯粹 UI 风格对比（纯净 Material 3 ↔ 完整液态玻璃）
+
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/screenshots/01-home.jpg" alt="主页与瞬时灵动岛弹窗" width="240" /><br />
-      <sub><b>主页 · 每日推荐与瞬时灵动岛</b></sub>
+      <img src="docs/screenshots/m3-01-home.jpg" alt="纯净 Material 3 主页" width="240" /><br />
+      <sub><b>纯净 Material 3 · 主页</b></sub>
     </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/m3-02-mine.jpg" alt="纯净 Material 3 我的" width="240" /><br />
+      <sub><b>纯净 Material 3 · 我的与听歌统计</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/m3-03-wallpaper.jpg" alt="纯净 Material 3 复杂壁纸自适应" width="240" /><br />
+      <sub><b>纯净 Material 3 · 复杂暗壁纸自动翻深</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/glass-01-home.jpg" alt="完整液态玻璃 主页" width="240" /><br />
+      <sub><b>完整液态玻璃 · 主页</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/glass-02-mine.jpg" alt="完整液态玻璃 我的与实时穿透模糊" width="240" /><br />
+      <sub><b>完整液态玻璃 · 实时穿透模糊</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/glass-03-wallpaper.jpg" alt="完整液态玻璃 复杂壁纸自适应" width="240" /><br />
+      <sub><b>完整液态玻璃 · 复杂暗壁纸自动翻深</b></sub>
+    </td>
+  </tr>
+</table>
+
+### 核心功能预览
+
+<table>
+  <tr>
     <td align="center" width="33%">
       <img src="docs/screenshots/02-player.jpg" alt="全屏播放页与换源" width="240" /><br />
       <sub><b>播放页 · 柔雾磨砂与一键换源</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/screenshots/03-mine.jpg" alt="我的与听歌统计" width="240" /><br />
-      <sub><b>我的 · 个人曲库、播客与听歌统计</b></sub>
-    </td>
-  </tr>
-  <tr>
     <td align="center" width="33%">
       <img src="docs/screenshots/04-recognize.jpg" alt="双源听歌识曲" width="240" /><br />
       <sub><b>听歌识曲 · 麦克风与手机内录双源</b></sub>
@@ -50,9 +75,6 @@
     <td align="center" width="33%">
       <img src="docs/screenshots/05-playlist-bili.jpg" alt="我喜欢的音乐融合B站源" width="240" /><br />
       <sub><b>我喜欢的音乐 · B站源无缝融合</b></sub>
-    </td>
-    <td align="center" width="33%">
-      <sub>更多功能与外观定制见下方介绍</sub>
     </td>
   </tr>
 </table>
