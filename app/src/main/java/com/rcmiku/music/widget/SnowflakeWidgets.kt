@@ -31,6 +31,7 @@ import com.rcmiku.music.R
 import com.rcmiku.music.appearance.AppearanceRepository
 import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.appearance.BackdropMode
+import com.rcmiku.music.appearance.UiStyleMode
 import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.appearance.WidgetStyle
 import com.rcmiku.music.constants.dynamicThemeColorKey
@@ -126,14 +127,24 @@ object WidgetStyling {
         opacity: Float,
         isDarkTheme: Boolean,
         artworkDominantArgb: Int,
-        appAccentArgb: Int = artworkDominantArgb
+        appAccentArgb: Int = artworkDominantArgb,
+        uiStyleMode: UiStyleMode = UiStyleMode.LIQUID_GLASS
     ): WidgetPalette {
         val clampedOpacity = opacity.coerceIn(
             AppearanceSettings.MIN_WIDGET_OPACITY,
             AppearanceSettings.MAX_WIDGET_OPACITY
         )
-        val alphaByte = (clampedOpacity * 255f).toInt().coerceIn(0, 255)
-        val borderAlpha = ((if (clampedOpacity < 0.35f) 0.30f else 0.56f) * 255f).toInt()
+        val effectiveOpacity = if (style == WidgetStyle.SYSTEM_GLASS && uiStyleMode == UiStyleMode.MATERIAL_3) {
+            maxOf(clampedOpacity, 0.94f)
+        } else {
+            clampedOpacity
+        }
+        val alphaByte = (effectiveOpacity * 255f).toInt().coerceIn(0, 255)
+        val borderAlpha = if (style == WidgetStyle.SYSTEM_GLASS && uiStyleMode == UiStyleMode.MATERIAL_3) {
+            (0.24f * 255f).toInt()
+        } else {
+            ((if (clampedOpacity < 0.35f) 0.30f else 0.56f) * 255f).toInt()
+        }
         val accentRgb = appAccentArgb and 0x00FFFFFF
         val opaqueAccent = (0xFF shl 24) or accentRgb
 
@@ -488,7 +499,8 @@ object SnowflakeWidgetUpdater {
             opacity = lastAppearance.widgetOpacity,
             isDarkTheme = isDark,
             artworkDominantArgb = artworkDominantArgb ?: appAccentArgb,
-            appAccentArgb = appAccentArgb
+            appAccentArgb = appAccentArgb,
+            uiStyleMode = lastAppearance.uiStyleMode
         )
 
         val openAppPi = PendingIntent.getActivity(

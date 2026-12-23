@@ -13,6 +13,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlin.math.abs
 
+enum class UiStyleMode(val label: String, val subtitle: String) {
+    MATERIAL_3("纯净 Material 3", "原生圆润卡片与标准控件，干净克制不割裂"),
+    LIQUID_GLASS("完整液态玻璃", "全站统一通透毛玻璃、细条滑块与轻盈开关")
+}
+
 enum class BackdropMode(val label: String) {
     ALBUM_FLOW("跟随封面"),
     CUSTOM_IMAGE("自定义壁纸"),
@@ -37,6 +42,7 @@ enum class WidgetStyle(val label: String) {
 }
 
 data class AppearanceSettings(
+    val uiStyleMode: UiStyleMode = UiStyleMode.LIQUID_GLASS,
     val backdropMode: BackdropMode = BackdropMode.ALBUM_FLOW,
     val glassStyle: GlassStyle = GlassStyle.LIQUID_GLASS,
     val glassRenderMode: GlassRenderMode = GlassRenderMode.SMOOTH_PREBLURRED,
@@ -319,6 +325,7 @@ object WallpaperReadability {
 }
 
 object AppearanceRepository {
+    private val uiStyleModeKey = stringPreferencesKey("appearance_ui_style_mode")
     private val backdropModeKey = stringPreferencesKey("appearance_backdrop_mode")
     private val glassStyleKey = stringPreferencesKey("appearance_glass_style")
     private val glassRenderModeKey = stringPreferencesKey("appearance_glass_render_mode")
@@ -358,6 +365,9 @@ object AppearanceRepository {
             legacyBlurRadius = prefs[legacyBlurRadiusKey]
         )
         return AppearanceSettings(
+            uiStyleMode = runCatching {
+                UiStyleMode.valueOf(prefs[uiStyleModeKey] ?: UiStyleMode.LIQUID_GLASS.name)
+            }.getOrDefault(UiStyleMode.LIQUID_GLASS),
             backdropMode = runCatching {
                 BackdropMode.valueOf(prefs[backdropModeKey] ?: BackdropMode.ALBUM_FLOW.name)
             }.getOrDefault(BackdropMode.ALBUM_FLOW),
@@ -407,6 +417,7 @@ object AppearanceRepository {
     suspend fun update(context: Context, transform: (AppearanceSettings) -> AppearanceSettings) {
         context.dataStore.edit { prefs ->
             val next = transform(readFrom(prefs))
+            prefs[uiStyleModeKey] = next.uiStyleMode.name
             prefs[backdropModeKey] = next.backdropMode.name
             prefs[glassStyleKey] = next.glassStyle.name
             prefs[glassRenderModeKey] = next.glassRenderMode.name

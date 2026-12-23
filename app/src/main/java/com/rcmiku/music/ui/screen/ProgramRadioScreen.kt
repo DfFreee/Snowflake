@@ -59,6 +59,7 @@ import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
 import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
 import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
+import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.playMediaAtId
 import com.rcmiku.music.extensions.setRadioPlaylist
@@ -254,7 +255,8 @@ fun ProgramRadioScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (isSubscribed) {
-                                        FilledTonalButton(
+                                        SnowflakeSecondaryButton(
+                                            highlighted = true,
                                             onClick = {
                                                 scope.launch {
                                                     programRadioScreenViewModel.toggleSubscribe()
@@ -294,7 +296,7 @@ fun ProgramRadioScreen(
                                             Text("订阅")
                                         }
                                     }
-                                    FilledTonalButton(
+                                    SnowflakeSecondaryButton(
                                         onClick = { programRadioScreenViewModel.toggleSortOrder() }
                                     ) {
                                         Icon(

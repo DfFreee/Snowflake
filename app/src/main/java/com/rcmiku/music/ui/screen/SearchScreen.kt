@@ -1,5 +1,7 @@
 package com.rcmiku.music.ui.screen
 
+import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
+
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -323,7 +325,7 @@ fun SearchScreen(
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.error
                                     )
-                                    OutlinedButton(onClick = { searchViewModel.retryBiliSearch() }) {
+                                    SnowflakeSecondaryButton(onClick = { searchViewModel.retryBiliSearch() }) {
                                         Text("重试搜索")
                                     }
                                 }

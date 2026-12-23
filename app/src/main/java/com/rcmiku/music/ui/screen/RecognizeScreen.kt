@@ -1,5 +1,8 @@
 package com.rcmiku.music.ui.screen
 
+import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
+import com.rcmiku.music.ui.designsystem.SnowflakeSegmentedRow
+
 import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
 import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 
@@ -270,24 +273,18 @@ fun RecognizeScreen(
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        SegmentedButton(
-                            selected = selectedMode == RecognizeSourceMode.MIC,
-                            onClick = {
-                                if (!isListening) selectedMode = RecognizeSourceMode.MIC
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                            label = { Text(stringResource(R.string.recognize_mic_mode)) }
-                        )
-                        SegmentedButton(
-                            selected = selectedMode == RecognizeSourceMode.INTERNAL,
-                            onClick = {
-                                if (!isListening) selectedMode = RecognizeSourceMode.INTERNAL
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                            label = { Text(stringResource(R.string.recognize_internal_mode)) }
-                        )
-                    }
+                    val recognizeModes = listOf(
+                        RecognizeSourceMode.MIC to stringResource(R.string.recognize_mic_mode),
+                        RecognizeSourceMode.INTERNAL to stringResource(R.string.recognize_internal_mode)
+                    )
+                    SnowflakeSegmentedRow(
+                        items = recognizeModes,
+                        selectedIndex = recognizeModes.indexOfFirst { it.first == selectedMode }.coerceAtLeast(0),
+                        onSelectedIndexChange = { idx ->
+                            if (!isListening) selectedMode = recognizeModes[idx].first
+                        },
+                        label = { it.second }
+                    )
 
                     AnimatedVisibility(visible = selectedMode == RecognizeSourceMode.INTERNAL) {
                         Text(
@@ -350,7 +347,7 @@ fun RecognizeScreen(
                             )
 
                             if (stateSnapshot is RecognizeUiState.Listening) {
-                                OutlinedButton(onClick = {
+                                SnowflakeSecondaryButton(onClick = {
                                     RecognizeCaptureHub.reset()
                                     AudioRecognizeForegroundService.stop(context)
                                 }) {
@@ -651,7 +648,7 @@ private fun RecognizeCandidateCard(
                     Spacer(Modifier.width(4.dp))
                     Text(stringResource(R.string.play))
                 }
-                FilledTonalButton(
+                SnowflakeSecondaryButton(
                     onClick = { onPlayNext(song) },
                     modifier = Modifier.weight(1f)
                 ) {

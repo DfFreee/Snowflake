@@ -113,9 +113,13 @@ import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.utils.dataStore
 import kotlinx.coroutines.flow.map
 import com.rcmiku.music.playback.BiliMediaId
+import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
+import com.rcmiku.music.ui.designsystem.SnowflakeSlider
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
+import com.rcmiku.music.ui.glass.LocalEffectiveDarkTheme
 import com.rcmiku.music.ui.glass.PlayerFrostedBackdrop
+import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.icons.PauseFill
 import com.rcmiku.music.ui.icons.SkipNextFill
 import com.rcmiku.music.ui.icons.SkipPreviousFill
@@ -318,16 +322,7 @@ fun Lyric(
         modifier = Modifier.fillMaxHeight(),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            val isDark = isSystemInDarkTheme()
-            val solidPillColor = if (isDark) {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLowest
-            }
-            val solidPillBorder = BorderStroke(
-                width = 1.dp,
-                color = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.85f)
-            )
+            val isDark = LocalEffectiveDarkTheme.current
             PlayerFrostedBackdrop(
                 settings = LocalAppearanceSettings.current,
                 accentColor = LocalArtworkAccentColor.current,
@@ -571,7 +566,7 @@ fun Lyric(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     if (!currentMediaId.isNullOrBlank()) {
-                                        OutlinedButton(onClick = { showLyricSearchSheet = true }) {
+                                        SnowflakeSecondaryButton(onClick = { showLyricSearchSheet = true }) {
                                             Text("匹配歌词 / 导入 .lrc")
                                         }
                                     }
@@ -590,12 +585,9 @@ fun Lyric(
                             .navigationBarsPadding()
                             .padding(bottom = 78.dp)
                     ) {
-                        Surface(
+                        SnowflakeGlassSurface(
                             shape = CircleShape,
-                            color = solidPillColor,
-                            tonalElevation = 2.dp,
-                            shadowElevation = 6.dp,
-                            border = solidPillBorder,
+                            opacityOverride = 0.44f,
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .clickable(onClick = snapToCurrentLine)
@@ -621,12 +613,9 @@ fun Lyric(
                             .padding(horizontal = 16.dp)
                             .padding(bottom = 76.dp)
                     ) {
-                        Surface(
+                        SnowflakeGlassSurface(
                             shape = RoundedCornerShape(22.dp),
-                            color = solidPillColor,
-                            tonalElevation = 2.dp,
-                            shadowElevation = 8.dp,
-                            border = solidPillBorder,
+                            opacityOverride = 0.46f,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -649,7 +638,7 @@ fun Lyric(
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
-                                Slider(
+                                SnowflakeSlider(
                                     value = lyricFontScale.coerceIn(0.8f, 1.4f),
                                     onValueChange = { lyricFontScale = it.coerceIn(0.8f, 1.4f) },
                                     valueRange = 0.8f..1.4f
@@ -707,12 +696,9 @@ fun Lyric(
                     }
 
                     // Solid high-contrast playback capsule matching the Player control pod
-                    Surface(
+                    SnowflakeGlassSurface(
                         shape = CircleShape,
-                        color = solidPillColor,
-                        tonalElevation = 2.dp,
-                        shadowElevation = 6.dp,
-                        border = solidPillBorder,
+                        opacityOverride = 0.44f,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
@@ -806,7 +792,7 @@ fun Lyric(
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedButton(onClick = { lyricViewModel.searchLyricCandidates(lyricQuery) }) {
+                    SnowflakeSecondaryButton(onClick = { lyricViewModel.searchLyricCandidates(lyricQuery) }) {
                         Text("搜索")
                     }
                 }
@@ -870,7 +856,7 @@ fun Lyric(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
+                    SnowflakeSecondaryButton(
                         onClick = { importLrcLauncher.launch(arrayOf("text/*", "application/octet-stream")) },
                         modifier = Modifier.weight(1f)
                     ) {

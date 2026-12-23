@@ -88,7 +88,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import com.rcmiku.music.appearance.AdaptiveWallpaperContrast
 import com.rcmiku.music.appearance.GlassRenderMode
+import com.rcmiku.music.appearance.UiStyleMode
 import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.appearance.WallpaperZone
 import com.rcmiku.music.appearance.rememberAdaptiveGlassContentColors
@@ -96,8 +98,10 @@ import com.rcmiku.music.playback.PlaybackSessionStore
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
 import com.rcmiku.music.ui.glass.LocalChromeHazeState
+import com.rcmiku.music.ui.glass.LocalEffectiveDarkTheme
 import com.rcmiku.music.ui.glass.LocalHazeState
 import com.rcmiku.music.ui.glass.LocalPreblurredGlassBackdrop
+import com.rcmiku.music.ui.glass.LocalUiStyleMode
 import com.rcmiku.music.ui.glass.PreblurredBackdropBounds
 import com.rcmiku.music.ui.glass.PreblurredGlassBackdrop
 import com.rcmiku.music.ui.glass.SnowflakeBackdropLayer
@@ -348,6 +352,7 @@ fun MainScreen() {
 
     // Keep home-screen widgets synchronized whenever theme mode, wallpaper, or accent changes.
     LaunchedEffect(
+        appearance.uiStyleMode,
         appearance.backdropMode,
         appearance.hasCustomWallpaper,
         appearance.wallpaperDominantArgb,
@@ -358,9 +363,16 @@ fun MainScreen() {
         com.rcmiku.music.widget.SnowflakeWidgetUpdater.pushLastSnapshot(context)
     }
 
-    val isDarkTheme = androidx.compose.foundation.isSystemInDarkTheme()
-    val resolvedScrimAlpha = remember(appearance.manualScrimAlpha, appearance.wallpaperLuminance, isDarkTheme) {
-        WallpaperReadability.resolveScrimAlpha(appearance, isDarkTheme)
+    val isSystemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val resolvedScrimAlpha = remember(appearance.manualScrimAlpha, appearance.wallpaperLuminance, isSystemDark) {
+        WallpaperReadability.resolveScrimAlpha(appearance, isSystemDark)
+    }
+    val effectiveDarkTheme = remember(isSystemDark, appearance, resolvedScrimAlpha) {
+        AdaptiveWallpaperContrast.shouldUseDarkColorScheme(
+            isSystemDark = isSystemDark,
+            settings = appearance,
+            scrimAlpha = resolvedScrimAlpha
+        )
     }
     val preblurredGlassBackdrop = remember(
         glassBackdropBitmap,
@@ -369,7 +381,7 @@ fun MainScreen() {
         appearance.wallpaperOffsetX,
         appearance.wallpaperOffsetY,
         resolvedScrimAlpha,
-        isDarkTheme
+        isSystemDark
     ) {
         PreblurredGlassBackdrop(
             bitmap = glassBackdropBitmap,
@@ -378,19 +390,25 @@ fun MainScreen() {
             wallpaperOffsetX = appearance.wallpaperOffsetX,
             wallpaperOffsetY = appearance.wallpaperOffsetY,
             scrimAlpha = resolvedScrimAlpha,
-            isDark = isDarkTheme
+            isDark = isSystemDark
         )
     }
-    val useRealtimeChromeHaze = appearance.glassRenderMode == GlassRenderMode.REALTIME_HAZE &&
+    val useRealtimeChromeHaze = appearance.uiStyleMode == UiStyleMode.LIQUID_GLASS &&
+        appearance.glassRenderMode == GlassRenderMode.REALTIME_HAZE &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-    JetMeloTheme(customAccentSeed = dynamicAccentSeed) {
+    JetMeloTheme(
+        darkThemeOverride = effectiveDarkTheme,
+        customAccentSeed = dynamicAccentSeed
+    ) {
         CompositionLocalProvider(
             LocalHazeState provides hazeState,
             LocalChromeHazeState provides chromeHazeState,
             LocalAppearanceSettings provides appearance,
             LocalArtworkAccentColor provides artworkAccentColor,
-            LocalPreblurredGlassBackdrop provides preblurredGlassBackdrop
+            LocalPreblurredGlassBackdrop provides preblurredGlassBackdrop,
+            LocalEffectiveDarkTheme provides effectiveDarkTheme,
+            LocalUiStyleMode provides appearance.uiStyleMode
         ) {
             Box(
                 modifier = Modifier

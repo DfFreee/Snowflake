@@ -7,6 +7,7 @@ import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.appearance.BackdropMode
 import com.rcmiku.music.appearance.GlassRenderMode
 import com.rcmiku.music.appearance.GlassStyle
+import com.rcmiku.music.appearance.UiStyleMode
 import com.rcmiku.music.appearance.WidgetStyle
 import com.rcmiku.music.constants.alwaysSkipPreviousKey
 import com.rcmiku.music.constants.biliAudioFallbackKey
@@ -30,6 +31,7 @@ import kotlinx.serialization.json.Json
 
 @Serializable
 data class AppearanceBackupDto(
+    val uiStyleMode: String = UiStyleMode.LIQUID_GLASS.name,
     val backdropMode: String = BackdropMode.ALBUM_FLOW.name,
     val glassStyle: String = GlassStyle.LIQUID_GLASS.name,
     val glassRenderMode: String = GlassRenderMode.SMOOTH_PREBLURRED.name,
@@ -120,6 +122,7 @@ object SettingsBackupManager {
             dislikedTracks = tracks,
             dislikedArtists = artists,
             appearance = AppearanceBackupDto(
+                uiStyleMode = appearance.uiStyleMode.name,
                 backdropMode = appearance.backdropMode.name,
                 glassStyle = appearance.glassStyle.name,
                 glassRenderMode = appearance.glassRenderMode.name,
@@ -168,6 +171,8 @@ object SettingsBackupManager {
                 BackdropMode.ALBUM_FLOW
             } else mode
             current.copy(
+                uiStyleMode = runCatching { UiStyleMode.valueOf(dto.uiStyleMode) }
+                    .getOrDefault(current.uiStyleMode),
                 backdropMode = resolvedMode,
                 glassStyle = runCatching { GlassStyle.valueOf(dto.glassStyle) }
                     .getOrDefault(current.glassStyle),

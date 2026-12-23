@@ -15,6 +15,7 @@ class SettingsBackupManagerTest {
             dislikedTracks = listOf(DislikedTrack(1001L, "Test Song", "Artist A", 123L)),
             dislikedArtists = listOf(DislikedArtist(2002L, "Artist B", 456L)),
             appearance = AppearanceBackupDto(
+                uiStyleMode = com.rcmiku.music.appearance.UiStyleMode.MATERIAL_3.name,
                 wallpaperBlurDp = 0f,
                 glassBlurDp = 20f,
                 listTextReadabilityBackdrop = true,
@@ -100,6 +101,7 @@ class SettingsBackupManagerTest {
         assertEquals(true, restored.floatingLyricLocked)
         assertEquals(0.25f, restored.floatingLyricBgAlpha, 0.001f)
         assertEquals(false, restored.pauseOnOtherMediaAudio)
+        assertEquals(com.rcmiku.music.appearance.UiStyleMode.MATERIAL_3.name, restored.appearance.uiStyleMode)
         assertEquals(com.rcmiku.music.appearance.WidgetStyle.ARTWORK_GRADIENT.name, restored.appearance.widgetStyle)
         assertEquals(0.72f, restored.appearance.widgetOpacity, 0.001f)
     }

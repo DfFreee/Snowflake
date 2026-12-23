@@ -1,5 +1,9 @@
 package com.rcmiku.music.ui.screen
 
+import com.rcmiku.music.ui.designsystem.SnowflakeActionButton
+import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
+import com.rcmiku.music.ui.designsystem.SnowflakeSegmentedRow
+
 import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
 import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 
@@ -202,30 +206,17 @@ fun LoginScreen(
                 .padding(top = padding.calculateTopPadding(), bottom = bottomContentPadding)
                 .fillMaxSize()
         ) {
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                SegmentedButton(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
-                    label = { Text(stringResource(R.string.qr_login), maxLines = 1) }
-                )
-                SegmentedButton(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
-                    label = { Text(stringResource(R.string.web_login), maxLines = 1) }
-                )
-                SegmentedButton(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
-                    label = { Text("Cookie", maxLines = 1) }
-                )
-            }
+            SnowflakeSegmentedRow(
+                items = listOf(
+                    stringResource(R.string.qr_login),
+                    stringResource(R.string.web_login),
+                    "Cookie"
+                ),
+                selectedIndex = selectedTab,
+                onSelectedIndexChange = { selectedTab = it },
+                label = { it },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
 
             AnimatedContent(
                 targetState = selectedTab,
@@ -379,7 +370,7 @@ private fun WebLoginContent(
                 label = { Text("官网桌面版", maxLines = 1) }
             )
             Spacer(Modifier.weight(1f))
-            FilledTonalButton(
+            SnowflakeActionButton(
                 enabled = !isCheckingCookie,
                 onClick = { tryReadCookies(webViewRef?.url, true) }
             ) {
@@ -505,7 +496,7 @@ private fun CookieLoginContent(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedButton(
+                    SnowflakeSecondaryButton(
                         enabled = !isVerifying,
                         onClick = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -789,7 +780,7 @@ private fun QrLoginContent(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                FilledTonalButton(
+                SnowflakeActionButton(
                     onClick = onSwitchToWeb,
                     modifier = Modifier.weight(1f)
                 ) {
@@ -934,7 +925,7 @@ private fun QrLoginContent(
                 Text(stringResource(R.string.qr_save_to_gallery))
             }
 
-            FilledTonalButton(
+            SnowflakeActionButton(
                 onClick = {
                     val launched = QrCodeUtils.launchNeteaseCloudMusic(context)
                     if (!launched) {
@@ -950,7 +941,7 @@ private fun QrLoginContent(
                 Text(stringResource(R.string.qr_open_netease))
             }
 
-            OutlinedButton(
+            SnowflakeSecondaryButton(
                 onClick = { refreshTrigger++ },
                 modifier = Modifier.fillMaxWidth()
             ) {

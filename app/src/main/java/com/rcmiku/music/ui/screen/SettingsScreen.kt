@@ -83,6 +83,9 @@ import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
 import com.rcmiku.music.appearance.WallpaperZone
 import com.rcmiku.music.appearance.rememberAdaptiveBareTextStyle
 import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
+import com.rcmiku.music.ui.designsystem.SnowflakeActionButton
+import com.rcmiku.music.ui.designsystem.SnowflakeSlider
+import com.rcmiku.music.ui.designsystem.SnowflakeSwitch
 import com.rcmiku.music.appearance.rememberAdaptiveGlassContentColors
 import com.rcmiku.music.constants.SettingItemCorner
 import com.rcmiku.music.constants.SettingItemHeight
@@ -330,7 +333,7 @@ fun SettingsScreen(navController: NavHostController) {
             subtitle = "网易云灰歌或仅 30 秒试听时，自动匹配 B 站音源",
             imageVector = Cloud,
             trailingContent = {
-                Switch(checked = biliAudioFallback, onCheckedChange = { biliAudioFallback = it })
+                SnowflakeSwitch(checked = biliAudioFallback, onCheckedChange = { biliAudioFallback = it })
                 Spacer(Modifier.width(12.dp))
             },
             onClick = { biliAudioFallback = !biliAudioFallback }
@@ -346,7 +349,7 @@ fun SettingsScreen(navController: NavHostController) {
             subtitle = "关闭后，播超 3 秒点上一首会先回到本曲开头",
             imageVector = SkipPreviousFill,
             trailingContent = {
-                Switch(checked = alwaysSkipPrevious, onCheckedChange = { alwaysSkipPrevious = it })
+                SnowflakeSwitch(checked = alwaysSkipPrevious, onCheckedChange = { alwaysSkipPrevious = it })
                 Spacer(Modifier.width(12.dp))
             },
             onClick = { alwaysSkipPrevious = !alwaysSkipPrevious }
@@ -356,7 +359,7 @@ fun SettingsScreen(navController: NavHostController) {
             subtitle = "单曲加载失败时自动跳播队列里的下一首",
             imageVector = SkipNext,
             trailingContent = {
-                Switch(checked = autoSkipNextOnError, onCheckedChange = { autoSkipNextOnError = it })
+                SnowflakeSwitch(checked = autoSkipNextOnError, onCheckedChange = { autoSkipNextOnError = it })
                 Spacer(Modifier.width(12.dp))
             },
             onClick = { autoSkipNextOnError = !autoSkipNextOnError }
@@ -366,7 +369,7 @@ fun SettingsScreen(navController: NavHostController) {
             subtitle = "刷 B 站、Telegram 等软件出声时自动暂停音乐，不互相叠音",
             imageVector = PlayPause,
             trailingContent = {
-                Switch(checked = pauseOnOtherMediaAudio, onCheckedChange = { pauseOnOtherMediaAudio = it })
+                SnowflakeSwitch(checked = pauseOnOtherMediaAudio, onCheckedChange = { pauseOnOtherMediaAudio = it })
                 Spacer(Modifier.width(12.dp))
             },
             onClick = { pauseOnOtherMediaAudio = !pauseOnOtherMediaAudio }
@@ -376,7 +379,7 @@ fun SettingsScreen(navController: NavHostController) {
             subtitle = "解决小米澎湃 OS 通知栏按钮显示过大的问题",
             imageVector = PlayPause,
             trailingContent = {
-                Switch(checked = use40DpIcon, onCheckedChange = { use40DpIcon = it })
+                SnowflakeSwitch(checked = use40DpIcon, onCheckedChange = { use40DpIcon = it })
                 Spacer(Modifier.width(12.dp))
             },
             onClick = { use40DpIcon = !use40DpIcon }
@@ -496,7 +499,7 @@ fun SettingsScreen(navController: NavHostController) {
             subtitle = "每天最多自动检查一次",
             imageVector = Icons.Outlined.Refresh,
             trailingContent = {
-                Switch(checked = autoCheckUpdate, onCheckedChange = { autoCheckUpdate = it })
+                SnowflakeSwitch(checked = autoCheckUpdate, onCheckedChange = { autoCheckUpdate = it })
                 Spacer(Modifier.width(12.dp))
             },
             onClick = { autoCheckUpdate = !autoCheckUpdate }
@@ -597,7 +600,7 @@ fun SettingsScreen(navController: NavHostController) {
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
-                            Switch(
+                            SnowflakeSwitch(
                                 checked = appearance.globalIslandEnabled,
                                 onCheckedChange = { checked ->
                                     coroutineScope.launch {
@@ -609,7 +612,7 @@ fun SettingsScreen(navController: NavHostController) {
                         }
 
                         if (!canOverlay) {
-                            FilledTonalButton(
+                            SnowflakeActionButton(
                                 onClick = openOverlaySettings,
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("前往开启悬浮窗权限") }
@@ -641,7 +644,7 @@ fun SettingsScreen(navController: NavHostController) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Switch(
+                            SnowflakeSwitch(
                                 checked = appearance.islandHideInLandscape,
                                 onCheckedChange = { checked ->
                                     coroutineScope.launch {
@@ -667,7 +670,7 @@ fun SettingsScreen(navController: NavHostController) {
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
-                            Switch(
+                            SnowflakeSwitch(
                                 checked = floatingLyricEnabled,
                                 onCheckedChange = { checked ->
                                     floatingLyricEnabled = checked
@@ -685,7 +688,7 @@ fun SettingsScreen(navController: NavHostController) {
                                     Text("歌词字号", style = MaterialTheme.typography.bodySmall)
                                     Text("${floatingLyricFontSize.roundToInt()} sp", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                                 }
-                                Slider(
+                                SnowflakeSlider(
                                     value = floatingLyricFontSize.coerceIn(12f, 26f),
                                     onValueChange = { floatingLyricFontSize = it },
                                     valueRange = 12f..26f
@@ -694,7 +697,7 @@ fun SettingsScreen(navController: NavHostController) {
                                     Text("文字不透明度", style = MaterialTheme.typography.bodySmall)
                                     Text("${(floatingLyricAlpha * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                                 }
-                                Slider(
+                                SnowflakeSlider(
                                     value = floatingLyricAlpha.coerceIn(0.4f, 1.0f),
                                     onValueChange = { floatingLyricAlpha = it },
                                     valueRange = 0.4f..1.0f
@@ -703,7 +706,7 @@ fun SettingsScreen(navController: NavHostController) {
                                     Text("背景底色浓度（默认 0% 无底框）", style = MaterialTheme.typography.bodySmall)
                                     Text("${(floatingLyricBgAlpha * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                                 }
-                                Slider(
+                                SnowflakeSlider(
                                     value = floatingLyricBgAlpha.coerceIn(0.0f, 0.80f),
                                     onValueChange = { floatingLyricBgAlpha = it },
                                     valueRange = 0.0f..0.80f
@@ -714,7 +717,7 @@ fun SettingsScreen(navController: NavHostController) {
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text("同时显示翻译", style = MaterialTheme.typography.bodySmall)
-                                    Switch(checked = floatingLyricShowTrans, onCheckedChange = { floatingLyricShowTrans = it })
+                                    SnowflakeSwitch(checked = floatingLyricShowTrans, onCheckedChange = { floatingLyricShowTrans = it })
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -729,7 +732,7 @@ fun SettingsScreen(navController: NavHostController) {
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    Switch(checked = floatingLyricLocked, onCheckedChange = { floatingLyricLocked = it })
+                                    SnowflakeSwitch(checked = floatingLyricLocked, onCheckedChange = { floatingLyricLocked = it })
                                 }
                             }
                         }
@@ -747,7 +750,7 @@ fun SettingsScreen(navController: NavHostController) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Switch(checked = systemLyricPush, onCheckedChange = { systemLyricPush = it })
+                            SnowflakeSwitch(checked = systemLyricPush, onCheckedChange = { systemLyricPush = it })
                         }
                     }
                 }
@@ -815,7 +818,7 @@ fun SettingsScreen(navController: NavHostController) {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Snowflake v1.4.2（点此查看开源声明）",
+                        text = "Snowflake v1.5.0（点此查看开源声明）",
                         style = MaterialTheme.typography.labelSmall.let { base ->
                             if (bareStyle != null) base.copy(shadow = bareStyle.shadow) else base
                         },
@@ -841,7 +844,7 @@ fun SettingsScreen(navController: NavHostController) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Snowflake v1.4.2 遵循 GNU General Public License v3.0 (GPLv3)。",
+                        text = "Snowflake v1.5.0 遵循 GNU General Public License v3.0 (GPLv3)。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(

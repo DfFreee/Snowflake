@@ -1,5 +1,7 @@
 package com.rcmiku.music.ui.screen
 
+import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
+
 import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
@@ -255,7 +257,7 @@ fun WallpaperCropScreen(
                         ) {
                             Text("取消", color = Color.White)
                         }
-                        OutlinedButton(
+                        SnowflakeSecondaryButton(
                             onClick = {
                                 userZoom = 1f
                                 offsetX = 0f

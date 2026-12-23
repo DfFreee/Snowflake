@@ -1,6 +1,5 @@
 package com.rcmiku.music.appearance
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -15,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.style.TextOverflow
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
+import com.rcmiku.music.ui.glass.LocalEffectiveDarkTheme
 
 enum class WallpaperZone {
     TOP,
@@ -141,6 +141,30 @@ object AdaptiveWallpaperContrast {
 
     fun colorRelativeLuminance(color: Color): Float =
         (0.2126f * color.red + 0.7152f * color.green + 0.0722f * color.blue).coerceIn(0f, 1f)
+
+    /**
+     * Determines whether the root MaterialTheme ColorScheme should automatically flip polarity
+     * when a custom wallpaper is active. Eliminates missed contrast bugs across all 20 screens.
+     */
+    fun shouldUseDarkColorScheme(
+        isSystemDark: Boolean,
+        settings: AppearanceSettings,
+        scrimAlpha: Float
+    ): Boolean {
+        if (settings.backdropMode != BackdropMode.CUSTOM_IMAGE || !settings.hasCustomWallpaper) {
+            return isSystemDark
+        }
+        val effectiveGlobalLum = effectiveBackdropLuminance(
+            zoneLuminance = settings.wallpaperLuminance,
+            scrimAlpha = scrimAlpha,
+            isDarkTheme = isSystemDark
+        )
+        return when {
+            effectiveGlobalLum < 0.45f -> true
+            effectiveGlobalLum > 0.62f -> false
+            else -> isSystemDark
+        }
+    }
 }
 
 @Composable
@@ -148,7 +172,7 @@ fun rememberAdaptiveBareTextStyle(
     zone: WallpaperZone = WallpaperZone.MID
 ): BareTextContrastStyle? {
     val settings = LocalAppearanceSettings.current
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalEffectiveDarkTheme.current
     if (settings.backdropMode != BackdropMode.CUSTOM_IMAGE || !settings.hasCustomWallpaper) {
         return null
     }
@@ -166,7 +190,7 @@ fun rememberAdaptiveGlassContentColors(
     glassOpacityOverride: Float? = null
 ): GlassContentColors {
     val settings = LocalAppearanceSettings.current
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalEffectiveDarkTheme.current
     val defaultPrimary = MaterialTheme.colorScheme.onSurface
     val defaultSecondary = MaterialTheme.colorScheme.onSurfaceVariant
     val defaultIcon = MaterialTheme.colorScheme.onSurface

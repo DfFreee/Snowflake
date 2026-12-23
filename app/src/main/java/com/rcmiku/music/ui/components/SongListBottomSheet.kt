@@ -50,6 +50,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.rcmiku.music.R
+import com.rcmiku.music.ui.designsystem.SnowflakeSwitch
 import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.data.LibraryPlaylistRules
 import com.rcmiku.music.data.LibraryRefreshBus
@@ -469,7 +470,7 @@ fun CreatePlaylistDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(
+                    SnowflakeSwitch(
                         checked = isPrivate,
                         onCheckedChange = { isPrivate = it }
                     )

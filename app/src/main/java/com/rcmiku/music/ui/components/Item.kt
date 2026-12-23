@@ -53,6 +53,7 @@ import com.rcmiku.music.constants.GridThumbnailHeight
 import com.rcmiku.music.constants.ListItemHeight
 import com.rcmiku.music.constants.ListThumbnailSize
 import com.rcmiku.music.constants.ThumbnailCornerRadius
+import com.rcmiku.music.ui.designsystem.snowflakeListRowContainer
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.Payment
@@ -89,16 +90,7 @@ inline fun ListItem(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .then(
-                if (useReadabilityBackdrop) {
-                    Modifier
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f))
-                } else {
-                    Modifier
-                }
-            )
+            .snowflakeListRowContainer()
             .height(ListItemHeight)
             .padding(horizontal = 6.dp),
     ) {

@@ -1,5 +1,7 @@
 package com.rcmiku.music.ui.screen
 
+import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
+
 import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
 import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 
@@ -264,7 +266,7 @@ fun PodcastLibraryScreen(navController: NavController) {
                                             Button(onClick = openNeteaseOrCreator) {
                                                 Text("打开网易云音乐")
                                             }
-                                            FilledTonalButton(onClick = {
+                                            SnowflakeSecondaryButton(onClick = {
                                                 isRefreshing = true
                                                 scope.launch {
                                                     loadAll()
@@ -310,10 +312,10 @@ fun PodcastLibraryScreen(navController: NavController) {
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    FilledTonalButton(onClick = openNeteaseOrCreator) {
+                                                    SnowflakeSecondaryButton(onClick = openNeteaseOrCreator) {
                                                         Text("打开网易云音乐")
                                                     }
-                                                    FilledTonalButton(onClick = {
+                                                    SnowflakeSecondaryButton(onClick = {
                                                         isRefreshing = true
                                                         scope.launch {
                                                             loadAll()

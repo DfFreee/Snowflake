@@ -80,6 +80,7 @@ import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
 import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
 import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
+import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
 import com.rcmiku.music.constants.ThumbnailCornerRadius
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.insertSongsNext
@@ -279,7 +280,7 @@ fun AlbumScreen(
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    OutlinedButton(
+                                    SnowflakeSecondaryButton(
                                         onClick = {
                                             albumInfoState?.isSub?.let { isSub ->
                                                 albumScreenViewModel.albumSub(isSub = isSub)

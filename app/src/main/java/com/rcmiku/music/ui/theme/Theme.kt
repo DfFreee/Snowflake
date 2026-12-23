@@ -24,24 +24,26 @@ import com.rcmiku.music.utils.rememberEnumPreference
 @Composable
 fun JetMeloTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    darkThemeOverride: Boolean? = null,
     customAccentSeed: Color? = null,
     content: @Composable () -> Unit
 ) {
+    val effectiveDark = darkThemeOverride ?: darkTheme
     val context = LocalContext.current
     val useDynamicColor by rememberPreference(dynamicThemeColorKey, false)
     val themeSeed by rememberEnumPreference(themeSeedColorKey, defaultValue = AppThemeSeed.PURPLE)
     val dynamicColorAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val colorScheme = remember(themeSeed, darkTheme, useDynamicColor, dynamicColorAvailable, customAccentSeed, context) {
+    val colorScheme = remember(themeSeed, effectiveDark, useDynamicColor, dynamicColorAvailable, customAccentSeed, context) {
         when {
             customAccentSeed != null -> {
-                if (darkTheme) createDarkScheme(customAccentSeed) else createLightScheme(customAccentSeed)
+                if (effectiveDark) createDarkScheme(customAccentSeed) else createLightScheme(customAccentSeed)
             }
 
             useDynamicColor && dynamicColorAvailable -> {
-                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                if (effectiveDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             }
 
-            darkTheme -> createDarkScheme(themeSeed.seedColor)
+            effectiveDark -> createDarkScheme(themeSeed.seedColor)
             else -> createLightScheme(themeSeed.seedColor)
         }
     }

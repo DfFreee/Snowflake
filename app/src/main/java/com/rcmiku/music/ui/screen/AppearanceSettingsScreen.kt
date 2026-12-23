@@ -83,7 +83,15 @@ import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.appearance.WallpaperRepository
 import com.rcmiku.music.appearance.WidgetStyle
 import com.rcmiku.music.widget.SnowflakeWidgetUpdater
+import com.rcmiku.music.appearance.UiStyleMode
+import com.rcmiku.music.ui.designsystem.SnowflakeActionButton
+import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
+import com.rcmiku.music.ui.designsystem.SnowflakeSegmentedRow
+import com.rcmiku.music.ui.designsystem.SnowflakeSlider
+import com.rcmiku.music.ui.designsystem.SnowflakeSwitch
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
+import com.rcmiku.music.ui.glass.LocalEffectiveDarkTheme
+import com.rcmiku.music.ui.glass.LocalUiStyleMode
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
 import com.rcmiku.music.ui.glass.LocalHazeState
 import com.rcmiku.music.ui.glass.LocalPreblurredGlassBackdrop
@@ -111,7 +119,7 @@ fun AppearanceSettingsScreen(
     val playerState = LocalPlayerState.current
     val artworkUri = playerState?.mediaMetadata?.artworkUri?.toString()
     val accentColor = LocalArtworkAccentColor.current
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalEffectiveDarkTheme.current
     val hasSource = remember(settings.customWallpaperVersion) {
         WallpaperRepository.hasSourceWallpaper(context)
     }
@@ -277,7 +285,8 @@ fun AppearanceSettingsScreen(
                     CompositionLocalProvider(
                         LocalHazeState provides previewHaze,
                         LocalAppearanceSettings provides settings,
-                        LocalPreblurredGlassBackdrop provides previewBackdrop
+                        LocalPreblurredGlassBackdrop provides previewBackdrop,
+                        LocalUiStyleMode provides settings.uiStyleMode
                     ) {
                         Column(
                             modifier = Modifier
@@ -289,8 +298,13 @@ fun AppearanceSettingsScreen(
                                 shape = RoundedCornerShape(50),
                                 opacityOverride = (settings.glassOpacity + 0.08f).coerceAtMost(0.75f)
                             ) {
+                                val badgeText = if (settings.uiStyleMode == UiStyleMode.MATERIAL_3) {
+                                    "${settings.uiStyleMode.label} · ${settings.backdropMode.label}"
+                                } else {
+                                    "${settings.uiStyleMode.label} · ${settings.glassStyle.label}"
+                                }
                                 Text(
-                                    text = "${settings.glassRenderMode.label} · ${settings.glassStyle.label}",
+                                    text = badgeText,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
@@ -301,32 +315,47 @@ fun AppearanceSettingsScreen(
                                 shape = RoundedCornerShape(18.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = GraphicEq,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = playerState?.mediaMetadata?.title?.toString()
-                                                ?.ifBlank { "雪落轻盈 · 实时预览" } ?: "雪落轻盈 · 实时预览",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = GraphicEq,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
                                         )
-                                        Text(
-                                            text = "背景 ${settings.wallpaperBlurDp.roundToInt()}dp · 卡片 ${settings.glassBlurDp.roundToInt()}dp · 不透明 ${(settings.glassOpacity * 100).roundToInt()}%",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = playerState?.mediaMetadata?.title?.toString()
+                                                    ?.ifBlank { "雪落轻盈 · 实时预览" } ?: "雪落轻盈 · 实时预览",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                text = if (settings.uiStyleMode == UiStyleMode.MATERIAL_3) {
+                                                    "原生圆润卡片 · 背景模糊 ${settings.wallpaperBlurDp.roundToInt()}dp"
+                                                } else {
+                                                    "背景 ${settings.wallpaperBlurDp.roundToInt()}dp · 卡片 ${settings.glassBlurDp.roundToInt()}dp · 不透明 ${(settings.glassOpacity * 100).roundToInt()}%"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
+                                    SnowflakeSlider(
+                                        value = 0.62f,
+                                        onValueChange = {},
+                                        enabled = false,
+                                        modifier = Modifier.height(22.dp)
+                                    )
                                 }
                             }
                         }
@@ -437,6 +466,47 @@ fun AppearanceSettingsScreen(
                 }
             }
 
+            // Top core selector: UI Style Mode (Pure Material 3 vs Complete Liquid Glass)
+            item {
+                SnowflakeGlassSurface(
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "界面风格（全站统一）",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = settings.uiStyleMode.subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        val uiStyles = UiStyleMode.entries
+                        SnowflakeSegmentedRow(
+                            items = uiStyles,
+                            selectedIndex = uiStyles.indexOf(settings.uiStyleMode).coerceAtLeast(0),
+                            onSelectedIndexChange = { idx ->
+                                val mode = uiStyles[idx]
+                                scope.launch {
+                                    AppearanceRepository.update(context) {
+                                        it.copy(uiStyleMode = mode)
+                                    }
+                                    SnowflakeWidgetUpdater.pushLastSnapshot(context)
+                                }
+                            },
+                            label = { it.label }
+                        )
+                    }
+                }
+            }
+
             // Backdrop mode + interactive cropper entry
             item {
                 SnowflakeGlassSurface(
@@ -448,34 +518,31 @@ fun AppearanceSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "背景模式",
+                            text = "页面背景来源",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         val modes = BackdropMode.entries
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            modes.forEachIndexed { index, mode ->
-                                SegmentedButton(
-                                    selected = settings.backdropMode == mode,
-                                    onClick = {
-                                        scope.launch {
-                                            AppearanceRepository.update(context) {
-                                                it.copy(backdropMode = mode)
-                                            }
-                                            SnowflakeWidgetUpdater.pushLastSnapshot(context)
-                                        }
-                                    },
-                                    shape = SegmentedButtonDefaults.itemShape(index, modes.size),
-                                    label = { Text(mode.label, maxLines = 1) }
-                                )
-                            }
-                        }
+                        SnowflakeSegmentedRow(
+                            items = modes,
+                            selectedIndex = modes.indexOf(settings.backdropMode).coerceAtLeast(0),
+                            onSelectedIndexChange = { idx ->
+                                val mode = modes[idx]
+                                scope.launch {
+                                    AppearanceRepository.update(context) {
+                                        it.copy(backdropMode = mode)
+                                    }
+                                    SnowflakeWidgetUpdater.pushLastSnapshot(context)
+                                }
+                            },
+                            label = { it.label }
+                        )
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Button(
+                            SnowflakeActionButton(
                                 onClick = {
                                     photoPicker.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -486,18 +553,18 @@ fun AppearanceSettingsScreen(
                                 Text(if (settings.hasCustomWallpaper) "更换图片" else "选择背景图片")
                             }
                             if (hasSource) {
-                                FilledTonalButton(
+                                SnowflakeSecondaryButton(
                                     onClick = { navController.navigate(Screen.WallpaperCrop.route) }
                                 ) {
                                     Text("重新裁剪")
                                 }
                             }
                             if (settings.hasCustomWallpaper) {
-                                OutlinedButton(
+                                SnowflakeSecondaryButton(
                                     onClick = {
                                         scope.launch {
                                             WallpaperRepository.clearCustomWallpaper(context)
-                                        SnowflakeWidgetUpdater.pushLastSnapshot(context)
+                                            SnowflakeWidgetUpdater.pushLastSnapshot(context)
                                             Toast.makeText(context, "已清除自定义图片", Toast.LENGTH_SHORT).show()
                                         }
                                     }
@@ -514,7 +581,7 @@ fun AppearanceSettingsScreen(
                 }
             }
 
-            // Glass render mode + style + blur sliders
+            // Glass & background tuning card (glass-specific controls auto-hide in MATERIAL_3 mode)
             item {
                 SnowflakeGlassSurface(
                     shape = RoundedCornerShape(22.dp),
@@ -524,59 +591,55 @@ fun AppearanceSettingsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = "毛玻璃效果模式",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        val renderModes = GlassRenderMode.entries
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            renderModes.forEachIndexed { index, mode ->
-                                SegmentedButton(
-                                    selected = settings.glassRenderMode == mode,
-                                    onClick = {
-                                        scope.launch {
-                                            AppearanceRepository.update(context) {
-                                                it.copy(glassRenderMode = mode)
-                                            }
+                        if (settings.uiStyleMode == UiStyleMode.LIQUID_GLASS) {
+                            Text(
+                                text = "毛玻璃效果模式",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            val renderModes = GlassRenderMode.entries
+                            SnowflakeSegmentedRow(
+                                items = renderModes,
+                                selectedIndex = renderModes.indexOf(settings.glassRenderMode).coerceAtLeast(0),
+                                onSelectedIndexChange = { idx ->
+                                    val mode = renderModes[idx]
+                                    scope.launch {
+                                        AppearanceRepository.update(context) {
+                                            it.copy(glassRenderMode = mode)
                                         }
-                                    },
-                                    shape = SegmentedButtonDefaults.itemShape(index, renderModes.size),
-                                    label = { Text(mode.label, maxLines = 1) }
-                                )
-                            }
-                        }
-                        Text(
-                            text = if (settings.glassRenderMode == GlassRenderMode.REALTIME_HAZE) {
-                                "会跟着列表滚动实时模糊背景，质感更强但略耗电"
-                            } else {
-                                "预模糊壁纸，120Hz 满帧且不额外耗电"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                                    }
+                                },
+                                label = { it.label }
+                            )
+                            Text(
+                                text = if (settings.glassRenderMode == GlassRenderMode.REALTIME_HAZE) {
+                                    "会跟着列表滚动实时模糊背景，质感更强但略耗电"
+                                } else {
+                                    "预模糊壁纸，120Hz 满帧且不额外耗电"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
 
-                        Text(
-                            text = "卡片质感",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        val styles = GlassStyle.entries
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            styles.forEachIndexed { index, style ->
-                                SegmentedButton(
-                                    selected = settings.glassStyle == style,
-                                    onClick = {
-                                        scope.launch {
-                                            AppearanceRepository.update(context) {
-                                                it.copy(glassStyle = style)
-                                            }
+                            Text(
+                                text = "卡片质感",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            val styles = GlassStyle.entries
+                            SnowflakeSegmentedRow(
+                                items = styles,
+                                selectedIndex = styles.indexOf(settings.glassStyle).coerceAtLeast(0),
+                                onSelectedIndexChange = { idx ->
+                                    val style = styles[idx]
+                                    scope.launch {
+                                        AppearanceRepository.update(context) {
+                                            it.copy(glassStyle = style)
                                         }
-                                    },
-                                    shape = SegmentedButtonDefaults.itemShape(index, styles.size),
-                                    label = { Text(style.label) }
-                                )
-                            }
+                                    }
+                                },
+                                label = { it.label }
+                            )
                         }
 
                         LabeledSlider(
@@ -592,30 +655,32 @@ fun AppearanceSettingsScreen(
                             }
                         )
 
-                        LabeledSlider(
-                            label = "卡片模糊度",
-                            valueLabel = "${settings.glassBlurDp.roundToInt()} dp",
-                            value = settings.glassBlurDp,
-                            range = AppearanceSettings.MIN_BLUR_DP..AppearanceSettings.MAX_BLUR_DP,
-                            onValueChange = { v ->
-                                pendingGlassBlurDp = v
-                                scope.launch {
-                                    AppearanceRepository.update(context) { it.copy(glassBlurDp = v) }
+                        if (settings.uiStyleMode == UiStyleMode.LIQUID_GLASS) {
+                            LabeledSlider(
+                                label = "卡片模糊度",
+                                valueLabel = "${settings.glassBlurDp.roundToInt()} dp",
+                                value = settings.glassBlurDp,
+                                range = AppearanceSettings.MIN_BLUR_DP..AppearanceSettings.MAX_BLUR_DP,
+                                onValueChange = { v ->
+                                    pendingGlassBlurDp = v
+                                    scope.launch {
+                                        AppearanceRepository.update(context) { it.copy(glassBlurDp = v) }
+                                    }
                                 }
-                            }
-                        )
+                            )
 
-                        LabeledSlider(
-                            label = "卡片不透明度",
-                            valueLabel = "${(settings.glassOpacity * 100).roundToInt()}%",
-                            value = settings.glassOpacity,
-                            range = AppearanceSettings.MIN_GLASS_OPACITY..AppearanceSettings.MAX_GLASS_OPACITY,
-                            onValueChange = { v ->
-                                scope.launch {
-                                    AppearanceRepository.update(context) { it.copy(glassOpacity = v) }
+                            LabeledSlider(
+                                label = "卡片不透明度",
+                                valueLabel = "${(settings.glassOpacity * 100).roundToInt()}%",
+                                value = settings.glassOpacity,
+                                range = AppearanceSettings.MIN_GLASS_OPACITY..AppearanceSettings.MAX_GLASS_OPACITY,
+                                onValueChange = { v ->
+                                    scope.launch {
+                                        AppearanceRepository.update(context) { it.copy(glassOpacity = v) }
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
 
                         val resolvedScrim = WallpaperReadability.resolveScrimAlpha(settings, isDark)
                         Row(
@@ -631,7 +696,7 @@ fun AppearanceSettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Switch(
+                            SnowflakeSwitch(
                                 checked = settings.manualScrimAlpha < 0f,
                                 onCheckedChange = { auto ->
                                     scope.launch {
@@ -676,7 +741,7 @@ fun AppearanceSettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Switch(
+                            SnowflakeSwitch(
                                 checked = settings.listTextReadabilityBackdrop,
                                 onCheckedChange = { checked ->
                                     scope.launch {
@@ -701,7 +766,7 @@ fun AppearanceSettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Switch(
+                            SnowflakeSwitch(
                                 checked = settings.followArtworkColor,
                                 onCheckedChange = { checked ->
                                     scope.launch {
@@ -747,7 +812,8 @@ fun AppearanceSettingsScreen(
                                 ) {
                                     pair.forEach { style ->
                                         val selected = settings.widgetStyle == style
-                                        OutlinedButton(
+                                        SnowflakeSecondaryButton(
+                                            highlighted = selected,
                                             onClick = {
                                                 scope.launch {
                                                     AppearanceRepository.update(context) {
@@ -760,12 +826,6 @@ fun AppearanceSettingsScreen(
                                                     )
                                                 }
                                             },
-                                            border = androidx.compose.foundation.BorderStroke(
-                                                width = if (selected) 2.dp else 1.dp,
-                                                color = if (selected) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else MaterialTheme.colorScheme.outlineVariant
-                                            ),
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Text(
@@ -833,7 +893,7 @@ private fun LabeledSlider(
                 fontWeight = FontWeight.SemiBold
             )
         }
-        Slider(
+        SnowflakeSlider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onValueChange,
             valueRange = range

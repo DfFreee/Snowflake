@@ -1,5 +1,8 @@
 package com.rcmiku.music.ui.screen
 
+import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
+import com.rcmiku.music.ui.designsystem.SnowflakeSegmentedRow
+
 import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
 import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 
@@ -200,34 +203,18 @@ fun DislikedTracksScreen(
                 .fillMaxSize()
                 .padding(top = padding.calculateTopPadding())
         ) {
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
-            ) {
-                SegmentedButton(
-                    selected = activeTab == 0,
-                    onClick = {
-                        if (activeTab != 0) {
-                            activeTab = 0
-                            exitMultiSelect()
-                        }
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    label = { Text("屏蔽歌曲 (${allTracks.size})", maxLines = 1) }
-                )
-                SegmentedButton(
-                    selected = activeTab == 1,
-                    onClick = {
-                        if (activeTab != 1) {
-                            activeTab = 1
-                            exitMultiSelect()
-                        }
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    label = { Text("屏蔽歌手 (${allArtists.size})", maxLines = 1) }
-                )
-            }
+            SnowflakeSegmentedRow(
+                items = listOf("屏蔽歌曲 (${allTracks.size})", "屏蔽歌手 (${allArtists.size})"),
+                selectedIndex = activeTab,
+                onSelectedIndexChange = { index ->
+                    if (activeTab != index) {
+                        activeTab = index
+                        exitMultiSelect()
+                    }
+                },
+                label = { it },
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+            )
 
             if (showSearch && !multiSelectMode) {
                 OutlinedTextField(
@@ -293,7 +280,7 @@ fun DislikedTracksScreen(
                                 )
                             }
                             if (tabTotalCount > 0 && !multiSelectMode) {
-                                OutlinedButton(onClick = { showClearConfirm = true }) {
+                                SnowflakeSecondaryButton(onClick = { showClearConfirm = true }) {
                                     Icon(
                                         imageVector = Icons.Outlined.Delete,
                                         contentDescription = null,

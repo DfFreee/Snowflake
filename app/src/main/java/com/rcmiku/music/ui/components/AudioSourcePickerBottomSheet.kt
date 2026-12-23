@@ -1,5 +1,7 @@
 package com.rcmiku.music.ui.components
 
+import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
+
 import android.os.Bundle
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
@@ -223,7 +225,7 @@ fun AudioSourcePickerBottomSheet(
             }
 
             if (activeOverride != null) {
-                OutlinedButton(
+                SnowflakeSecondaryButton(
                     onClick = { applySource(null) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -269,7 +271,7 @@ fun AudioSourcePickerBottomSheet(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error
                             )
-                            OutlinedButton(onClick = { searchTrigger += 1 }) {
+                            SnowflakeSecondaryButton(onClick = { searchTrigger += 1 }) {
                                 Text("重试搜索")
                             }
                         }

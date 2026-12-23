@@ -46,6 +46,7 @@ import com.rcmiku.music.appearance.GlassBackdropCropMath
 import com.rcmiku.music.appearance.GlassRenderMode
 import com.rcmiku.music.appearance.GlassStyle
 import com.rcmiku.music.appearance.PlayerBackdropPolicy
+import com.rcmiku.music.appearance.UiStyleMode
 import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.appearance.WallpaperRepository
 import dev.chrisbanes.haze.ExperimentalHazeApi
@@ -61,6 +62,8 @@ val LocalChromeHazeState = compositionLocalOf<HazeState?> { null }
 val LocalAppearanceSettings = compositionLocalOf { AppearanceSettings() }
 val LocalArtworkAccentColor = compositionLocalOf { Color(AppearanceSettings.DEFAULT_DOMINANT_ARGB) }
 val LocalPreblurredGlassBackdrop = compositionLocalOf<PreblurredGlassBackdrop?> { null }
+val LocalEffectiveDarkTheme = compositionLocalOf { false }
+val LocalUiStyleMode = compositionLocalOf { com.rcmiku.music.appearance.UiStyleMode.LIQUID_GLASS }
 
 /**
  * Plain mutable window bounds holder so root layout updates NEVER trigger recomposition.
@@ -131,9 +134,29 @@ fun Modifier.snowflakeGlass(
 ): Modifier {
     if (!enabled) return this
     val settings = LocalAppearanceSettings.current
+    val uiStyle = LocalUiStyleMode.current
+    val isDark = LocalEffectiveDarkTheme.current
+
+    if (uiStyle == UiStyleMode.MATERIAL_3) {
+        val hasCustomWallpaper = settings.backdropMode == BackdropMode.CUSTOM_IMAGE &&
+            settings.hasCustomWallpaper
+        val fill = tintColor?.copy(alpha = if (hasCustomWallpaper) 0.88f else 0.96f)
+            ?: if (hasCustomWallpaper) {
+                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            }
+        val outline = MaterialTheme.colorScheme.outlineVariant.copy(
+            alpha = if (hasCustomWallpaper) 0.40f else 0.35f
+        )
+        return this
+            .clip(shape)
+            .background(fill)
+            .border(width = 0.5.dp, color = outline, shape = shape)
+    }
+
     val hazeState = hazeStateOverride ?: LocalHazeState.current
     val preblurredBackdrop = LocalPreblurredGlassBackdrop.current
-    val isDark = isSystemInDarkTheme()
     val rawBlur = blurRadiusDp ?: settings.glassBlurDp.dp
     val effectiveBlur = rawBlur.coerceAtMost(AppearanceSettings.MAX_REALTIME_HAZE_BLUR_DP.dp)
     val effectiveOpacity = (opacityOverride ?: settings.glassOpacity).coerceIn(0.06f, 0.85f)
@@ -368,9 +391,11 @@ fun SnowflakeBackdropLayer(
     forceCrispCustomWallpaper: Boolean = false
 ) {
     val context = LocalContext.current
-    val isDark = isSystemInDarkTheme()
-    val scrimAlpha = WallpaperReadability.resolveScrimAlpha(settings, isDark)
-    val attachHazeSource = settings.glassRenderMode == GlassRenderMode.REALTIME_HAZE &&
+    val isSystemDark = isSystemInDarkTheme()
+    val isDark = LocalEffectiveDarkTheme.current
+    val scrimAlpha = WallpaperReadability.resolveScrimAlpha(settings, isSystemDark)
+    val attachHazeSource = LocalUiStyleMode.current == UiStyleMode.LIQUID_GLASS &&
+        settings.glassRenderMode == GlassRenderMode.REALTIME_HAZE &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     val baseModifier = modifier
@@ -433,7 +458,7 @@ fun SnowflakeBackdropLayer(
                                 translationY = settings.wallpaperOffsetY * size.height * 0.25f
                             }
                     )
-                    val scrimColor = if (isDark) Color(0xFF070C16) else Color(0xFFF6F9FF)
+                    val scrimColor = if (isSystemDark) Color(0xFF070C16) else Color(0xFFF6F9FF)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -465,7 +490,7 @@ fun PlayerFrostedBackdrop(
     isLyricSurface: Boolean = false
 ) {
     val context = LocalContext.current
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalEffectiveDarkTheme.current
 
     val glassBlurFile = remember(settings.customWallpaperVersion, settings.customGlassBlurVersion) {
         WallpaperRepository.glassBlurredFile(context)

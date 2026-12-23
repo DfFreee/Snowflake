@@ -107,9 +107,12 @@ import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.utils.dataStore
+import com.rcmiku.music.ui.designsystem.SnowflakeSlider
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
+import com.rcmiku.music.ui.glass.LocalEffectiveDarkTheme
 import com.rcmiku.music.ui.glass.PlayerFrostedBackdrop
+import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.icons.Album
 import com.rcmiku.music.ui.icons.Artist
 import com.rcmiku.music.ui.icons.AudioLines
@@ -271,7 +274,7 @@ fun Player(
         color = Color.Transparent,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            val isDark = isSystemInDarkTheme()
+            val isDark = LocalEffectiveDarkTheme.current
             val accent = LocalArtworkAccentColor.current
             val subtleChromeBorder = BorderStroke(
                 width = 1.dp,
@@ -297,11 +300,9 @@ fun Player(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Surface(
+                    SnowflakeGlassSurface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f),
-                        border = subtleChromeBorder,
-                        shadowElevation = 2.dp,
+                        opacityOverride = 0.42f,
                         modifier = Modifier.size(40.dp)
                     ) {
                         IconButton(onClick = onBackPressed) {
@@ -516,21 +517,9 @@ fun Player(
                     }
                 }
 
-                val controlPodColor = if (isDark) {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLowest
-                }
-                val controlPodBorder = BorderStroke(
-                    width = 1.dp,
-                    color = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.85f)
-                )
-                Surface(
+                SnowflakeGlassSurface(
                     shape = RoundedCornerShape(28.dp),
-                    color = controlPodColor,
-                    tonalElevation = 2.dp,
-                    shadowElevation = 8.dp,
-                    border = controlPodBorder,
+                    opacityOverride = 0.42f,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 6.dp)
@@ -713,8 +702,7 @@ fun Player(
 
                             if (screenHeight.dp > 700.dp) Spacer(Modifier.height(14.dp))
 
-                            val interactionSource = remember { MutableInteractionSource() }
-                            Slider(
+                            SnowflakeSlider(
                                 value = (sliderPosition ?: position).toFloat(),
                                 valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
                                 onValueChange = { sliderPosition = it.toLong() },
@@ -724,19 +712,6 @@ fun Player(
                                         onPositionUpdate(it)
                                     }
                                     sliderPosition = null
-                                },
-                                track = { sliderState ->
-                                    SliderDefaults.Track(
-                                        sliderState = sliderState,
-                                        thumbTrackGapSize = 2.dp,
-                                        modifier = Modifier.height(4.dp)
-                                    )
-                                },
-                                thumb = {
-                                    SliderDefaults.Thumb(
-                                        interactionSource = interactionSource,
-                                        thumbSize = DpSize(4.dp, 20.dp)
-                                    )
                                 }
                             )
 

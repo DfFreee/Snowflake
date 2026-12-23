@@ -2,6 +2,7 @@ package com.rcmiku.music.widget
 
 import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.appearance.BackdropMode
+import com.rcmiku.music.appearance.UiStyleMode
 import com.rcmiku.music.appearance.WidgetStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -131,5 +132,30 @@ class WidgetSizingAndStyleTest {
                 assertTrue("Expected contrast >= 4.5 for accent=0x${accent.toUInt().toString(16)} dark=$dark but got $ratio", ratio >= 4.5)
             }
         }
+    }
+
+    @Test
+    fun material3AndLiquidGlassWidgetPalettesStayHighContrastAndDistinct() {
+        val m3 = WidgetStyling.resolvePalette(
+            style = WidgetStyle.SYSTEM_GLASS,
+            opacity = 0.40f,
+            isDarkTheme = false,
+            artworkDominantArgb = 0xFF6650A4.toInt(),
+            appAccentArgb = 0xFF6650A4.toInt(),
+            uiStyleMode = UiStyleMode.MATERIAL_3
+        )
+        val glass = WidgetStyling.resolvePalette(
+            style = WidgetStyle.SYSTEM_GLASS,
+            opacity = 0.40f,
+            isDarkTheme = false,
+            artworkDominantArgb = 0xFF6650A4.toInt(),
+            appAccentArgb = 0xFF6650A4.toInt(),
+            uiStyleMode = UiStyleMode.LIQUID_GLASS
+        )
+        val m3Alpha = (m3.bgStartArgb ushr 24) and 0xFF
+        val glassAlpha = (glass.bgStartArgb ushr 24) and 0xFF
+        assertTrue("Expected M3 widget to be higher-opacity than glass ($m3Alpha vs $glassAlpha)", m3Alpha > glassAlpha)
+        assertTrue(WidgetStyling.wcagContrastRatio(m3.playIconArgb, m3.playCircleArgb) >= 4.5)
+        assertTrue(WidgetStyling.wcagContrastRatio(glass.playIconArgb, glass.playCircleArgb) >= 4.5)
     }
 }

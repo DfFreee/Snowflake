@@ -1,5 +1,7 @@
 package com.rcmiku.music.ui.components
 
+import com.rcmiku.music.ui.designsystem.SnowflakeSwitch
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -83,7 +85,7 @@ fun ThemeSeedDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(
+                        SnowflakeSwitch(
                             checked = dynamicColorEnabled,
                             onCheckedChange = onDynamicColorChange,
                             enabled = dynamicColorAvailable

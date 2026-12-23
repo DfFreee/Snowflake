@@ -98,6 +98,9 @@ import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
 import com.rcmiku.music.appearance.WallpaperZone
 import com.rcmiku.music.appearance.rememberAdaptiveBareTextStyle
 import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
+import com.rcmiku.music.ui.designsystem.SnowflakeActionButton
+import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
+import com.rcmiku.music.ui.designsystem.snowflakeListRowContainer
 import com.rcmiku.music.appearance.BackdropMode
 import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.data.BiliFavoriteStore
@@ -482,7 +485,7 @@ fun PlaylistScreen(
                                     Spacer(Modifier.height(10.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         if (isOwner) {
-                                            OutlinedButton(
+                                            SnowflakeSecondaryButton(
                                                 onClick = { multiSelect.enter() },
                                                 contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                                                 modifier = Modifier.weight(1f)
@@ -496,7 +499,7 @@ fun PlaylistScreen(
                                                 Text("多选")
                                             }
                                         } else {
-                                            OutlinedButton(
+                                            SnowflakeSecondaryButton(
                                                 onClick = {
                                                     val currentSub = playlistInfoState?.subscribed ?: false
                                                     playlistScreenViewModel.playlistSub(isSub = !currentSub)
@@ -535,9 +538,9 @@ fun PlaylistScreen(
                                     }
                                     if (isLikedPlaylist) {
                                         Spacer(Modifier.height(8.dp))
-                                        FilledTonalButton(
+                                        SnowflakeActionButton(
                                             onClick = {
-                                                if (loadingIntelligence) return@FilledTonalButton
+                                                if (loadingIntelligence) return@SnowflakeActionButton
                                                 loadingIntelligence = true
                                                 coroutineScope.launch {
                                                     playlistScreenViewModel.loadIntelligenceSongs(currentMediaId)
@@ -831,6 +834,7 @@ private fun BiliFavoriteRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
+            .snowflakeListRowContainer()
             .background(
                 when {
                     checked -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
