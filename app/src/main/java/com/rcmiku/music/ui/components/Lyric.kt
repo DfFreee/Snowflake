@@ -4,8 +4,12 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import com.rcmiku.music.data.CustomLyricFontState
+import com.rcmiku.music.appearance.UiStyleMode
+import com.rcmiku.music.data.CustomLyricFontSetState
 import com.rcmiku.music.data.CustomLyricFontStore
+import com.rcmiku.music.data.LyricFontSlot
+import com.rcmiku.music.data.buildMultiFontAnnotatedString
+import com.rcmiku.music.ui.glass.LocalUiStyleMode
 
 import android.os.SystemClock
 import android.widget.Toast
@@ -183,19 +187,28 @@ fun Lyric(
         context.dataStore.data.map { it[floatingLyricLockedKey] ?: false }
     }.collectAsState(initial = false)
     val lyricOffsetMs = currentMediaId?.let { lyricOffsets[it] } ?: 0L
-    val customFontState by remember { CustomLyricFontStore.observeFontState(context) }
-        .collectAsState(initial = CustomLyricFontState())
-    val customFontFamily = remember(customFontState) {
-        CustomLyricFontStore.resolveComposeFontFamily(context, customFontState)
+    val customFontSet by remember { CustomLyricFontStore.observeFontSet(context) }
+        .collectAsState(initial = CustomLyricFontSetState())
+    val generalFontFamily = remember(customFontSet.general) {
+        CustomLyricFontStore.resolveComposeFontFamily(LyricFontSlot.GENERAL_CJK, customFontSet.general)
     }
+    val latinFontFamily = remember(customFontSet.latin) {
+        CustomLyricFontStore.resolveComposeFontFamily(LyricFontSlot.LATIN_EN, customFontSet.latin)
+    }
+    val jpKrFontFamily = remember(customFontSet.jpKr) {
+        CustomLyricFontStore.resolveComposeFontFamily(LyricFontSlot.JP_KR, customFontSet.jpKr)
+    }
+    var pendingFontSlot by remember { mutableStateOf(LyricFontSlot.GENERAL_CJK) }
+    var showFontSheet by remember { mutableStateOf(false) }
     val importFontLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        val slot = pendingFontSlot
         coroutineScope.launch {
-            CustomLyricFontStore.importFromUri(context, uri)
+            CustomLyricFontStore.importFromUri(context, uri, slot)
                 .onSuccess { state ->
-                    Toast.makeText(context, "已导入歌词字体：${state.displayName}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "已导入「${slot.label}」字体：${state.displayName}", Toast.LENGTH_SHORT).show()
                 }
                 .onFailure { err ->
                     Toast.makeText(context, err.message ?: "导入字体失败", Toast.LENGTH_SHORT).show()
@@ -402,72 +415,76 @@ fun Lyric(
                         )
                     }
 
+                    Spacer(modifier = Modifier.width(8.dp))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (hasTranslation) {
-                            FilterChip(
+                            LyricTopBarCircleButton(
                                 selected = showTranslation,
                                 onClick = { showTranslation = !showTranslation },
-                                label = { Text(stringResource(R.string.lyric_translation)) }
-                            )
-                        }
-                        if (hasRomaji) {
-                            FilterChip(
-                                selected = showRomaji,
-                                onClick = { showRomaji = !showRomaji },
-                                label = { Text(stringResource(R.string.lyric_romaji)) }
-                            )
-                        }
-                        IconButton(onClick = {
-                            if (floatingLyricOn && floatingLyricLocked) {
-                                FloatingLyricOverlayController.unlockFromUser(context)
-                            } else {
-                                FloatingLyricOverlayController.toggleFromUser(context)
-                            }
-                        }) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (floatingLyricOn) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
-                                },
-                                modifier = Modifier.size(28.dp)
+                                contentDescription = stringResource(R.string.lyric_translation)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = "词",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (floatingLyricOn) {
-                                            MaterialTheme.colorScheme.onPrimary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                        if (isBiliTrack || isLocalTrack || parsedLyrics is ParsedLyrics.Empty) {
-                            IconButton(onClick = { showLyricSearchSheet = true }) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Search,
-                                    contentDescription = "搜歌词",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                Text(
+                                    text = stringResource(R.string.lyric_translation),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
-                        IconButton(onClick = { showTunePanel = !showTunePanel }) {
+                        if (hasRomaji) {
+                            LyricTopBarCircleButton(
+                                selected = showRomaji,
+                                onClick = { showRomaji = !showRomaji },
+                                contentDescription = stringResource(R.string.lyric_romaji)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.lyric_romaji),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        LyricTopBarCircleButton(
+                            selected = floatingLyricOn,
+                            onClick = {
+                                if (floatingLyricOn && floatingLyricLocked) {
+                                    FloatingLyricOverlayController.unlockFromUser(context)
+                                } else {
+                                    FloatingLyricOverlayController.toggleFromUser(context)
+                                }
+                            },
+                            contentDescription = "桌面悬浮歌词"
+                        ) {
+                            Text(
+                                text = "词",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (isBiliTrack || isLocalTrack || parsedLyrics is ParsedLyrics.Empty) {
+                            LyricTopBarCircleButton(
+                                selected = false,
+                                onClick = { showLyricSearchSheet = true },
+                                contentDescription = "搜歌词"
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        LyricTopBarCircleButton(
+                            selected = showTunePanel,
+                            onClick = { showTunePanel = !showTunePanel },
+                            contentDescription = "歌词调整"
+                        ) {
                             Icon(
                                 imageVector = Icons.Outlined.Settings,
-                                contentDescription = "歌词调整",
-                                tint = if (showTunePanel) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -514,7 +531,9 @@ fun Lyric(
                                         isCurrent = index == currentIndex,
                                         positionMs = effectiveLyricPositionMs,
                                         fontScale = lyricFontScale.coerceIn(0.8f, 1.4f),
-                                        fontFamily = customFontFamily,
+                                        generalFont = generalFontFamily,
+                                        latinFont = latinFontFamily,
+                                        jpKrFont = jpKrFontFamily,
                                         showTranslation = showTranslation,
                                         showRomaji = showRomaji,
                                         onClick = {
@@ -586,7 +605,9 @@ fun Lyric(
                                         nextLineTime = parsedLyrics.lines.getOrNull(index + 1)?.time,
                                         isCurrent = index == currentIndex,
                                         fontScale = lyricFontScale.coerceIn(0.8f, 1.4f),
-                                        fontFamily = customFontFamily,
+                                        generalFont = generalFontFamily,
+                                        latinFont = latinFontFamily,
+                                        jpKrFont = jpKrFontFamily,
                                         showTranslation = showTranslation,
                                         showRomaji = showRomaji,
                                         onClick = {
@@ -768,7 +789,11 @@ fun Lyric(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(MaterialTheme.shapes.small)
+                                        .clickable { showFontSheet = true }
+                                        .padding(vertical = 4.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -778,27 +803,19 @@ fun Lyric(
                                             style = MaterialTheme.typography.labelMedium
                                         )
                                         Text(
-                                            text = if (customFontState.isCustom) customFontState.displayName else "系统默认字体",
+                                            text = if (customFontSet.anyCustom) {
+                                                "已配 ${customFontSet.configuredCount} 项（中/英/日韩独立）"
+                                            } else {
+                                                "系统默认字体（支持中/英/日韩分槽位）"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                         )
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        TextButton(
-                                            onClick = { importFontLauncher.launch(CustomLyricFontStore.SAF_MIME_TYPES) }
-                                        ) { Text("导入") }
-                                        if (customFontState.isCustom) {
-                                            TextButton(
-                                                onClick = {
-                                                    coroutineScope.launch {
-                                                        CustomLyricFontStore.clear(context)
-                                                        Toast.makeText(context, "已恢复系统默认字体", Toast.LENGTH_SHORT).show()
-                                                    }
-                                                }
-                                            ) { Text("恢复") }
-                                        }
+                                    TextButton(onClick = { showFontSheet = true }) {
+                                        Text("管理")
                                     }
                                 }
                             }
@@ -998,6 +1015,77 @@ fun Lyric(
             }
         }
     }
+
+    if (showFontSheet) {
+        ModalBottomSheet(onDismissRequest = { showFontSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "自定义歌词字体（分语种）",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "支持 .ttf / .otf / .ttc（单文件 ≤ 30 MB），实时生效并同步至悬浮歌词与灵动岛",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                LyricFontSlot.entries.forEach { slot ->
+                    val slotState = customFontSet.slotState(slot)
+                    SnowflakeGlassSurface(
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = slot.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (slotState.isCustom) slotState.displayName else slot.hint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = {
+                                    pendingFontSlot = slot
+                                    importFontLauncher.launch(CustomLyricFontStore.SAF_MIME_TYPES)
+                                }) {
+                                    Text(if (slotState.isCustom) "更换" else "导入")
+                                }
+                                if (slotState.isCustom) {
+                                    TextButton(onClick = {
+                                        coroutineScope.launch {
+                                            CustomLyricFontStore.clear(context, slot)
+                                            Toast.makeText(context, "已恢复「${slot.label}」默认字体", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }) { Text("恢复") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
@@ -1007,7 +1095,9 @@ private fun KaraokeLyricLineItem(
     isCurrent: Boolean,
     positionMs: Long,
     fontScale: Float,
-    fontFamily: androidx.compose.ui.text.font.FontFamily?,
+    generalFont: androidx.compose.ui.text.font.FontFamily?,
+    latinFont: androidx.compose.ui.text.font.FontFamily?,
+    jpKrFont: androidx.compose.ui.text.font.FontFamily?,
     showTranslation: Boolean,
     showRomaji: Boolean,
     onClick: () -> Unit,
@@ -1025,6 +1115,12 @@ private fun KaraokeLyricLineItem(
     )
     val activeColor = MaterialTheme.colorScheme.primary
     val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val hasWordJpOrKr = remember(line.fullText, jpKrFont) {
+        jpKrFont != null && line.fullText.any {
+            com.rcmiku.music.data.LyricScriptFontResolver.isJapaneseKana(it) ||
+                com.rcmiku.music.data.LyricScriptFontResolver.isKoreanHangul(it)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -1041,10 +1137,18 @@ private fun KaraokeLyricLineItem(
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         if (showRomaji && !line.romaji.isNullOrBlank()) {
+            val styledRomaji = remember(line.romaji, generalFont, latinFont, jpKrFont) {
+                buildMultiFontAnnotatedString(
+                    text = line.romaji,
+                    generalFont = generalFont,
+                    latinFont = latinFont,
+                    jpKrFont = jpKrFont,
+                    preferLatinForLine = true
+                )
+            }
             Text(
-                text = line.romaji,
+                text = styledRomaji,
                 fontSize = (13f * fontScale).sp,
-                fontFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default,
                 color = if (isCurrent) activeColor.copy(alpha = 0.85f) else inactiveColor,
                 lineHeight = 1.25.em
             )
@@ -1072,12 +1176,20 @@ private fun KaraokeLyricLineItem(
                             )
                         }
                     }
+                    val wordText = remember(word.text, generalFont, latinFont, jpKrFont, hasWordJpOrKr) {
+                        val effectiveJpKr = if (hasWordJpOrKr) jpKrFont else null
+                        buildMultiFontAnnotatedString(
+                            text = word.text,
+                            generalFont = effectiveJpKr ?: generalFont,
+                            latinFont = latinFont,
+                            jpKrFont = effectiveJpKr
+                        )
+                    }
                     Text(
-                        text = word.text,
+                        text = wordText,
                         style = TextStyle(
                             brush = brush,
                             fontSize = (24f * fontScale).sp,
-                            fontFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default,
                             fontWeight = FontWeight.Bold,
                             lineHeight = 1.28.em
                         )
@@ -1085,21 +1197,35 @@ private fun KaraokeLyricLineItem(
                 }
             }
         } else {
+            val styledLine = remember(line.fullText, generalFont, latinFont, jpKrFont) {
+                buildMultiFontAnnotatedString(
+                    text = line.fullText,
+                    generalFont = generalFont,
+                    latinFont = latinFont,
+                    jpKrFont = jpKrFont
+                )
+            }
             Text(
-                text = line.fullText,
+                text = styledLine,
                 color = inactiveColor,
                 fontWeight = FontWeight.SemiBold,
-                fontFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default,
                 fontSize = (22f * fontScale).sp,
                 lineHeight = 1.25.em
             )
         }
 
         if (showTranslation && !line.translation.isNullOrBlank()) {
+            val styledTrans = remember(line.translation, generalFont, latinFont, jpKrFont) {
+                buildMultiFontAnnotatedString(
+                    text = line.translation,
+                    generalFont = generalFont,
+                    latinFont = latinFont,
+                    jpKrFont = jpKrFont
+                )
+            }
             Text(
-                text = line.translation,
+                text = styledTrans,
                 fontSize = (15f * fontScale).sp,
-                fontFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default,
                 color = if (isCurrent) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f) else inactiveColor,
                 lineHeight = 1.25.em
             )
@@ -1114,7 +1240,9 @@ private fun PlainLyricLineItem(
     nextLineTime: Long?,
     isCurrent: Boolean,
     fontScale: Float,
-    fontFamily: androidx.compose.ui.text.font.FontFamily?,
+    generalFont: androidx.compose.ui.text.font.FontFamily?,
+    latinFont: androidx.compose.ui.text.font.FontFamily?,
+    jpKrFont: androidx.compose.ui.text.font.FontFamily?,
     showTranslation: Boolean,
     showRomaji: Boolean,
     onClick: () -> Unit,
@@ -1160,28 +1288,94 @@ private fun PlainLyricLineItem(
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         if (showRomaji && !line.romaji.isNullOrBlank()) {
+            val styledRomaji = remember(line.romaji, generalFont, latinFont, jpKrFont) {
+                buildMultiFontAnnotatedString(
+                    text = line.romaji,
+                    generalFont = generalFont,
+                    latinFont = latinFont,
+                    jpKrFont = jpKrFont,
+                    preferLatinForLine = true
+                )
+            }
             Text(
-                text = line.romaji,
+                text = styledRomaji,
                 fontSize = (13f * fontScale).sp,
-                fontFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default,
                 color = if (isCurrent) textColor.copy(alpha = 0.85f) else textColor
             )
         }
+        val styledMain = remember(line.text, generalFont, latinFont, jpKrFont) {
+            buildMultiFontAnnotatedString(
+                text = line.text,
+                generalFont = generalFont,
+                latinFont = latinFont,
+                jpKrFont = jpKrFont
+            )
+        }
         Text(
-            text = line.text,
+            text = styledMain,
             color = textColor,
             fontWeight = FontWeight.SemiBold,
-            fontFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default,
             fontSize = (23f * fontScale).sp,
             lineHeight = 1.25.em
         )
         if (showTranslation && !line.translation.isNullOrBlank()) {
+            val styledTrans = remember(line.translation, generalFont, latinFont, jpKrFont) {
+                buildMultiFontAnnotatedString(
+                    text = line.translation,
+                    generalFont = generalFont,
+                    latinFont = latinFont,
+                    jpKrFont = jpKrFont
+                )
+            }
             Text(
-                text = line.translation,
+                text = styledTrans,
                 fontSize = (15f * fontScale).sp,
-                fontFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default,
                 color = if (isCurrent) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f) else textColor
             )
+        }
+    }
+}
+
+@Composable
+private fun LyricTopBarCircleButton(
+    selected: Boolean,
+    onClick: () -> Unit,
+    contentDescription: String,
+    content: @Composable () -> Unit
+) {
+    val isGlass = LocalUiStyleMode.current == UiStyleMode.LIQUID_GLASS
+    val bgColor = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.58f)
+    }
+    val fgColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val border = if (!selected && isGlass) {
+        BorderStroke(0.8.dp, Color.White.copy(alpha = 0.36f))
+    } else {
+        null
+    }
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = bgColor,
+            contentColor = fgColor,
+            border = border,
+            modifier = Modifier.size(28.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                content()
+            }
         }
     }
 }

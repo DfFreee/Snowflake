@@ -26,6 +26,13 @@ data class LrcLineEx(
     val romaji: String? = null
 )
 
+data class ActiveLyricProgress(
+    val primaryText: String = "",
+    val translation: String? = null,
+    val progressFraction: Float = 0f,
+    val lineKey: String = ""
+)
+
 sealed interface ParsedLyrics {
     data class Karaoke(val lines: List<YrcLine>) : ParsedLyrics {
         val hasTranslation: Boolean = lines.any { !it.translation.isNullOrBlank() }
@@ -162,6 +169,57 @@ object YrcParser {
     fun findActivePlainLineIndex(lines: List<LrcLineEx>, positionMs: Long): Int {
         if (lines.isEmpty()) return -1
         return lines.indexOfLast { it.time <= positionMs }
+    }
+
+    /**
+     * Resolves the active lyric line together with a true vocal-synced progress fraction (0f..1f).
+     * - For YRC word-by-word lyrics, interpolates exact sung characters over word timestamps.
+     * - For plain LRC lyrics, interpolates smoothly across the line's duration (clamped 1.2s..12s).
+     */
+    fun resolveActiveLyricProgress(
+        parsed: ParsedLyrics,
+        effectivePositionMs: Long
+    ): ActiveLyricProgress = when (parsed) {
+        is ParsedLyrics.Karaoke -> {
+            val idx = findActiveKaraokeLineIndex(parsed.lines, effectivePositionMs)
+            val line = parsed.lines.getOrNull(idx) ?: return ActiveLyricProgress()
+            val fullText = line.fullText
+            val totalChars = fullText.length
+            val progress = if (totalChars <= 0) {
+                0f
+            } else {
+                var sungChars = 0f
+                for (word in line.words) {
+                    val wp = wordProgress(word, effectivePositionMs)
+                    sungChars += wp * word.text.length
+                }
+                (sungChars / totalChars.toFloat()).coerceIn(0f, 1f)
+            }
+            ActiveLyricProgress(
+                primaryText = fullText,
+                translation = line.translation,
+                progressFraction = progress,
+                lineKey = "yrc_${idx}_${line.startMs}"
+            )
+        }
+
+        is ParsedLyrics.PlainLrc -> {
+            val idx = findActivePlainLineIndex(parsed.lines, effectivePositionMs)
+            val line = parsed.lines.getOrNull(idx) ?: return ActiveLyricProgress()
+            val nextLine = parsed.lines.getOrNull(idx + 1)
+            val lineDurMs = ((nextLine?.time ?: (line.time + 4_500L)) - line.time)
+                .coerceIn(1_200L, 12_000L)
+            val progress = ((effectivePositionMs - line.time).toFloat() / lineDurMs.toFloat())
+                .coerceIn(0f, 1f)
+            ActiveLyricProgress(
+                primaryText = line.text,
+                translation = line.translation,
+                progressFraction = progress,
+                lineKey = "lrc_${idx}_${line.time}"
+            )
+        }
+
+        ParsedLyrics.Empty -> ActiveLyricProgress()
     }
 
     private fun isJsonMetadataLine(line: String): Boolean =

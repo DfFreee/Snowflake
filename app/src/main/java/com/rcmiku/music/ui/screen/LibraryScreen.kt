@@ -2,6 +2,9 @@ package com.rcmiku.music.ui.screen
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -118,10 +121,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun LibraryScreen(
     navController: NavHostController,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedContentScope: AnimatedContentScope,
     libraryScreenViewModel: LibraryScreenViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -323,10 +328,18 @@ fun LibraryScreen(
 
                     favoritePlaylist?.let { playlist ->
                         item(key = "favorite_hero") {
+                            val coverSharedModifier = with(sharedTransitionScope) {
+                                Modifier.sharedElement(
+                                    state = rememberSharedContentState(key = playlist.id),
+                                    animatedVisibilityScope = animatedContentScope,
+                                    boundsTransform = AlbumArtBoundsTransform
+                                )
+                            }
                             FavoriteHeroGlassCard(
                                 playlist = playlist,
                                 displayCount = buckets.likedCount,
                                 isStartingIntel = isStartingIntel,
+                                coverModifier = coverSharedModifier,
                                 onOpenPlaylist = {
                                     navController.navigate(
                                         PlaylistNav(
@@ -498,9 +511,17 @@ fun LibraryScreen(
                                         ) {
                                             row.forEach { playlist ->
                                                 val isOwned = LibraryPlaylistRules.canDeletePlaylist(playlist, userId)
+                                                val coverSharedModifier = with(sharedTransitionScope) {
+                                                    Modifier.sharedElement(
+                                                        state = rememberSharedContentState(key = playlist.id),
+                                                        animatedVisibilityScope = animatedContentScope,
+                                                        boundsTransform = AlbumArtBoundsTransform
+                                                    )
+                                                }
                                                 PlaylistGridGlassCard(
                                                     playlist = playlist,
                                                     isOwned = isOwned,
+                                                    coverModifier = coverSharedModifier,
                                                     onClick = {
                                                         navController.navigate(
                                                             PlaylistNav(
@@ -729,7 +750,8 @@ private fun FavoriteHeroGlassCard(
     displayCount: Int,
     isStartingIntel: Boolean,
     onOpenPlaylist: () -> Unit,
-    onStartIntelligence: () -> Unit
+    onStartIntelligence: () -> Unit,
+    coverModifier: Modifier = Modifier
 ) {
     SnowflakeGlassSurface(
         shape = RoundedCornerShape(24.dp),
@@ -749,7 +771,7 @@ private fun FavoriteHeroGlassCard(
                     model = rememberCrossfadeImageRequest(playlist.picUrl.toCoverImageUrl(CoverImageSize.LIST)),
                     contentDescription = playlist.name,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
+                    modifier = coverModifier
                         .fillMaxSize()
                         .clip(RoundedCornerShape(16.dp))
                 )
@@ -921,7 +943,8 @@ private fun PlaylistGridGlassCard(
     onClick: () -> Unit,
     onDelete: (() -> Unit)?,
     onUnsubscribe: (() -> Unit)?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    coverModifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
     var menuExpanded by remember { mutableStateOf(false) }
@@ -955,7 +978,7 @@ private fun PlaylistGridGlassCard(
                     model = rememberCrossfadeImageRequest(playlist.picUrl.toCoverImageUrl(CoverImageSize.GRID)),
                     contentDescription = playlist.name,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = coverModifier.fillMaxSize()
                 )
                 Box(
                     modifier = Modifier

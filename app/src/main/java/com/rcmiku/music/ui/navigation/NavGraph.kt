@@ -106,6 +106,8 @@ fun NavGraph(
             composable(Screen.Library.route) {
                 LibraryScreen(
                     navController = navController,
+                    sharedTransitionScope = this@SharedTransitionLayout,
+                    animatedContentScope = this@composable
                 )
             }
             composable(Screen.Settings.route) { SettingsScreen(navController = navController) }

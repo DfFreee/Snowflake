@@ -104,9 +104,11 @@ import com.rcmiku.music.constants.floatingLyricEnabledKey
 import com.rcmiku.music.constants.floatingLyricLockedKey
 import com.rcmiku.music.data.BiliFavoriteStore
 import com.rcmiku.music.data.CustomLyricBindingStore
-import com.rcmiku.music.data.CustomLyricFontState
+import com.rcmiku.music.data.CustomLyricFontSetState
 import com.rcmiku.music.data.CustomLyricFontStore
+import com.rcmiku.music.data.LyricFontSlot
 import com.rcmiku.music.data.LyricOffsetStore
+import com.rcmiku.music.data.buildMultiFontAnnotatedString
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.utils.BiliLyricMatcher
@@ -908,11 +910,17 @@ private fun TransientDynamicIslandContent(
     val floatingLyricLocked by remember {
         context.dataStore.data.map { it[floatingLyricLockedKey] ?: false }
     }.collectAsState(initial = false)
-    val customLyricFontState by remember {
-        CustomLyricFontStore.observeFontState(context)
-    }.collectAsState(initial = CustomLyricFontState())
-    val customLyricFontFamily = remember(customLyricFontState) {
-        CustomLyricFontStore.resolveComposeFontFamily(context, customLyricFontState)
+    val customLyricFontSet by remember {
+        CustomLyricFontStore.observeFontSet(context)
+    }.collectAsState(initial = CustomLyricFontSetState())
+    val generalLyricFont = remember(customLyricFontSet.general) {
+        CustomLyricFontStore.resolveComposeFontFamily(LyricFontSlot.GENERAL_CJK, customLyricFontSet.general)
+    }
+    val latinLyricFont = remember(customLyricFontSet.latin) {
+        CustomLyricFontStore.resolveComposeFontFamily(LyricFontSlot.LATIN_EN, customLyricFontSet.latin)
+    }
+    val jpKrLyricFont = remember(customLyricFontSet.jpKr) {
+        CustomLyricFontStore.resolveComposeFontFamily(LyricFontSlot.JP_KR, customLyricFontSet.jpKr)
     }
     val lyricOffsetsMap by remember {
         LyricOffsetStore.observeAll(context)
@@ -1389,12 +1397,19 @@ private fun TransientDynamicIslandContent(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 if (currentLyricLine.isNotBlank()) {
+                                    val styledLine = remember(currentLyricLine, generalLyricFont, latinLyricFont, jpKrLyricFont) {
+                                        buildMultiFontAnnotatedString(
+                                            text = currentLyricLine,
+                                            generalFont = generalLyricFont,
+                                            latinFont = latinLyricFont,
+                                            jpKrFont = jpKrLyricFont
+                                        )
+                                    }
                                     androidx.compose.runtime.key(currentLyricLine) {
                                         Text(
-                                            text = currentLyricLine,
+                                            text = styledLine,
                                             color = Color(0xFF7CD4FF),
                                             fontSize = 11.sp,
-                                            fontFamily = customLyricFontFamily,
                                             maxLines = 1,
                                             modifier = Modifier
                                                 .fillMaxWidth()

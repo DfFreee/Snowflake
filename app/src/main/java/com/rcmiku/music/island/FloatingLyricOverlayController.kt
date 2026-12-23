@@ -5,13 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -19,7 +17,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import androidx.datastore.preferences.core.edit
 import com.rcmiku.music.MainActivity
@@ -31,8 +28,10 @@ import com.rcmiku.music.constants.floatingLyricFontSizeSpKey
 import com.rcmiku.music.constants.floatingLyricLockedKey
 import com.rcmiku.music.constants.floatingLyricShowTranslationKey
 import com.rcmiku.music.constants.floatingLyricYOffsetPxKey
-import com.rcmiku.music.data.CustomLyricFontState
+import com.rcmiku.music.data.CustomLyricFontSetState
 import com.rcmiku.music.data.CustomLyricFontStore
+import com.rcmiku.music.data.LyricFontSlot
+import com.rcmiku.music.utils.ActiveLyricProgress
 import com.rcmiku.music.utils.dataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -76,7 +75,7 @@ object FloatingLyricOverlayController {
     @Volatile
     private var config = FloatingLyricConfig()
     @Volatile
-    private var fontState = CustomLyricFontState()
+    private var fontSetState = CustomLyricFontSetState()
     @Volatile
     private var isPlaying = false
     @Volatile
@@ -84,12 +83,16 @@ object FloatingLyricOverlayController {
     @Volatile
     private var currentTranslationLine: String? = null
     @Volatile
+    private var currentProgressFraction = 0f
+    @Volatile
+    private var currentLineKey = ""
+    @Volatile
     private var appContext: Context? = null
 
     private var windowManager: WindowManager? = null
     private var rootView: LinearLayout? = null
-    private var primaryTextView: TextView? = null
-    private var translationTextView: TextView? = null
+    private var primaryLyricView: KaraokeScrollLyricView? = null
+    private var translationLyricView: KaraokeScrollLyricView? = null
     private var miniControlsRow: LinearLayout? = null
     private var bgButtonView: ImageView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
@@ -126,10 +129,10 @@ object FloatingLyricOverlayController {
                 }
         }
         scope.launch {
-            CustomLyricFontStore.observeFontState(ctx).collect { nextFont ->
-                fontState = nextFont
+            CustomLyricFontStore.observeFontSet(ctx).collect { nextSet ->
+                fontSetState = nextSet
                 mainHandler.post {
-                    applyTypefaces(ctx)
+                    applyTypefaces()
                     renderTexts()
                 }
             }
@@ -196,9 +199,11 @@ object FloatingLyricOverlayController {
         }
     }
 
-    fun updateLyricLine(primary: String, translation: String?) {
-        currentPrimaryLine = primary.trim()
-        currentTranslationLine = translation?.trim()?.takeIf { it.isNotEmpty() }
+    fun updateLyricProgress(progress: ActiveLyricProgress, fallbackTitle: String = "") {
+        currentPrimaryLine = progress.primaryText.trim().ifBlank { fallbackTitle.trim() }
+        currentTranslationLine = progress.translation?.trim()?.takeIf { it.isNotEmpty() }
+        currentProgressFraction = progress.progressFraction.coerceIn(0f, 1f)
+        currentLineKey = progress.lineKey
         mainHandler.post {
             if (attached) {
                 renderTexts()
@@ -206,6 +211,17 @@ object FloatingLyricOverlayController {
                 applyStateAndRender()
             }
         }
+    }
+
+    fun updateLyricLine(primary: String, translation: String?) {
+        updateLyricProgress(
+            ActiveLyricProgress(
+                primaryText = primary,
+                translation = translation,
+                progressFraction = 0f,
+                lineKey = primary
+            )
+        )
     }
 
     fun release() {
@@ -256,34 +272,14 @@ object FloatingLyricOverlayController {
             setPadding(padH, padV, padH, padV)
         }
 
-        val primaryTv = TextView(ctx).apply {
-            setTextColor(Color.WHITE)
-            setTypeface(Typeface.DEFAULT_BOLD)
-            // Crisp dual-feeling dark halo outline so white text pops on both pure white & black apps
-            setShadowLayer(7f, 0f, 1.5f, Color.argb(235, 0, 0, 0))
-            gravity = Gravity.CENTER
-            isSingleLine = true
-            ellipsize = TextUtils.TruncateAt.MARQUEE
-            marqueeRepeatLimit = -1
-            isSelected = true
-            isHorizontalFadingEdgeEnabled = true
-            setFadingEdgeLength(dpToPx(ctx, 18f))
+        val primaryView = KaraokeScrollLyricView(ctx, isBold = true).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
 
-        val translationTv = TextView(ctx).apply {
-            setTextColor(Color.argb(240, 232, 242, 255))
-            setShadowLayer(6f, 0f, 1.5f, Color.argb(225, 0, 0, 0))
-            gravity = Gravity.CENTER
-            isSingleLine = true
-            ellipsize = TextUtils.TruncateAt.MARQUEE
-            marqueeRepeatLimit = -1
-            isSelected = true
-            isHorizontalFadingEdgeEnabled = true
-            setFadingEdgeLength(dpToPx(ctx, 18f))
+        val translationView = KaraokeScrollLyricView(ctx, isBold = false).apply {
             setPadding(0, dpToPx(ctx, 2f), 0, 0)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -357,8 +353,8 @@ object FloatingLyricOverlayController {
         controlsRow.addView(openBtn)
         controlsRow.addView(closeBtn)
 
-        container.addView(primaryTv)
-        container.addView(translationTv)
+        container.addView(primaryView)
+        container.addView(translationView)
         container.addView(controlsRow)
 
         var downY = 0f
@@ -429,9 +425,9 @@ object FloatingLyricOverlayController {
         }
 
         rootView = container
-        primaryTextView = primaryTv
-        translationTextView = translationTv
-        applyTypefaces(ctx)
+        primaryLyricView = primaryView
+        translationLyricView = translationView
+        applyTypefaces()
         miniControlsRow = controlsRow
         bgButtonView = bgBtn
         layoutParams = params
@@ -499,42 +495,39 @@ object FloatingLyricOverlayController {
         params.width = computeFixedWidthPx(ctx)
         params.flags = buildFlags(config.locked)
         params.y = config.yOffsetPx
-        primaryTextView?.alpha = config.alpha
-        translationTextView?.alpha = config.alpha
+        primaryLyricView?.alpha = config.alpha
+        translationLyricView?.alpha = config.alpha
         if (config.locked) {
             miniControlsRow?.visibility = View.GONE
         }
     }
 
-    private fun applyTypefaces(ctx: Context) {
-        val customBold = CustomLyricFontStore.resolveAndroidTypeface(ctx, fontState, bold = true)
-        val customRegular = CustomLyricFontStore.resolveAndroidTypeface(ctx, fontState, bold = false)
-        primaryTextView?.typeface = customBold ?: Typeface.DEFAULT_BOLD
-        translationTextView?.typeface = customRegular ?: Typeface.DEFAULT
+    private fun applyTypefaces() {
+        val genBold = CustomLyricFontStore.resolveAndroidTypeface(LyricFontSlot.GENERAL_CJK, fontSetState.general, bold = true)
+        val latBold = CustomLyricFontStore.resolveAndroidTypeface(LyricFontSlot.LATIN_EN, fontSetState.latin, bold = true)
+        val jpBold = CustomLyricFontStore.resolveAndroidTypeface(LyricFontSlot.JP_KR, fontSetState.jpKr, bold = true)
+        primaryLyricView?.setTypefaces(genBold, latBold, jpBold)
+
+        val genReg = CustomLyricFontStore.resolveAndroidTypeface(LyricFontSlot.GENERAL_CJK, fontSetState.general, bold = false)
+        val latReg = CustomLyricFontStore.resolveAndroidTypeface(LyricFontSlot.LATIN_EN, fontSetState.latin, bold = false)
+        val jpReg = CustomLyricFontStore.resolveAndroidTypeface(LyricFontSlot.JP_KR, fontSetState.jpKr, bold = false)
+        translationLyricView?.setTypefaces(genReg, latReg, jpReg)
     }
 
     private fun renderTexts() {
-        val pTv = primaryTextView ?: return
-        val tTv = translationTextView ?: return
+        val pView = primaryLyricView ?: return
+        val tView = translationLyricView ?: return
         val display = currentPrimaryLine.ifBlank { "♪" }
-        if (FloatingLyricMarqueePolicy.shouldResetMarquee(pTv.text.toString(), display)) {
-            pTv.isSelected = false
-            pTv.text = display
-            pTv.isSelected = true
-        }
-        pTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, config.fontSizeSp)
+        pView.setTextSizeSp(config.fontSizeSp)
+        pView.updateLyric(display, currentLineKey.ifBlank { display }, currentProgressFraction)
 
         val trans = currentTranslationLine
         if (config.showTranslation && !trans.isNullOrBlank()) {
-            if (FloatingLyricMarqueePolicy.shouldResetMarquee(tTv.text.toString(), trans)) {
-                tTv.isSelected = false
-                tTv.text = trans
-                tTv.isSelected = true
-            }
-            tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, (config.fontSizeSp - 3f).coerceAtLeast(10f))
-            tTv.visibility = View.VISIBLE
+            tView.setTextSizeSp((config.fontSizeSp - 3f).coerceAtLeast(10f))
+            tView.updateLyric(trans, currentLineKey.ifBlank { trans }, currentProgressFraction)
+            tView.visibility = View.VISIBLE
         } else {
-            tTv.visibility = View.GONE
+            tView.visibility = View.GONE
         }
     }
 

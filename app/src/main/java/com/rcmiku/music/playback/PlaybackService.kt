@@ -1207,30 +1207,18 @@ class PlaybackService : MediaSessionService() {
         }
         val offsetMs = lyricOffsetsMap[mediaId] ?: 0L
         val effectiveMs = (player.currentPosition + offsetMs).coerceAtLeast(0L)
-        val (lineText, transText) = when (val parsed = currentParsedLyrics) {
-            is ParsedLyrics.Karaoke -> {
-                val idx = YrcParser.findActiveKaraokeLineIndex(parsed.lines, effectiveMs)
-                val line = parsed.lines.getOrNull(idx)
-                (line?.fullText.orEmpty()) to line?.translation
-            }
-            is ParsedLyrics.PlainLrc -> {
-                val idx = YrcParser.findActivePlainLineIndex(parsed.lines, effectiveMs)
-                val line = parsed.lines.getOrNull(idx)
-                (line?.text.orEmpty()) to line?.translation
-            }
-            ParsedLyrics.Empty -> "" to null
-        }
+        val active = YrcParser.resolveActiveLyricProgress(currentParsedLyrics, effectiveMs)
         if (wantFloat) {
-            FloatingLyricOverlayController.updateLyricLine(
-                primary = lineText.ifBlank { player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty() },
-                translation = transText
+            FloatingLyricOverlayController.updateLyricProgress(
+                progress = active,
+                fallbackTitle = player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty()
             )
         }
         if (wantPush && player.isPlaying) {
             SystemLyricBridge.publishLyricLine(
                 context = applicationContext,
                 enabled = true,
-                lyricText = lineText,
+                lyricText = active.primaryText,
                 isPlaying = true
             )
         }
@@ -1240,7 +1228,7 @@ class PlaybackService : MediaSessionService() {
         if (lyricSyncJob?.isActive == true) return
         lyricSyncJob = scope.launch {
             while (isActive) {
-                delay(250L)
+                delay(if (floatingLyricEnabled.get()) 80L else 250L)
                 if (!player.isPlaying) break
                 pushCurrentLyricToOverlaysNow(player)
             }

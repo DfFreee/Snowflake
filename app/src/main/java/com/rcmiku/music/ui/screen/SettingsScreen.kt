@@ -1,7 +1,8 @@
 package com.rcmiku.music.ui.screen
 
-import com.rcmiku.music.data.CustomLyricFontState
+import com.rcmiku.music.data.CustomLyricFontSetState
 import com.rcmiku.music.data.CustomLyricFontStore
+import com.rcmiku.music.data.LyricFontSlot
 import com.rcmiku.music.ui.components.ReleaseNotesDialog
 import com.rcmiku.music.update.ReleaseNotesCatalog
 
@@ -15,6 +16,12 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -213,16 +220,22 @@ fun SettingsScreen(navController: NavHostController) {
     var showLicenseDialog by remember { mutableStateOf(false) }
     var showCrashLogDialog by remember { mutableStateOf(false) }
     var showReleaseNotesDialog by remember { mutableStateOf(false) }
-    val customLyricFontState by remember { CustomLyricFontStore.observeFontState(context) }
-        .collectAsState(initial = CustomLyricFontState())
+    val customLyricFontSet by remember { CustomLyricFontStore.observeFontSet(context) }
+        .collectAsState(initial = CustomLyricFontSetState())
+    var pendingImportFontSlot by remember { mutableStateOf(LyricFontSlot.GENERAL_CJK) }
     val importLyricFontLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        val targetSlot = pendingImportFontSlot
         coroutineScope.launch {
-            CustomLyricFontStore.importFromUri(context, uri)
+            CustomLyricFontStore.importFromUri(context, uri, targetSlot)
                 .onSuccess { state ->
-                    Toast.makeText(context, "已导入歌词字体：${state.displayName}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        "已导入「${targetSlot.label}」字体：${state.displayName}",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
                 .onFailure { err ->
                     Toast.makeText(context, err.message ?: "导入字体失败", Toast.LENGTH_SHORT).show()
@@ -653,33 +666,41 @@ fun SettingsScreen(navController: NavHostController) {
                             )
                         }
 
-                        Text(
-                            text = "vivo 原子岛 / OPPO 流体云等系统对第三方应用有厂商白名单限制，未 Root 手机建议开启本弹窗替代。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        AnimatedVisibility(
+                            visible = appearance.globalIslandEnabled,
+                            enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                            exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("横屏时隐藏灵动岛", style = MaterialTheme.typography.bodyMedium)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "看视频、打游戏横屏时不弹出",
+                                    text = "vivo 原子岛 / OPPO 流体云等系统对第三方应用有厂商白名单限制，未 Root 手机建议开启本弹窗替代。",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                            }
-                            SnowflakeSwitch(
-                                checked = appearance.islandHideInLandscape,
-                                onCheckedChange = { checked ->
-                                    coroutineScope.launch {
-                                        AppearanceRepository.update(context) { it.copy(islandHideInLandscape = checked) }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("横屏时隐藏灵动岛", style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            text = "看视频、打游戏横屏时不弹出",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
+                                    SnowflakeSwitch(
+                                        checked = appearance.islandHideInLandscape,
+                                        onCheckedChange = { checked ->
+                                            coroutineScope.launch {
+                                                AppearanceRepository.update(context) { it.copy(islandHideInLandscape = checked) }
+                                            }
+                                        }
+                                    )
                                 }
-                            )
+                            }
                         }
 
                         Spacer(Modifier.height(2.dp))
@@ -710,7 +731,11 @@ fun SettingsScreen(navController: NavHostController) {
                             )
                         }
 
-                        if (floatingLyricEnabled) {
+                        AnimatedVisibility(
+                            visible = floatingLyricEnabled,
+                            enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                            exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+                        ) {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("歌词字号", style = MaterialTheme.typography.bodySmall)
@@ -781,39 +806,54 @@ fun SettingsScreen(navController: NavHostController) {
                             SnowflakeSwitch(checked = systemLyricPush, onCheckedChange = { systemLyricPush = it })
                         }
 
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    importLyricFontLauncher.launch(CustomLyricFontStore.SAF_MIME_TYPES)
-                                }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .padding(top = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("自定义歌词字体", style = MaterialTheme.typography.bodyMedium)
+                            Column {
+                                Text("自定义歌词字体（分语种）", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = if (customLyricFontState.isCustom) {
-                                        "当前：${customLyricFontState.displayName}（点此更换）"
-                                    } else {
-                                        "当前：系统默认字体（点此导入 .ttf / .otf / .ttc）"
-                                    },
+                                    text = "支持 .ttf / .otf / .ttc（单文件 ≤ 30 MB），全屏/悬浮/灵动岛同步生效",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (customLyricFontState.isCustom) {
-                                TextButton(
-                                    onClick = {
-                                        coroutineScope.launch {
-                                            CustomLyricFontStore.clear(context)
-                                            Toast.makeText(context, "已恢复系统默认字体", Toast.LENGTH_SHORT).show()
+                            LyricFontSlot.entries.forEach { slot ->
+                                val slotState = customLyricFontSet.slotState(slot)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(slot.label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            text = if (slotState.isCustom) slotState.displayName else "系统默认 · ${slot.hint}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TextButton(onClick = {
+                                            pendingImportFontSlot = slot
+                                            importLyricFontLauncher.launch(CustomLyricFontStore.SAF_MIME_TYPES)
+                                        }) {
+                                            Text(if (slotState.isCustom) "更换" else "导入")
+                                        }
+                                        if (slotState.isCustom) {
+                                            TextButton(onClick = {
+                                                coroutineScope.launch {
+                                                    CustomLyricFontStore.clear(context, slot)
+                                                    Toast.makeText(context, "已恢复「${slot.label}」默认字体", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }) { Text("恢复") }
                                         }
                                     }
-                                ) { Text("恢复默认") }
+                                }
                             }
                         }
                     }

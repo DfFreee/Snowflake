@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -62,6 +64,10 @@ const val PLAY_QUEUE = 1
 const val MINI_PLAYER = 2
 const val LYRIC_VIEW = 3
 
+private const val PLAYER_OVERLAY_COVER_KEY = "player_overlay_cover"
+private const val PLAYER_OVERLAY_HEADER_KEY = "player_overlay_header"
+
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun PlayerTransform(
     onClick: () -> Unit = {},
@@ -76,8 +82,8 @@ fun PlayerTransform(
     var show by remember { mutableIntStateOf(MINI_PLAYER) }
     var lastOverlayMode by remember { mutableIntStateOf(FULL_PLAYER) }
 
-    // Stable full-screen Box: MiniPlayer stays anchored at its exact bottom resting position
-    // and fades in/out in place without any sharedBounds container pull or vertical bounce.
+    // Outer Box keeps MiniPlayer completely isolated from SharedTransitionLayout
+    // so dismissing back to home NEVER triggers any mid-screen pull or bounce.
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = show == MINI_PLAYER,
@@ -119,56 +125,80 @@ fun PlayerTransform(
             ) { it / 3 } + fadeOut(tween(durationMillis = 160)),
             modifier = Modifier.fillMaxSize()
         ) {
-            AnimatedContent(
-                targetState = lastOverlayMode,
-                transitionSpec = {
-                    fadeIn(tweenEnter(delayMillis = 0)) togetherWith
-                        fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
-                },
-                label = "playerOverlayContent"
-            ) { mode ->
-                when (mode) {
-                    PLAY_QUEUE -> {
-                        PlayerQueue(
-                            mediaMetadata = mediaMetadata,
-                            onBackPressed = {
-                                lastOverlayMode = FULL_PLAYER
-                                show = FULL_PLAYER
-                            },
-                        )
-                    }
+            // Local SharedTransitionLayout scoped strictly to Player <-> Lyric <-> PlayerQueue
+            // so album artwork smoothly flies between full-size center and top-left thumbnail.
+            SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+                AnimatedContent(
+                    targetState = lastOverlayMode,
+                    transitionSpec = {
+                        fadeIn(tween(durationMillis = 240, easing = EmphasizedDecelerateEasing)) togetherWith
+                            fadeOut(tween(durationMillis = 170, easing = EmphasizedAccelerateEasing))
+                    },
+                    label = "playerOverlayContent"
+                ) { mode ->
+                    val sharedCoverModifier = Modifier.sharedElement(
+                        state = rememberSharedContentState(key = PLAYER_OVERLAY_COVER_KEY),
+                        animatedVisibilityScope = this@AnimatedContent,
+                        placeHolderSize = SharedTransitionScope.PlaceHolderSize.animatedSize,
+                        boundsTransform = AlbumArtBoundsTransform
+                    )
+                    val sharedHeaderModifier = Modifier.sharedBounds(
+                        sharedContentState = rememberSharedContentState(key = PLAYER_OVERLAY_HEADER_KEY),
+                        animatedVisibilityScope = this@AnimatedContent,
+                        placeHolderSize = SharedTransitionScope.PlaceHolderSize.animatedSize,
+                        boundsTransform = AlbumArtBoundsTransform,
+                        enter = fadeIn(tweenEnter(delayMillis = 0)),
+                        exit = fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
+                    )
+                    when (mode) {
+                        PLAY_QUEUE -> {
+                            PlayerQueue(
+                                modifier = sharedHeaderModifier,
+                                mediaMetadata = mediaMetadata,
+                                imageModifier = sharedCoverModifier,
+                                onBackPressed = {
+                                    lastOverlayMode = FULL_PLAYER
+                                    show = FULL_PLAYER
+                                },
+                            )
+                        }
 
-                    LYRIC_VIEW -> {
-                        Lyric(
-                            position = positionProvider(),
-                            mediaMetadata = mediaMetadata,
-                            onBackPressed = {
-                                lastOverlayMode = FULL_PLAYER
-                                show = FULL_PLAYER
-                            },
-                        )
-                    }
+                        LYRIC_VIEW -> {
+                            Lyric(
+                                modifier = sharedHeaderModifier,
+                                position = positionProvider(),
+                                mediaMetadata = mediaMetadata,
+                                imageModifier = sharedCoverModifier,
+                                onBackPressed = {
+                                    lastOverlayMode = FULL_PLAYER
+                                    show = FULL_PLAYER
+                                },
+                            )
+                        }
 
-                    else -> {
-                        Player(
-                            navController = navController,
-                            mediaMetadata = mediaMetadata,
-                            duration = durationProvider(),
-                            position = positionProvider(),
-                            onBackPressed = {
-                                show = MINI_PLAYER
-                                onBackPressed()
-                            },
-                            onClick = {
-                                lastOverlayMode = LYRIC_VIEW
-                                show = LYRIC_VIEW
-                            },
-                            onContainerClick = {
-                                lastOverlayMode = PLAY_QUEUE
-                                show = PLAY_QUEUE
-                            },
-                            onPositionUpdate = { pos -> onPositionUpdate(pos) }
-                        )
+                        else -> {
+                            Player(
+                                navController = navController,
+                                mediaMetadata = mediaMetadata,
+                                duration = durationProvider(),
+                                position = positionProvider(),
+                                headerModifier = sharedHeaderModifier,
+                                imageModifier = sharedCoverModifier,
+                                onBackPressed = {
+                                    show = MINI_PLAYER
+                                    onBackPressed()
+                                },
+                                onClick = {
+                                    lastOverlayMode = LYRIC_VIEW
+                                    show = LYRIC_VIEW
+                                },
+                                onContainerClick = {
+                                    lastOverlayMode = PLAY_QUEUE
+                                    show = PLAY_QUEUE
+                                },
+                                onPositionUpdate = { pos -> onPositionUpdate(pos) }
+                            )
+                        }
                     }
                 }
             }

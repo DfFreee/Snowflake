@@ -3,6 +3,7 @@ package com.rcmiku.music.ui.components
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -58,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -146,6 +148,7 @@ fun Player(
     position: Long,
     duration: Long,
     modifier: Modifier = Modifier,
+    headerModifier: Modifier = Modifier,
     imageModifier: Modifier = Modifier,
     onBackPressed: () -> Unit = {},
     onClick: () -> Unit = {},
@@ -229,11 +232,27 @@ fun Player(
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
         label = "playerPlayScale"
     )
-    val likeScale by animateFloatAsState(
-        targetValue = if (isLiked) 1.12f else 1f,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = 600f),
-        label = "playerLikeScale"
-    )
+    val likeScaleAnim = remember { Animatable(1f) }
+    var prevLiked by remember(mediaId) { mutableStateOf(isLiked) }
+    LaunchedEffect(isLiked, mediaId) {
+        if (isLiked != prevLiked) {
+            prevLiked = isLiked
+            if (isLiked) {
+                likeScaleAnim.snapTo(1.22f)
+                likeScaleAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.55f, stiffness = 700f)
+                )
+            } else {
+                likeScaleAnim.snapTo(0.88f)
+                likeScaleAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.6f, stiffness = 600f)
+                )
+            }
+        }
+    }
+    val likeScale = likeScaleAnim.value
     val shuffleScale by animateFloatAsState(
         targetValue = if (shuffleMode) 1.08f else 0.96f,
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 600f),
@@ -536,7 +555,11 @@ fun Player(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .then(headerModifier)
+                                ) {
                                     mediaMetadata.title?.let {
                                         Text(
                                             text = it.toString(),
