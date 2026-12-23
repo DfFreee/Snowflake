@@ -102,12 +102,26 @@ class AdaptiveWallpaperContrastTest {
         )
         val topStyle = AdaptiveWallpaperContrast.resolveBareTextStyle(effTopLum)
         assertTrue(topStyle.isLightOnDark)
-        assertEquals(androidx.compose.ui.graphics.Color(0xFFF6F9FF), topStyle.color)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF8FAFF), topStyle.color)
         assertTrue(
             AdaptiveWallpaperContrast.wcagContrastRatio(
                 AdaptiveWallpaperContrast.colorRelativeLuminance(topStyle.color),
                 effTopLum
             ) >= 4.5
         )
+    }
+
+    @Test
+    fun midLuminanceWallpaperAround48PercentKeepsCrispWhiteBareText() {
+        assertEquals(0.62f, AdaptiveWallpaperContrast.BARE_FLIP_THRESHOLD, 0.0001f)
+        val effMidLum = AdaptiveWallpaperContrast.effectiveBackdropLuminance(
+            zoneLuminance = 0.30f,
+            scrimAlpha = 0.26f,
+            isDarkTheme = false
+        )
+        assertTrue("Expected effMidLum ($effMidLum) to stay below 0.62", effMidLum < 0.62f)
+        val bare = AdaptiveWallpaperContrast.resolveBareTextStyle(effMidLum)
+        assertTrue(bare.isLightOnDark)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF8FAFF), bare.color)
     }
 }

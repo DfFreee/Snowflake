@@ -47,7 +47,7 @@ object AdaptiveWallpaperContrast {
     private const val LIGHT_GLASS_BASE_LUM = 0.95f
     private const val DARK_GLASS_BASE_LUM = 0.09f
 
-    const val BARE_FLIP_THRESHOLD = 0.46f
+    const val BARE_FLIP_THRESHOLD = 0.62f
     const val GLASS_FLIP_THRESHOLD = 0.48f
 
     fun effectiveBackdropLuminance(
@@ -76,11 +76,11 @@ object AdaptiveWallpaperContrast {
         val useLightText = effectiveBackdropLum < BARE_FLIP_THRESHOLD
         return if (useLightText) {
             BareTextContrastStyle(
-                color = Color(0xFFF6F9FF),
+                color = Color(0xFFF8FAFF),
                 shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.68f),
+                    color = Color.Black.copy(alpha = 0.62f),
                     offset = Offset(0f, 1.5f),
-                    blurRadius = 8f
+                    blurRadius = 7f
                 ),
                 isLightOnDark = true
             )

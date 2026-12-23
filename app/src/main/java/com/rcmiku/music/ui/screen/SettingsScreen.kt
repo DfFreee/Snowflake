@@ -818,7 +818,7 @@ fun SettingsScreen(navController: NavHostController) {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Snowflake v1.5.0（点此查看开源声明）",
+                        text = "Snowflake v1.5.1（点此查看开源声明）",
                         style = MaterialTheme.typography.labelSmall.let { base ->
                             if (bareStyle != null) base.copy(shadow = bareStyle.shadow) else base
                         },
@@ -844,7 +844,7 @@ fun SettingsScreen(navController: NavHostController) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Snowflake v1.5.0 遵循 GNU General Public License v3.0 (GPLv3)。",
+                        text = "Snowflake v1.5.1 遵循 GNU General Public License v3.0 (GPLv3)。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
