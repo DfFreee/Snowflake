@@ -22,6 +22,7 @@ import com.rcmiku.music.R
 import com.rcmiku.music.appearance.BackdropMode
 import com.rcmiku.music.appearance.WallpaperZone
 import com.rcmiku.music.appearance.rememberAdaptiveGlassContentColors
+import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.snowflakeGlass
 import com.rcmiku.music.ui.navigation.Screen
@@ -38,10 +39,9 @@ fun TopBar(navController: NavHostController, @StringRes titleRes: Int) {
     )
 
     TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(
+        colors = rememberAdaptiveTopAppBarColors(
             containerColor = if (useGlass) Color.Transparent else Color.Unspecified,
-            titleContentColor = adaptiveColors.primaryContent,
-            actionIconContentColor = adaptiveColors.iconTint
+            contentColorOverride = adaptiveColors.primaryContent
         ),
         modifier = if (useGlass) {
             Modifier

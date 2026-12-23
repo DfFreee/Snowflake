@@ -1,5 +1,8 @@
 package com.rcmiku.music.ui.screen
 
+import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
+import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
@@ -130,11 +133,8 @@ fun PodcastLibraryScreen(navController: NavController) {
         contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                ),
-                title = { Text("我的播客") },
+                colors = rememberAdaptiveTopAppBarColors(),
+                title = { AdaptiveTopAppBarTitle("我的播客") },
                 navigationIcon = {
                     IconButton(onClick = { navController.navigateUp() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)

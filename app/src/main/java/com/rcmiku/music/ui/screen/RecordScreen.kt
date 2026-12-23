@@ -1,5 +1,8 @@
 package com.rcmiku.music.ui.screen
 
+import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
+import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -92,12 +95,9 @@ fun RecordScreen(
         contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                ),
+                colors = rememberAdaptiveTopAppBarColors(),
                 title = {
-                    Text(stringResource(R.string.record))
+                    AdaptiveTopAppBarTitle(stringResource(R.string.record))
                 },
                 navigationIcon = {
                     IconButton(onClick = {

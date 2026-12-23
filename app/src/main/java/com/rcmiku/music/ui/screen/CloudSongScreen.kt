@@ -25,6 +25,8 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
+import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
+import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 import com.rcmiku.music.extensions.playMediaAtId
 import com.rcmiku.music.extensions.setCloudSongPlaylist
 import com.rcmiku.music.ui.components.CloudSongListItem
@@ -51,16 +53,9 @@ fun CloudSongScreen(
         contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                ),
+                colors = rememberAdaptiveTopAppBarColors(),
                 title = {
-                    Text(
-                        text = stringResource(R.string.cloud_music),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    AdaptiveTopAppBarTitle(stringResource(R.string.cloud_music))
                 },
                 navigationIcon = {
                     IconButton(onClick = {

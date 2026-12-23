@@ -1,5 +1,8 @@
 package com.rcmiku.music.ui.screen
 
+import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
+import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -125,12 +128,9 @@ fun DislikedTracksScreen(
         contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                ),
+                colors = rememberAdaptiveTopAppBarColors(),
                 title = {
-                    Text(
+                    AdaptiveTopAppBarTitle(
                         if (multiSelectMode) {
                             if (isSongTab) "已选 $currentSelectedCount 首" else "已选 $currentSelectedCount 位"
                         } else {

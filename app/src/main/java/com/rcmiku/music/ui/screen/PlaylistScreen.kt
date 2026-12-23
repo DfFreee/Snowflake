@@ -94,6 +94,10 @@ import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
+import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
+import com.rcmiku.music.appearance.WallpaperZone
+import com.rcmiku.music.appearance.rememberAdaptiveBareTextStyle
+import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 import com.rcmiku.music.appearance.BackdropMode
 import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.data.BiliFavoriteStore
@@ -267,11 +271,11 @@ fun PlaylistScreen(
                                 }
                             )
                         } else {
+                            val topBarBare = rememberAdaptiveBareTextStyle(WallpaperZone.TOP)
+                            val topBarTextColor = topBarBare?.color ?: MaterialTheme.colorScheme.onSurface
+                            val topBarHintColor = topBarTextColor.copy(alpha = 0.72f)
                             TopAppBar(
-                                colors = TopAppBarDefaults.topAppBarColors(
-                                    containerColor = Color.Transparent,
-                                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                                ),
+                                colors = rememberAdaptiveTopAppBarColors(),
                                 title = {
                                     if (showSearchBar) {
                                         BasicTextField(
@@ -279,9 +283,10 @@ fun PlaylistScreen(
                                             onValueChange = { filterQuery = it },
                                             singleLine = true,
                                             textStyle = MaterialTheme.typography.titleMedium.copy(
-                                                color = MaterialTheme.colorScheme.onSurface
+                                                color = topBarTextColor,
+                                                shadow = topBarBare?.shadow
                                             ),
-                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                            cursorBrush = SolidColor(topBarTextColor),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .focusRequester(searchFocusRequester),
@@ -291,7 +296,7 @@ fun PlaylistScreen(
                                                         Text(
                                                             text = "搜索本歌单歌曲或歌手…",
                                                             style = MaterialTheme.typography.titleMedium,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            color = topBarHintColor,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
@@ -309,7 +314,7 @@ fun PlaylistScreen(
                                             },
                                             label = "playlistTitle"
                                         ) { title ->
-                                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            AdaptiveTopAppBarTitle(title)
                                         }
                                     }
                                 },

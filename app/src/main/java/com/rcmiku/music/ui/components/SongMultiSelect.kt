@@ -45,6 +45,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
+import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.icons.PlaylistInsert
 import com.rcmiku.music.ui.icons.SongListAdd
@@ -143,7 +145,7 @@ fun SongMultiSelectTopBar(
 ) {
     BackHandler(onBack = onClose)
     TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(
+        colors = rememberAdaptiveTopAppBarColors(
             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
         ),
         navigationIcon = {
@@ -152,10 +154,7 @@ fun SongMultiSelectTopBar(
             }
         },
         title = {
-            Text(
-                text = "已选 $selectedCount 首",
-                fontWeight = FontWeight.SemiBold
-            )
+            AdaptiveTopAppBarTitle(text = "已选 $selectedCount 首")
         },
         actions = {
             TextButton(onClick = onToggleSelectAll) {

@@ -83,4 +83,31 @@ class AdaptiveWallpaperContrastTest {
         assertTrue(analysis.bottomLuminance > 0.95f)
         assertEquals(0xFF000000.toInt(), pixels[0])
     }
+
+    @Test
+    fun darkTopZoneWallpaperProducesCrispWhiteTopAppBarStyle() {
+        val topSettings = AppearanceSettings(
+            backdropMode = BackdropMode.CUSTOM_IMAGE,
+            hasCustomWallpaper = true,
+            wallpaperTopLuminance = 0.06f,
+            wallpaperMidLuminance = 0.85f,
+            wallpaperBottomLuminance = 0.90f,
+            manualScrimAlpha = 0.05f
+        )
+        val topZoneLum = AdaptiveWallpaperContrast.zoneLuminanceFor(topSettings, WallpaperZone.TOP)
+        val effTopLum = AdaptiveWallpaperContrast.effectiveBackdropLuminance(
+            zoneLuminance = topZoneLum,
+            scrimAlpha = 0.05f,
+            isDarkTheme = false
+        )
+        val topStyle = AdaptiveWallpaperContrast.resolveBareTextStyle(effTopLum)
+        assertTrue(topStyle.isLightOnDark)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF6F9FF), topStyle.color)
+        assertTrue(
+            AdaptiveWallpaperContrast.wcagContrastRatio(
+                AdaptiveWallpaperContrast.colorRelativeLuminance(topStyle.color),
+                effTopLum
+            ) >= 4.5
+        )
+    }
 }

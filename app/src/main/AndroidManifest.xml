@@ -139,7 +139,7 @@
         <receiver
             android:name=".widget.SnowflakeCompactWidgetProvider"
             android:exported="true"
-            android:label="Snowflake 播放条 (4×1)">
+            android:label="Snowflake 迷你条">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -151,7 +151,7 @@
         <receiver
             android:name=".widget.SnowflakeCardWidgetProvider"
             android:exported="true"
-            android:label="Snowflake 音乐卡片 (4×2)">
+            android:label="Snowflake 音乐卡片">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

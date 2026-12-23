@@ -1,5 +1,8 @@
 package com.rcmiku.music.ui.screen
 
+import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
+import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
+
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -55,21 +58,16 @@ fun UserPlaylistScreen(
         contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                ),
+                colors = rememberAdaptiveTopAppBarColors(),
                 title = {
-                    Text(
-                        text = when (type) {
+                    AdaptiveTopAppBarTitle(
+                        when (type) {
                             UserPlaylistType.CREATE -> stringResource(R.string.create_playlist)
                             UserPlaylistType.COLLECT -> stringResource(R.string.collect_playlist)
                             null -> {
                                 ""
                             }
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        }
                     )
                 },
                 navigationIcon = {

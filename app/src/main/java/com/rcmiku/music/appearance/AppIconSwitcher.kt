@@ -16,20 +16,20 @@ enum class AppIconStyle(
      */
     DOODLE_CATGIRL(
         aliasClassName = "com.rcmiku.music.launcher.CatgirlLauncherAlias",
-        label = "萌袖涂鸦",
-        subtitle = "纯白铅笔风",
+        label = "白描猫娘",
+        subtitle = "手绘线稿",
         defaultEnabled = true
     ),
     COLLAR_CATGIRL(
         aliasClassName = "com.rcmiku.music.launcher.CollarCatgirlLauncherAlias",
-        label = "治愈揪领",
-        subtitle = "冰蓝柔光头像",
+        label = "水彩猫娘",
+        subtitle = "柔和插画",
         defaultEnabled = false
     ),
     MINIMAL_SNOWFLAKE(
         aliasClassName = "com.rcmiku.music.launcher.MinimalLauncherAlias",
-        label = "简约雪花",
-        subtitle = "浅蓝圆滑雪花",
+        label = "极简雪花",
+        subtitle = "蓝底雪花",
         defaultEnabled = false
     )
 }

@@ -6,12 +6,12 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
@@ -23,14 +23,21 @@ import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.OptIn
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
 import com.rcmiku.music.MainActivity
 import com.rcmiku.music.R
 import com.rcmiku.music.appearance.AppearanceRepository
 import com.rcmiku.music.appearance.AppearanceSettings
+import com.rcmiku.music.appearance.BackdropMode
 import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.appearance.WidgetStyle
+import com.rcmiku.music.constants.dynamicThemeColorKey
+import com.rcmiku.music.constants.themeSeedColorKey
 import com.rcmiku.music.playback.PlaybackService
+import com.rcmiku.music.ui.theme.AppThemeSeed
+import com.rcmiku.music.utils.dataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -62,11 +69,13 @@ data class WidgetPalette(
     val iconArgb: Int,
     val playCircleArgb: Int,
     val playIconArgb: Int,
-    val likedHeartArgb: Int
+    val likedHeartArgb: Int,
+    val progressTintArgb: Int = playCircleArgb
 )
 
 /**
- * Pure Kotlin responsive layout tiering & high-contrast widget color palette engine.
+ * Pure Kotlin responsive layout tiering, aspect-matched background sizing,
+ * live app-theme accent resolution, and WCAG high-contrast widget palette engine.
  */
 object WidgetStyling {
 
@@ -77,42 +86,88 @@ object WidgetStyling {
         else -> WidgetLayoutTier.CARD_4X2
     }
 
+    /**
+     * Aspect-matched full-bleed background bitmap dimensions per layout tier so
+     * gradients stay crisp and corners are clipped geometrically by widget_clip_outline.
+     */
+    fun backgroundDimensionsFor(tier: WidgetLayoutTier): Pair<Int, Int> = when (tier) {
+        WidgetLayoutTier.SQUARE_2X2 -> 240 to 240
+        WidgetLayoutTier.COMPACT_4X1 -> 480 to 120
+        WidgetLayoutTier.CARD_4X2 -> 480 to 240
+        WidgetLayoutTier.LARGE_4X3 -> 480 to 360
+    }
+
+    /**
+     * Matches MainScreen + JetMeloTheme accent precedence verbatim so widgets always
+     * mirror the app's true theme color instead of using any hardcoded blue.
+     */
+    fun resolveAppThemeAccentArgb(
+        appearance: AppearanceSettings,
+        artworkDominantArgb: Int?,
+        useDynamicThemeColor: Boolean,
+        systemDynamicAccentArgb: Int?,
+        selectedThemeSeedArgb: Int
+    ): Int = when {
+        appearance.followArtworkColor &&
+            appearance.backdropMode == BackdropMode.CUSTOM_IMAGE &&
+            appearance.hasCustomWallpaper -> appearance.wallpaperDominantArgb
+
+        appearance.followArtworkColor &&
+            appearance.backdropMode != BackdropMode.SOLID_M3 &&
+            artworkDominantArgb != null -> artworkDominantArgb
+
+        useDynamicThemeColor && systemDynamicAccentArgb != null -> systemDynamicAccentArgb
+
+        else -> selectedThemeSeedArgb
+    }
+
     fun resolvePalette(
         style: WidgetStyle,
         opacity: Float,
         isDarkTheme: Boolean,
-        artworkDominantArgb: Int
+        artworkDominantArgb: Int,
+        appAccentArgb: Int = artworkDominantArgb
     ): WidgetPalette {
         val clampedOpacity = opacity.coerceIn(
             AppearanceSettings.MIN_WIDGET_OPACITY,
             AppearanceSettings.MAX_WIDGET_OPACITY
         )
         val alphaByte = (clampedOpacity * 255f).toInt().coerceIn(0, 255)
-        val borderAlpha = ((if (clampedOpacity < 0.35f) 0.28f else 0.52f) * 255f).toInt()
+        val borderAlpha = ((if (clampedOpacity < 0.35f) 0.30f else 0.56f) * 255f).toInt()
+        val accentRgb = appAccentArgb and 0x00FFFFFF
+        val opaqueAccent = (0xFF shl 24) or accentRgb
+
+        // Adjust accent slightly when a very pale seed sits on a light card or very dark on dark card.
+        val lightButtonFill = ensureButtonVisibility(opaqueAccent, onLightSurface = true)
+        val darkButtonFill = ensureButtonVisibility(opaqueAccent, onLightSurface = false)
+        val lightButtonIcon = pickHighContrastIcon(lightButtonFill)
+        val darkButtonIcon = pickHighContrastIcon(darkButtonFill)
 
         return when (style) {
             WidgetStyle.TRANSPARENT_LIGHT -> WidgetPalette(
                 bgStartArgb = argbWithAlpha(0xFFFFFF, (clampedOpacity * 0.22f * 255f).toInt()),
-                bgEndArgb = argbWithAlpha(0xE8F2FF, (clampedOpacity * 0.16f * 255f).toInt()),
+                bgEndArgb = argbWithAlpha(blendRgb(0xF0F6FF, accentRgb, 0.14f), (clampedOpacity * 0.16f * 255f).toInt()),
                 borderArgb = argbWithAlpha(0xFFFFFF, (borderAlpha * 0.65f).toInt()),
                 titleArgb = 0xFFF7FAFF.toInt(),
                 subtitleArgb = 0xFFE2ECF7.toInt(),
                 iconArgb = 0xFFF7FAFF.toInt(),
                 playCircleArgb = 0xE6FFFFFF.toInt(),
-                playIconArgb = 0xFF15385B.toInt(),
-                likedHeartArgb = 0xFFFF6B8B.toInt()
+                playIconArgb = pickHighContrastIcon(0xFFFFFFFF.toInt(), preferredDark = blendRgb(accentRgb, 0x0F1926, 0.55f) or (0xFF shl 24)),
+                likedHeartArgb = 0xFFFF6B8B.toInt(),
+                progressTintArgb = argbWithAlpha(blendRgb(accentRgb, 0xFFFFFF, 0.35f), 255)
             )
 
             WidgetStyle.TRANSPARENT_DARK -> WidgetPalette(
-                bgStartArgb = argbWithAlpha(0xFFFFFF, (clampedOpacity * 0.32f * 255f).toInt()),
-                bgEndArgb = argbWithAlpha(0xDCEAF8, (clampedOpacity * 0.24f * 255f).toInt()),
+                bgStartArgb = argbWithAlpha(0xFFFFFF, (clampedOpacity * 0.30f * 255f).toInt()),
+                bgEndArgb = argbWithAlpha(blendRgb(0xE8F1FA, accentRgb, 0.12f), (clampedOpacity * 0.24f * 255f).toInt()),
                 borderArgb = argbWithAlpha(0x1E2E42, (borderAlpha * 0.45f).toInt()),
                 titleArgb = 0xFF0D1520.toInt(),
                 subtitleArgb = 0xFF283648.toInt(),
                 iconArgb = 0xFF132030.toInt(),
-                playCircleArgb = 0xFF1F5D99.toInt(),
-                playIconArgb = 0xFFFFFFFF.toInt(),
-                likedHeartArgb = 0xFFE5395B.toInt()
+                playCircleArgb = lightButtonFill,
+                playIconArgb = lightButtonIcon,
+                likedHeartArgb = 0xFFE5395B.toInt(),
+                progressTintArgb = lightButtonFill
             )
 
             WidgetStyle.ARTWORK_GRADIENT -> {
@@ -121,6 +176,12 @@ object WidgetStyling {
                 val darkEnd = blendRgb(baseRgb, 0x101A28, 0.38f)
                 val lightEnd = blendRgb(baseRgb, 0xF2F7FD, 0.42f)
                 val useLightText = lum < 0.56f
+                val playFill = if (useLightText) 0xF2FFFFFF.toInt() else lightButtonFill
+                val playIcon = if (useLightText) {
+                    pickHighContrastIcon(0xFFFFFFFF.toInt(), preferredDark = blendRgb(baseRgb, 0x0F2034, 0.58f) or (0xFF shl 24))
+                } else {
+                    lightButtonIcon
+                }
                 WidgetPalette(
                     bgStartArgb = argbWithAlpha(baseRgb, alphaByte),
                     bgEndArgb = argbWithAlpha(if (useLightText) darkEnd else lightEnd, alphaByte),
@@ -128,40 +189,92 @@ object WidgetStyling {
                     titleArgb = if (useLightText) 0xFFF8FBFF.toInt() else 0xFF0E1622.toInt(),
                     subtitleArgb = if (useLightText) 0xFFE1ECF8.toInt() else 0xFF29384A.toInt(),
                     iconArgb = if (useLightText) 0xFFF4F8FF.toInt() else 0xFF152233.toInt(),
-                    playCircleArgb = if (useLightText) 0xF2FFFFFF.toInt() else 0xFF1E5C99.toInt(),
-                    playIconArgb = if (useLightText) blendRgb(baseRgb, 0x0F2640, 0.55f) or (0xFF shl 24) else 0xFFFFFFFF.toInt(),
-                    likedHeartArgb = if (useLightText) 0xFFFF7A98.toInt() else 0xFFE5395B.toInt()
+                    playCircleArgb = playFill,
+                    playIconArgb = playIcon,
+                    likedHeartArgb = if (useLightText) 0xFFFF7A98.toInt() else 0xFFE5395B.toInt(),
+                    progressTintArgb = playFill
                 )
             }
 
             WidgetStyle.SYSTEM_GLASS -> {
                 if (isDarkTheme) {
+                    val startRgb = blendRgb(0x131B29, accentRgb, 0.14f)
+                    val endRgb = blendRgb(0x1D283A, accentRgb, 0.24f)
                     WidgetPalette(
-                        bgStartArgb = argbWithAlpha(0x162235, alphaByte),
-                        bgEndArgb = argbWithAlpha(0x213550, (alphaByte * 0.94f).toInt()),
-                        borderArgb = argbWithAlpha(0xB8DCFF, (borderAlpha * 0.65f).toInt()),
+                        bgStartArgb = argbWithAlpha(startRgb, alphaByte),
+                        bgEndArgb = argbWithAlpha(endRgb, (alphaByte * 0.96f).toInt()),
+                        borderArgb = argbWithAlpha(blendRgb(accentRgb, 0xFFFFFF, 0.55f), (borderAlpha * 0.72f).toInt()),
                         titleArgb = 0xFFF7FAFF.toInt(),
-                        subtitleArgb = 0xFFD4E3F4.toInt(),
-                        iconArgb = 0xFFEAF3FF.toInt(),
-                        playCircleArgb = 0xFF66B9FF.toInt(),
-                        playIconArgb = 0xFF0D2036.toInt(),
-                        likedHeartArgb = 0xFFFF6E8E.toInt()
+                        subtitleArgb = 0xFFD8E3F2.toInt(),
+                        iconArgb = 0xFFEEF4FC.toInt(),
+                        playCircleArgb = darkButtonFill,
+                        playIconArgb = darkButtonIcon,
+                        likedHeartArgb = 0xFFFF6E8E.toInt(),
+                        progressTintArgb = darkButtonFill
                     )
                 } else {
+                    val startRgb = blendRgb(0xF8FBFF, accentRgb, 0.07f)
+                    val endRgb = blendRgb(0xEDF3FA, accentRgb, 0.15f)
                     WidgetPalette(
-                        bgStartArgb = argbWithAlpha(0xF6FBFF, alphaByte),
-                        bgEndArgb = argbWithAlpha(0xE1EFFB, alphaByte),
-                        borderArgb = argbWithAlpha(0xFFFFFF, (borderAlpha * 1.4f).toInt().coerceAtMost(230)),
+                        bgStartArgb = argbWithAlpha(startRgb, alphaByte),
+                        bgEndArgb = argbWithAlpha(endRgb, alphaByte),
+                        borderArgb = argbWithAlpha(blendRgb(0xFFFFFF, accentRgb, 0.28f), (borderAlpha * 1.25f).toInt().coerceAtMost(220)),
                         titleArgb = 0xFF101925.toInt(),
                         subtitleArgb = 0xFF2E3F54.toInt(),
                         iconArgb = 0xFF1B2B3F.toInt(),
-                        playCircleArgb = 0xFF2777C2.toInt(),
-                        playIconArgb = 0xFFFFFFFF.toInt(),
-                        likedHeartArgb = 0xFFE5395B.toInt()
+                        playCircleArgb = lightButtonFill,
+                        playIconArgb = lightButtonIcon,
+                        likedHeartArgb = 0xFFE5395B.toInt(),
+                        progressTintArgb = lightButtonFill
                     )
                 }
             }
         }
+    }
+
+    fun wcagContrastRatio(argbA: Int, argbB: Int): Double {
+        val l1 = linearLuminance(argbA)
+        val l2 = linearLuminance(argbB)
+        val lighter = maxOf(l1, l2)
+        val darker = minOf(l1, l2)
+        return (lighter + 0.05) / (darker + 0.05)
+    }
+
+    fun pickHighContrastIcon(
+        buttonFillArgb: Int,
+        preferredLight: Int = 0xFFFFFFFF.toInt(),
+        preferredDark: Int = 0xFF0E1622.toInt()
+    ): Int {
+        val lightRatio = wcagContrastRatio(preferredLight, buttonFillArgb)
+        val darkRatio = wcagContrastRatio(preferredDark, buttonFillArgb)
+        return when {
+            lightRatio >= darkRatio && lightRatio >= 4.5 -> preferredLight
+            darkRatio >= 4.5 -> preferredDark
+            wcagContrastRatio(0xFFFFFFFF.toInt(), buttonFillArgb) >= wcagContrastRatio(0xFF000000.toInt(), buttonFillArgb) -> 0xFFFFFFFF.toInt()
+            else -> 0xFF000000.toInt()
+        }
+    }
+
+    private fun ensureButtonVisibility(accentArgb: Int, onLightSurface: Boolean): Int {
+        val surface = if (onLightSurface) 0xFFEEF3FA.toInt() else 0xFF1A2434.toInt()
+        if (wcagContrastRatio(accentArgb, surface) >= 2.6) return (0xFF shl 24) or (accentArgb and 0x00FFFFFF)
+        val target = if (onLightSurface) 0x162438 else 0xEEF5FF
+        val rgb = accentArgb and 0x00FFFFFF
+        var blended = rgb
+        for (step in 1..6) {
+            blended = blendRgb(rgb, target, step * 0.12f)
+            val candidate = (0xFF shl 24) or blended
+            if (wcagContrastRatio(candidate, surface) >= 2.6) return candidate
+        }
+        return (0xFF shl 24) or blended
+    }
+
+    private fun linearLuminance(argb: Int): Double {
+        fun lin(ch: Int): Double {
+            val c = (ch and 0xFF) / 255.0
+            return if (c <= 0.04045) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * lin(argb ushr 16) + 0.7152 * lin(argb ushr 8) + 0.0722 * lin(argb)
     }
 
     private fun argbWithAlpha(rgb: Int, alpha: Int): Int =
@@ -224,7 +337,8 @@ class SnowflakeCardWidgetProvider : AppWidgetProvider() {
 
 /**
  * Pure native Android AppWidget updater supporting 4 visual styles, custom opacity,
- * Android 12+ responsive SizeF layouts (2x2 / 4x1 / 4x2 / 4x3+), and bounded rounded artwork.
+ * geometric clipToOutline rounded corners at all resize ratios, Android 12+ SizeF layouts,
+ * and real-time synchronization with the app's true theme accent color.
  */
 object SnowflakeWidgetUpdater {
 
@@ -246,28 +360,44 @@ object SnowflakeWidgetUpdater {
     @Volatile
     private var cachedArtworkBitmap: Bitmap? = null
     @Volatile
-    private var cachedDominantArgb: Int = AppearanceSettings.DEFAULT_DOMINANT_ARGB
+    private var cachedDominantArgb: Int? = null
     @Volatile
-    private var lastStyle: WidgetStyle = WidgetStyle.SYSTEM_GLASS
+    private var lastAppearance: AppearanceSettings = AppearanceSettings()
     @Volatile
-    private var lastOpacity: Float = AppearanceSettings.DEFAULT_WIDGET_OPACITY
+    private var lastUseDynamicColor: Boolean = false
+    @Volatile
+    private var lastThemeSeedArgb: Int = AppThemeSeed.PURPLE.seedColor.toArgb()
 
     fun pushLastSnapshot(context: Context) {
         val ctx = context.applicationContext
         ioScope.launch {
-            val appearance = runCatching { AppearanceRepository.observe(ctx).first() }.getOrNull()
-            if (appearance != null) {
-                lastStyle = appearance.widgetStyle
-                lastOpacity = appearance.widgetOpacity
-            }
+            loadThemePrefs(ctx)
+            renderAll(ctx, lastSnapshot, cachedArtworkBitmap, cachedDominantArgb)
+        }
+    }
+
+    fun pushWithThemeOverride(
+        context: Context,
+        useDynamicColor: Boolean? = null,
+        themeSeedArgb: Int? = null
+    ) {
+        val ctx = context.applicationContext
+        if (useDynamicColor != null) lastUseDynamicColor = useDynamicColor
+        if (themeSeedArgb != null) lastThemeSeedArgb = themeSeedArgb
+        renderAll(ctx, lastSnapshot, cachedArtworkBitmap, cachedDominantArgb)
+        ioScope.launch {
+            loadThemePrefs(ctx)
+            if (useDynamicColor != null) lastUseDynamicColor = useDynamicColor
+            if (themeSeedArgb != null) lastThemeSeedArgb = themeSeedArgb
             renderAll(ctx, lastSnapshot, cachedArtworkBitmap, cachedDominantArgb)
         }
     }
 
     fun refreshStyleAndOpacity(context: Context, style: WidgetStyle, opacity: Float) {
-        lastStyle = style
-        lastOpacity = opacity
-        renderAll(context.applicationContext, lastSnapshot, cachedArtworkBitmap, cachedDominantArgb)
+        val ctx = context.applicationContext
+        lastAppearance = lastAppearance.copy(widgetStyle = style, widgetOpacity = opacity)
+        renderAll(ctx, lastSnapshot, cachedArtworkBitmap, cachedDominantArgb)
+        pushLastSnapshot(ctx)
     }
 
     fun updateAll(
@@ -305,11 +435,7 @@ object SnowflakeWidgetUpdater {
         renderAll(ctx, snap, immediateArt, cachedDominantArgb)
 
         ioScope.launch {
-            val appearance = runCatching { AppearanceRepository.observe(ctx).first() }.getOrNull()
-            if (appearance != null) {
-                lastStyle = appearance.widgetStyle
-                lastOpacity = appearance.widgetOpacity
-            }
+            loadThemePrefs(ctx)
             if (snap.artworkUri != null && snap.artworkUri != cachedArtworkUri) {
                 val targetUri = snap.artworkUri
                 val loaded = loadBoundedRoundedBitmapAndColor(ctx, targetUri, targetPx = 192, cornerPx = 30f)
@@ -323,23 +449,47 @@ object SnowflakeWidgetUpdater {
         }
     }
 
+    private suspend fun loadThemePrefs(ctx: Context) {
+        runCatching {
+            val appearance = AppearanceRepository.observe(ctx).first()
+            val prefs = ctx.dataStore.data.first()
+            lastAppearance = appearance
+            lastUseDynamicColor = prefs[dynamicThemeColorKey] ?: false
+            val seedName = prefs[themeSeedColorKey]
+            val seed = AppThemeSeed.entries.firstOrNull { it.name == seedName } ?: AppThemeSeed.PURPLE
+            lastThemeSeedArgb = seed.seedColor.toArgb()
+        }
+    }
+
     @OptIn(UnstableApi::class)
     private fun renderAll(
         context: Context,
         snap: Snapshot,
         artwork: Bitmap?,
-        dominantArgb: Int
+        artworkDominantArgb: Int?
     ) {
         val manager = AppWidgetManager.getInstance(context)
         val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        val palette = WidgetStyling.resolvePalette(
-            style = lastStyle,
-            opacity = lastOpacity,
-            isDarkTheme = isDark,
-            artworkDominantArgb = dominantArgb
+        val systemDynamicAccentArgb = if (lastUseDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val resId = if (isDark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600
+            runCatching { ContextCompat.getColor(context, resId) }.getOrNull()
+        } else null
+
+        val appAccentArgb = WidgetStyling.resolveAppThemeAccentArgb(
+            appearance = lastAppearance,
+            artworkDominantArgb = artworkDominantArgb,
+            useDynamicThemeColor = lastUseDynamicColor,
+            systemDynamicAccentArgb = systemDynamicAccentArgb,
+            selectedThemeSeedArgb = lastThemeSeedArgb
         )
-        val bgBitmap = createRoundedGradientBg(width = 360, height = 160, corner = 34f, palette = palette)
+        val palette = WidgetStyling.resolvePalette(
+            style = lastAppearance.widgetStyle,
+            opacity = lastAppearance.widgetOpacity,
+            isDarkTheme = isDark,
+            artworkDominantArgb = artworkDominantArgb ?: appAccentArgb,
+            appAccentArgb = appAccentArgb
+        )
 
         val openAppPi = PendingIntent.getActivity(
             context,
@@ -362,6 +512,12 @@ object SnowflakeWidgetUpdater {
             )
         }
 
+        val bgCache = mutableMapOf<WidgetLayoutTier, Bitmap>()
+        fun bgFor(tier: WidgetLayoutTier): Bitmap = bgCache.getOrPut(tier) {
+            val (w, h) = WidgetStyling.backgroundDimensionsFor(tier)
+            createFullBleedGradientBg(w, h, palette)
+        }
+
         fun buildForTier(tier: WidgetLayoutTier, reqBase: Int): RemoteViews {
             val layoutId = when (tier) {
                 WidgetLayoutTier.SQUARE_2X2 -> R.layout.widget_square
@@ -370,7 +526,8 @@ object SnowflakeWidgetUpdater {
                 WidgetLayoutTier.LARGE_4X3 -> R.layout.widget_large
             }
             return RemoteViews(context.packageName, layoutId).apply {
-                setImageViewBitmap(R.id.widget_bg, bgBitmap)
+                setImageViewBitmap(R.id.widget_bg, bgFor(tier))
+                setInt(R.id.widget_border, "setColorFilter", palette.borderArgb)
                 setTextViewText(R.id.widget_title, snap.title)
                 setTextColor(R.id.widget_title, palette.titleArgb)
                 if (tier != WidgetLayoutTier.SQUARE_2X2) {
@@ -406,6 +563,13 @@ object SnowflakeWidgetUpdater {
                 }
                 if (tier == WidgetLayoutTier.LARGE_4X3) {
                     setProgressBar(R.id.widget_progress, 100, snap.progressPercent, false)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        setColorStateList(
+                            R.id.widget_progress,
+                            "setProgressTintList",
+                            ColorStateList.valueOf(palette.progressTintArgb)
+                        )
+                    }
                 }
 
                 setOnClickPendingIntent(R.id.widget_cover, openAppPi)
@@ -442,15 +606,17 @@ object SnowflakeWidgetUpdater {
         updateProvider(SnowflakeCardWidgetProvider::class.java, WidgetLayoutTier.CARD_4X2, reqBase = 300)
     }
 
-    private fun createRoundedGradientBg(
+    /**
+     * Full-bleed gradient bitmap without baked corners: native root clipToOutline
+     * with widget_clip_outline handles geometrically perfect corners at every resize ratio.
+     */
+    private fun createFullBleedGradientBg(
         width: Int,
         height: Int,
-        corner: Float,
         palette: WidgetPalette
     ): Bitmap {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val rect = RectF(1.5f, 1.5f, width - 1.5f, height - 1.5f)
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, width.toFloat(), height.toFloat(),
@@ -459,13 +625,7 @@ object SnowflakeWidgetUpdater {
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawRoundRect(rect, corner, corner, fillPaint)
-        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2.2f
-            color = palette.borderArgb
-        }
-        canvas.drawRoundRect(rect, corner, corner, strokePaint)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fillPaint)
         return bmp
     }
 

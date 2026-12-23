@@ -1,12 +1,19 @@
 package com.rcmiku.music.appearance
 
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarColors
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.text.style.TextOverflow
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 
 enum class WallpaperZone {
@@ -181,4 +188,49 @@ fun rememberAdaptiveGlassContentColors(
         val blendedLum = AdaptiveWallpaperContrast.blendedGlassLuminance(effLum, rawAlpha, isDark)
         AdaptiveWallpaperContrast.resolveGlassContentColors(blendedLum)
     }
+}
+
+/**
+ * Shared TopAppBar color palette adapting cleanly to the TOP zone of any custom wallpaper.
+ * Keeps containers transparent while guaranteeing crisp icon and title contrast.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun rememberAdaptiveTopAppBarColors(
+    scrolledContainerColor: Color = Color.Transparent,
+    containerColor: Color = Color.Transparent,
+    contentColorOverride: Color? = null
+): TopAppBarColors {
+    val bare = rememberAdaptiveBareTextStyle(WallpaperZone.TOP)
+    val contentColor = contentColorOverride ?: bare?.color ?: MaterialTheme.colorScheme.onSurface
+    return TopAppBarDefaults.topAppBarColors(
+        containerColor = containerColor,
+        scrolledContainerColor = scrolledContainerColor,
+        titleContentColor = contentColor,
+        navigationIconContentColor = contentColor,
+        actionIconContentColor = contentColor
+    )
+}
+
+/**
+ * TopAppBar title text that inherits TOP-zone adaptive color and subtle halo shadow
+ * when a complex custom wallpaper is active.
+ */
+@Composable
+fun AdaptiveTopAppBarTitle(
+    text: String,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 1,
+    overflow: TextOverflow = TextOverflow.Ellipsis
+) {
+    val bare = rememberAdaptiveBareTextStyle(WallpaperZone.TOP)
+    val baseStyle = LocalTextStyle.current
+    Text(
+        text = text,
+        modifier = modifier,
+        maxLines = maxLines,
+        overflow = overflow,
+        color = bare?.color ?: Color.Unspecified,
+        style = if (bare != null) baseStyle.copy(shadow = bare.shadow) else baseStyle
+    )
 }

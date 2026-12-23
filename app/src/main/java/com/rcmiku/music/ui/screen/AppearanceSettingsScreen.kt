@@ -70,7 +70,9 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
+import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
 import com.rcmiku.music.appearance.AppIconStyle
+import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 import com.rcmiku.music.appearance.AppIconSwitcher
 import com.rcmiku.music.appearance.AppearanceRepository
 import com.rcmiku.music.appearance.AppearanceSettings
@@ -185,11 +187,8 @@ fun AppearanceSettingsScreen(
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                ),
-                title = { Text(stringResource(R.string.appearance_studio)) },
+                colors = rememberAdaptiveTopAppBarColors(),
+                title = { AdaptiveTopAppBarTitle(stringResource(R.string.appearance_studio)) },
                 navigationIcon = {
                     IconButton(onClick = { navController.navigateUp() }) {
                         Icon(
@@ -209,6 +208,7 @@ fun AppearanceSettingsScreen(
                                     glassBlurDp = AppearanceSettings.DEFAULT_GLASS_BLUR_DP
                                 )
                             }
+                            SnowflakeWidgetUpdater.pushLastSnapshot(context)
                             Toast.makeText(context, "已恢复推荐视觉参数", Toast.LENGTH_SHORT).show()
                         }
                     }) {
@@ -462,6 +462,7 @@ fun AppearanceSettingsScreen(
                                             AppearanceRepository.update(context) {
                                                 it.copy(backdropMode = mode)
                                             }
+                                            SnowflakeWidgetUpdater.pushLastSnapshot(context)
                                         }
                                     },
                                     shape = SegmentedButtonDefaults.itemShape(index, modes.size),
@@ -496,6 +497,7 @@ fun AppearanceSettingsScreen(
                                     onClick = {
                                         scope.launch {
                                             WallpaperRepository.clearCustomWallpaper(context)
+                                        SnowflakeWidgetUpdater.pushLastSnapshot(context)
                                             Toast.makeText(context, "已清除自定义图片", Toast.LENGTH_SHORT).show()
                                         }
                                     }
@@ -706,6 +708,7 @@ fun AppearanceSettingsScreen(
                                         AppearanceRepository.update(context) {
                                             it.copy(followArtworkColor = checked)
                                         }
+                                        SnowflakeWidgetUpdater.pushLastSnapshot(context)
                                     }
                                 }
                             )

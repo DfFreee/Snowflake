@@ -1,5 +1,8 @@
 package com.rcmiku.music.ui.screen
 
+import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
+import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
+
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -50,16 +53,9 @@ fun AlbumSublistScreen(
         contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                ),
+                colors = rememberAdaptiveTopAppBarColors(),
                 title = {
-                    Text(
-                        text = stringResource(R.string.my_album),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    AdaptiveTopAppBarTitle(stringResource(R.string.my_album))
                 },
                 navigationIcon = {
                     IconButton(onClick = {

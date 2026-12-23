@@ -72,5 +72,11 @@ class AppIconSwitcherTest {
         )
         assertFalse(AppIconStyle.COLLAR_CATGIRL.defaultEnabled)
         assertFalse(AppIconStyle.MINIMAL_SNOWFLAKE.defaultEnabled)
+        assertEquals("白描猫娘", AppIconStyle.DOODLE_CATGIRL.label)
+        assertEquals("手绘线稿", AppIconStyle.DOODLE_CATGIRL.subtitle)
+        assertEquals("水彩猫娘", AppIconStyle.COLLAR_CATGIRL.label)
+        assertEquals("柔和插画", AppIconStyle.COLLAR_CATGIRL.subtitle)
+        assertEquals("极简雪花", AppIconStyle.MINIMAL_SNOWFLAKE.label)
+        assertEquals("蓝底雪花", AppIconStyle.MINIMAL_SNOWFLAKE.subtitle)
     }
 }

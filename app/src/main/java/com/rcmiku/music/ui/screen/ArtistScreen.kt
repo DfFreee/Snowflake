@@ -77,6 +77,8 @@ import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
+import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
+import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 import com.rcmiku.music.extensions.insertSongsNext
 import com.rcmiku.music.extensions.playMediaAtId
 import com.rcmiku.music.extensions.setPlaylist
@@ -156,10 +158,7 @@ fun ArtistScreen(
                         )
                     } else {
                         TopAppBar(
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = Color.Transparent,
-                                scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                            ),
+                            colors = rememberAdaptiveTopAppBarColors(),
                             title = {
                                 AnimatedContent(
                                     targetState = if (showTopTitle) artistName else "",
@@ -169,12 +168,7 @@ fun ArtistScreen(
                                     },
                                     label = "artistTitle"
                                 ) { title ->
-                                    Text(
-                                        text = title,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    AdaptiveTopAppBarTitle(title)
                                 }
                             },
                             navigationIcon = {

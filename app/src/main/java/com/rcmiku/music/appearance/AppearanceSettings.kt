@@ -30,10 +30,10 @@ enum class GlassRenderMode(val label: String) {
 }
 
 enum class WidgetStyle(val label: String) {
-    SYSTEM_GLASS("跟随系统毛玻璃"),
-    TRANSPARENT_LIGHT("透明浅色字"),
-    TRANSPARENT_DARK("透明深色字"),
-    ARTWORK_GRADIENT("封面柔和渐变")
+    SYSTEM_GLASS("跟随应用主题"),
+    TRANSPARENT_LIGHT("浅色透明"),
+    TRANSPARENT_DARK("深色透明"),
+    ARTWORK_GRADIENT("封面渐变")
 }
 
 data class AppearanceSettings(

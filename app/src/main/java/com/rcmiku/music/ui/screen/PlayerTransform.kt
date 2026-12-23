@@ -1,26 +1,31 @@
 package com.rcmiku.music.ui.screen
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaMetadata
 import androidx.navigation.NavHostController
 import com.rcmiku.music.constants.DURATION
 import com.rcmiku.music.constants.DURATION_ENTER
-import com.rcmiku.music.constants.DURATION_EXIT
 import com.rcmiku.music.constants.DURATION_EXIT_SHORT
 import com.rcmiku.music.constants.EmphasizedAccelerateEasing
 import com.rcmiku.music.constants.EmphasizedDecelerateEasing
@@ -57,7 +62,6 @@ const val PLAY_QUEUE = 1
 const val MINI_PLAYER = 2
 const val LYRIC_VIEW = 3
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun PlayerTransform(
     onClick: () -> Unit = {},
@@ -67,142 +71,105 @@ fun PlayerTransform(
     durationProvider: () -> Long,
     onPositionUpdate: (Long) -> Unit,
     navController: NavHostController,
+    miniPlayerBottomPadding: Dp = 0.dp,
 ) {
-    var show by remember {
-        mutableIntStateOf(MINI_PLAYER)
-    }
+    var show by remember { mutableIntStateOf(MINI_PLAYER) }
+    var lastOverlayMode by remember { mutableIntStateOf(FULL_PLAYER) }
 
-    // Transparent root removes the opaque horizontal band behind MiniPlayer and gesture bar.
-    SharedTransitionLayout {
-        AnimatedContent(targetState = show, transitionSpec = {
-            fadeIn(
-                tweenEnter(delayMillis = 0)
-            ) togetherWith fadeOut(
-                tweenExit(durationMillis = DURATION_EXIT_SHORT)
+    // Stable full-screen Box: MiniPlayer stays anchored at its exact bottom resting position
+    // and fades in/out in place without any sharedBounds container pull or vertical bounce.
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = show == MINI_PLAYER,
+            enter = fadeIn(tween(durationMillis = 170)) +
+                slideInVertically(
+                    animationSpec = tween(durationMillis = 190, easing = EmphasizedDecelerateEasing)
+                ) { it / 3 },
+            exit = fadeOut(tween(durationMillis = 110)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = miniPlayerBottomPadding)
+        ) {
+            MiniPlayer(
+                mediaMetadata = mediaMetadata,
+                progressProvider = {
+                    val dur = durationProvider()
+                    if (dur > 0L) (positionProvider().toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+                },
+                onClick = {
+                    lastOverlayMode = FULL_PLAYER
+                    show = FULL_PLAYER
+                    onClick()
+                },
+                onQueueClick = {
+                    lastOverlayMode = PLAY_QUEUE
+                    show = PLAY_QUEUE
+                    onClick()
+                },
             )
-        }, label = "playerTransform") {
-            when (it) {
-                FULL_PLAYER -> {
-                    Player(
-                        navController = navController,
-                        mediaMetadata = mediaMetadata,
-                        duration = durationProvider(),
-                        position = positionProvider(),
-                        imageModifier = Modifier.sharedElement(
-                            state = rememberSharedContentState(
-                                key = mediaMetadata.artist.toString()
-                            ),
-                            animatedVisibilityScope = this,
-                            placeHolderSize = SharedTransitionScope.PlaceHolderSize.animatedSize,
-                            boundsTransform = AlbumArtBoundsTransform,
-                        ),
-                        modifier = Modifier.sharedBounds(
-                            sharedContentState = rememberSharedContentState(
-                                key = "container"
-                            ),
-                            animatedVisibilityScope = this,
-                            placeHolderSize = SharedTransitionScope.PlaceHolderSize.animatedSize,
-                            boundsTransform = AlbumArtBoundsTransform,
-                            enter = fadeIn(tweenEnter(delayMillis = 0)),
-                            exit = fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
-                        ),
-                        onBackPressed = {
-                            show = MINI_PLAYER
-                            onBackPressed()
-                        },
-                        onClick = { show = LYRIC_VIEW },
-                        onContainerClick = { show = PLAY_QUEUE },
-                        onPositionUpdate = { pos -> onPositionUpdate(pos) }
-                    )
-                }
+        }
 
-                PLAY_QUEUE -> {
-                    PlayerQueue(
-                        mediaMetadata = mediaMetadata,
-                        imageModifier = Modifier.sharedElement(
-                            state = rememberSharedContentState(
-                                key = mediaMetadata.artist.toString()
-                            ),
-                            animatedVisibilityScope = this,
-                            placeHolderSize = SharedTransitionScope.PlaceHolderSize.animatedSize,
-                            boundsTransform = AlbumArtBoundsTransform,
-                        ),
-                        modifier = Modifier.sharedBounds(
-                            sharedContentState = rememberSharedContentState(
-                                key = "container"
-                            ),
-                            animatedVisibilityScope = this,
-                            placeHolderSize = SharedTransitionScope.PlaceHolderSize.animatedSize,
-                            boundsTransform = AlbumArtBoundsTransform,
-                            enter = fadeIn(tweenEnter(delayMillis = 0)),
-                            exit = fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
-                        ),
-                        onBackPressed = { show = FULL_PLAYER },
-                    )
-                }
-
-                LYRIC_VIEW -> {
-                    Lyric(
-                        position = positionProvider(),
-                        mediaMetadata = mediaMetadata,
-                        imageModifier = Modifier.sharedElement(
-                            state = rememberSharedContentState(
-                                key = mediaMetadata.artist.toString()
-                            ),
-                            animatedVisibilityScope = this,
-                            placeHolderSize = SharedTransitionScope.PlaceHolderSize.animatedSize,
-                            boundsTransform = AlbumArtBoundsTransform,
-                        ),
-                        modifier = Modifier.sharedBounds(
-                            sharedContentState = rememberSharedContentState(
-                                key = "container"
-                            ),
-                            animatedVisibilityScope = this,
-                            placeHolderSize = SharedTransitionScope.PlaceHolderSize.animatedSize,
-                            boundsTransform = AlbumArtBoundsTransform,
-                            enter = fadeIn(tweenEnter(delayMillis = 0)),
-                            exit = fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
-                        ),
-                        onBackPressed = { show = FULL_PLAYER },
-                    )
-                }
-
-                else -> {
-                    MiniPlayer(
-                        mediaMetadata = mediaMetadata,
-                        progressProvider = {
-                            val dur = durationProvider()
-                            if (dur > 0L) (positionProvider().toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
-                        },
-                        onClick = {
-                            show = FULL_PLAYER
-                            onClick()
-                        },
-                        onQueueClick = {
-                            show = PLAY_QUEUE
-                            onClick()
-                        },
-                        imageModifier = Modifier.sharedElement(
-                            state = rememberSharedContentState(
-                                key = mediaMetadata.artist.toString()
-                            ),
-                            animatedVisibilityScope = this,
-                            placeHolderSize = { contentSize: IntSize, animatedSize: IntSize ->
-                                IntSize(contentSize.width, animatedSize.height)
+        AnimatedVisibility(
+            visible = show != MINI_PLAYER,
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 240, easing = EmphasizedDecelerateEasing)
+            ) { it / 3 } + fadeIn(tween(durationMillis = 180)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 200, easing = EmphasizedAccelerateEasing)
+            ) { it / 3 } + fadeOut(tween(durationMillis = 160)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            AnimatedContent(
+                targetState = lastOverlayMode,
+                transitionSpec = {
+                    fadeIn(tweenEnter(delayMillis = 0)) togetherWith
+                        fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
+                },
+                label = "playerOverlayContent"
+            ) { mode ->
+                when (mode) {
+                    PLAY_QUEUE -> {
+                        PlayerQueue(
+                            mediaMetadata = mediaMetadata,
+                            onBackPressed = {
+                                lastOverlayMode = FULL_PLAYER
+                                show = FULL_PLAYER
                             },
-                            boundsTransform = AlbumArtBoundsTransform,
-                        ),
-                        modifier = Modifier.sharedBounds(
-                            sharedContentState = rememberSharedContentState(
-                                key = "container"
-                            ),
-                            animatedVisibilityScope = this,
-                            placeHolderSize = SharedTransitionScope.PlaceHolderSize.contentSize,
-                            boundsTransform = AlbumArtBoundsTransform,
-                            enter = fadeIn(tweenEnter(delayMillis = 0)),
-                            exit = fadeOut(tweenExit(durationMillis = DURATION_EXIT_SHORT))
-                        ),
-                    )
+                        )
+                    }
+
+                    LYRIC_VIEW -> {
+                        Lyric(
+                            position = positionProvider(),
+                            mediaMetadata = mediaMetadata,
+                            onBackPressed = {
+                                lastOverlayMode = FULL_PLAYER
+                                show = FULL_PLAYER
+                            },
+                        )
+                    }
+
+                    else -> {
+                        Player(
+                            navController = navController,
+                            mediaMetadata = mediaMetadata,
+                            duration = durationProvider(),
+                            position = positionProvider(),
+                            onBackPressed = {
+                                show = MINI_PLAYER
+                                onBackPressed()
+                            },
+                            onClick = {
+                                lastOverlayMode = LYRIC_VIEW
+                                show = LYRIC_VIEW
+                            },
+                            onContainerClick = {
+                                lastOverlayMode = PLAY_QUEUE
+                                show = PLAY_QUEUE
+                            },
+                            onPositionUpdate = { pos -> onPositionUpdate(pos) }
+                        )
+                    }
                 }
             }
         }

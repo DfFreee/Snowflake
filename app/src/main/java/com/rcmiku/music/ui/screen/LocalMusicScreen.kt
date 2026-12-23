@@ -82,6 +82,8 @@ import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
+import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
+import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.extensions.addLocalToPlaylist
 import com.rcmiku.music.extensions.insertLocalToPlaylist
@@ -199,15 +201,12 @@ fun LocalMusicScreen(
                     )
                 } else {
                     TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = Color.Transparent,
-                            scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                        ),
+                        colors = rememberAdaptiveTopAppBarColors(),
                         title = {
                             if (selectedGroupKey != null && selectedTab != 0) {
-                                Text(selectedGroupKey!!, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                AdaptiveTopAppBarTitle(selectedGroupKey!!)
                             } else {
-                                Text(stringResource(R.string.local_music))
+                                AdaptiveTopAppBarTitle(stringResource(R.string.local_music))
                             }
                         },
                         navigationIcon = {

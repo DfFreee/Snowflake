@@ -1,5 +1,8 @@
 package com.rcmiku.music.ui.screen
 
+import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
+import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipboardManager
@@ -173,11 +176,8 @@ fun LoginScreen(
         contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                ),
-                title = { Text(stringResource(R.string.login)) },
+                colors = rememberAdaptiveTopAppBarColors(),
+                title = { AdaptiveTopAppBarTitle(stringResource(R.string.login)) },
                 navigationIcon = {
                     IconButton(
                         onClick = {

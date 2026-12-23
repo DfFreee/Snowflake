@@ -346,6 +346,18 @@ fun MainScreen() {
         null
     }
 
+    // Keep home-screen widgets synchronized whenever theme mode, wallpaper, or accent changes.
+    LaunchedEffect(
+        appearance.backdropMode,
+        appearance.hasCustomWallpaper,
+        appearance.wallpaperDominantArgb,
+        appearance.followArtworkColor,
+        appearance.widgetStyle,
+        appearance.widgetOpacity
+    ) {
+        com.rcmiku.music.widget.SnowflakeWidgetUpdater.pushLastSnapshot(context)
+    }
+
     val isDarkTheme = androidx.compose.foundation.isSystemInDarkTheme()
     val resolvedScrimAlpha = remember(appearance.manualScrimAlpha, appearance.wallpaperLuminance, isDarkTheme) {
         WallpaperReadability.resolveScrimAlpha(appearance, isDarkTheme)
@@ -477,6 +489,7 @@ fun MainScreen() {
                     },
                     content = { padding ->
                         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        val stableMiniPlayerBottom = navBarBottom + if (showNavigationBar) 80.dp else 8.dp
                         val bottomPadding = when {
                             showPlayer || isOnCropScreen -> 0.dp
                             showNavigationBar -> padding.calculateBottomPadding()
@@ -491,43 +504,38 @@ fun MainScreen() {
                                     .zIndex(1f)
                                     .fillMaxSize()
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .defaultMinSize(minHeight = MiniPlayerHeight)
-                                        .windowInsetsPadding(WindowInsets(bottom = bottomPadding)),
-                                ) {
-                                    playerState?.mediaMetadata?.let { meta ->
-                                        val metaDuration = meta.extras?.getLong(
-                                            com.rcmiku.music.constants.MediaSessionConstants.EXTRA_DURATION_MS
-                                        ) ?: 0L
-                                        PlayerTransform(
-                                            mediaMetadata = meta,
-                                            positionProvider = {
-                                                PlaybackSessionStore.resolveDisplayPlaybackProgress(
-                                                    currentMediaId = currentMediaId,
-                                                    currentPositionMs = positionState.longValue,
-                                                    playerDurationMs = durationState.longValue,
-                                                    metadataDurationMs = metaDuration,
-                                                    restoredProgress = restoredProgress
-                                                ).first
-                                            },
-                                            durationProvider = {
-                                                PlaybackSessionStore.resolveDisplayPlaybackProgress(
-                                                    currentMediaId = currentMediaId,
-                                                    currentPositionMs = positionState.longValue,
-                                                    playerDurationMs = durationState.longValue,
-                                                    metadataDurationMs = metaDuration,
-                                                    restoredProgress = restoredProgress
-                                                ).second
-                                            },
-                                            onBackPressed = { showPlayer = false },
-                                            onClick = { showPlayer = true },
-                                            onPositionUpdate = { updatePosition ->
-                                                positionState.longValue = updatePosition
-                                            },
-                                            navController = navController
-                                        )
-                                    }
+                                playerState?.mediaMetadata?.let { meta ->
+                                    val metaDuration = meta.extras?.getLong(
+                                        com.rcmiku.music.constants.MediaSessionConstants.EXTRA_DURATION_MS
+                                    ) ?: 0L
+                                    PlayerTransform(
+                                        mediaMetadata = meta,
+                                        positionProvider = {
+                                            PlaybackSessionStore.resolveDisplayPlaybackProgress(
+                                                currentMediaId = currentMediaId,
+                                                currentPositionMs = positionState.longValue,
+                                                playerDurationMs = durationState.longValue,
+                                                metadataDurationMs = metaDuration,
+                                                restoredProgress = restoredProgress
+                                            ).first
+                                        },
+                                        durationProvider = {
+                                            PlaybackSessionStore.resolveDisplayPlaybackProgress(
+                                                currentMediaId = currentMediaId,
+                                                currentPositionMs = positionState.longValue,
+                                                playerDurationMs = durationState.longValue,
+                                                metadataDurationMs = metaDuration,
+                                                restoredProgress = restoredProgress
+                                            ).second
+                                        },
+                                        onBackPressed = { showPlayer = false },
+                                        onClick = { showPlayer = true },
+                                        onPositionUpdate = { updatePosition ->
+                                            positionState.longValue = updatePosition
+                                        },
+                                        navController = navController,
+                                        miniPlayerBottomPadding = stableMiniPlayerBottom
+                                    )
                                 }
                             }
                         }

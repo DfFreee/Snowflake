@@ -65,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -78,8 +79,10 @@ import androidx.navigation.NavHostController
 import com.rcmiku.music.R
 import com.rcmiku.music.appearance.AppearanceRepository
 import com.rcmiku.music.appearance.AppearanceSettings
+import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
 import com.rcmiku.music.appearance.WallpaperZone
 import com.rcmiku.music.appearance.rememberAdaptiveBareTextStyle
+import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 import com.rcmiku.music.appearance.rememberAdaptiveGlassContentColors
 import com.rcmiku.music.constants.SettingItemCorner
 import com.rcmiku.music.constants.SettingItemHeight
@@ -527,11 +530,8 @@ fun SettingsScreen(navController: NavHostController) {
         contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                ),
-                title = { Text(stringResource(R.string.settings)) },
+                colors = rememberAdaptiveTopAppBarColors(),
+                title = { AdaptiveTopAppBarTitle(stringResource(R.string.settings)) },
                 navigationIcon = {
                     IconButton(onClick = { navController.navigateUp() }) {
                         Icon(
@@ -815,7 +815,7 @@ fun SettingsScreen(navController: NavHostController) {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Snowflake v1.4.1（点此查看开源声明）",
+                        text = "Snowflake v1.4.2（点此查看开源声明）",
                         style = MaterialTheme.typography.labelSmall.let { base ->
                             if (bareStyle != null) base.copy(shadow = bareStyle.shadow) else base
                         },
@@ -841,7 +841,7 @@ fun SettingsScreen(navController: NavHostController) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Snowflake v1.4.1 遵循 GNU General Public License v3.0 (GPLv3)。",
+                        text = "Snowflake v1.4.2 遵循 GNU General Public License v3.0 (GPLv3)。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
@@ -881,8 +881,20 @@ fun SettingsScreen(navController: NavHostController) {
             dynamicColorAvailable = dynamicColorAvailable,
             dynamicColorEnabled = useDynamicThemeColor,
             onDismiss = { showThemeSeedDialog = false },
-            onDynamicColorChange = { useDynamicThemeColor = it },
-            onSeedSelected = { themeSeed = it }
+            onDynamicColorChange = {
+                useDynamicThemeColor = it
+                com.rcmiku.music.widget.SnowflakeWidgetUpdater.pushWithThemeOverride(
+                    context = context,
+                    useDynamicColor = it
+                )
+            },
+            onSeedSelected = {
+                themeSeed = it
+                com.rcmiku.music.widget.SnowflakeWidgetUpdater.pushWithThemeOverride(
+                    context = context,
+                    themeSeedArgb = it.seedColor.toArgb()
+                )
+            }
         )
     }
 

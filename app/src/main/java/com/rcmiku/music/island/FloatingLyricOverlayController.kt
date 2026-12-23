@@ -17,11 +17,13 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.datastore.preferences.core.edit
 import com.rcmiku.music.MainActivity
+import com.rcmiku.music.R
 import com.rcmiku.music.constants.floatingLyricAlphaKey
 import com.rcmiku.music.constants.floatingLyricBgAlphaKey
 import com.rcmiku.music.constants.floatingLyricEnabledKey
@@ -77,8 +79,7 @@ object FloatingLyricOverlayController {
     private var primaryTextView: TextView? = null
     private var translationTextView: TextView? = null
     private var miniControlsRow: LinearLayout? = null
-    private var lockChipView: TextView? = null
-    private var bgChipView: TextView? = null
+    private var bgButtonView: ImageView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var hideRunnable: Runnable? = null
     private var hideControlsRunnable: Runnable? = null
@@ -253,24 +254,27 @@ object FloatingLyricOverlayController {
             setPadding(0, dpToPx(ctx, 2f), 0, 0)
         }
 
-        fun makeChip(label: String, onClick: () -> Unit): TextView = TextView(ctx).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        fun makeIconBtn(
+            iconRes: Int,
+            description: String,
+            onClick: () -> Unit
+        ): ImageView = ImageView(ctx).apply {
+            setImageResource(iconRes)
+            contentDescription = description
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            val btnSize = dpToPx(ctx, 34f)
+            val iconPad = dpToPx(ctx, 8f)
+            setPadding(iconPad, iconPad, iconPad, iconPad)
+            setColorFilter(Color.WHITE)
             background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dpToPx(ctx, 12f).toFloat()
-                setColor(Color.argb(145, 72, 146, 224))
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(66, 255, 255, 255))
+                setStroke(dpToPx(ctx, 1f).coerceAtLeast(1), Color.argb(96, 255, 255, 255))
             }
-            val ch = dpToPx(ctx, 10f)
-            val cv = dpToPx(ctx, 4f)
-            setPadding(ch, cv, ch, cv)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginStart = dpToPx(ctx, 4f)
-                marginEnd = dpToPx(ctx, 4f)
+            layoutParams = LinearLayout.LayoutParams(btnSize, btnSize).apply {
+                val gap = dpToPx(ctx, 5f)
+                marginStart = gap
+                marginEnd = gap
             }
             setOnClickListener { onClick() }
         }
@@ -282,19 +286,21 @@ object FloatingLyricOverlayController {
             setPadding(0, dpToPx(ctx, 8f), 0, 0)
         }
 
-        val lockChip = makeChip("锁定穿透") {
+        val lockBtn = makeIconBtn(R.drawable.ic_lyric_lock, "锁定穿透") {
             scope.launch { ctx.dataStore.edit { it[floatingLyricLockedKey] = true } }
+            Toast.makeText(ctx, "已锁定穿透，可在灵动岛或播放页解锁", Toast.LENGTH_SHORT).show()
             controlsRow.visibility = View.GONE
             renderContainerBackground(ctx)
         }
-        val bgChip = makeChip("底色") {
+        val bgBtn = makeIconBtn(R.drawable.ic_lyric_bg_toggle, "切换底色") {
             scope.launch {
                 val nextBg = if (config.bgAlpha <= 0.05f) 0.45f else 0.0f
                 ctx.dataStore.edit { it[floatingLyricBgAlphaKey] = nextBg }
             }
+            Toast.makeText(ctx, "已切换悬浮词背景", Toast.LENGTH_SHORT).show()
             scheduleHideControls(ctx)
         }
-        val openChip = makeChip("打开") {
+        val openBtn = makeIconBtn(R.drawable.ic_lyric_open, "回到播放器") {
             runCatching {
                 val intent = Intent(ctx, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -304,15 +310,15 @@ object FloatingLyricOverlayController {
             controlsRow.visibility = View.GONE
             renderContainerBackground(ctx)
         }
-        val closeChip = makeChip("关闭") {
+        val closeBtn = makeIconBtn(R.drawable.ic_lyric_close, "关闭悬浮歌词") {
             scope.launch { ctx.dataStore.edit { it[floatingLyricEnabledKey] = false } }
             controlsRow.visibility = View.GONE
         }
 
-        controlsRow.addView(lockChip)
-        controlsRow.addView(bgChip)
-        controlsRow.addView(openChip)
-        controlsRow.addView(closeChip)
+        controlsRow.addView(lockBtn)
+        controlsRow.addView(bgBtn)
+        controlsRow.addView(openBtn)
+        controlsRow.addView(closeBtn)
 
         container.addView(primaryTv)
         container.addView(translationTv)
@@ -389,8 +395,7 @@ object FloatingLyricOverlayController {
         primaryTextView = primaryTv
         translationTextView = translationTv
         miniControlsRow = controlsRow
-        lockChipView = lockChip
-        bgChipView = bgChip
+        bgButtonView = bgBtn
         layoutParams = params
     }
 
@@ -426,8 +431,17 @@ object FloatingLyricOverlayController {
             else -> config.bgAlpha
         }.coerceIn(0f, 0.85f)
 
-        bgChipView?.text = if (config.bgAlpha <= 0.05f) "加底色" else "去底色"
-        lockChipView?.text = "锁定穿透"
+        val bgActive = config.bgAlpha > 0.05f
+        bgButtonView?.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            if (bgActive) {
+                setColor(Color.argb(215, 72, 146, 224))
+                setStroke(dpToPx(ctx, 1f).coerceAtLeast(1), Color.argb(180, 220, 240, 255))
+            } else {
+                setColor(Color.argb(66, 255, 255, 255))
+                setStroke(dpToPx(ctx, 1f).coerceAtLeast(1), Color.argb(96, 255, 255, 255))
+            }
+        }
 
         if (effectiveBgAlpha <= 0.01f) {
             container.background = null
