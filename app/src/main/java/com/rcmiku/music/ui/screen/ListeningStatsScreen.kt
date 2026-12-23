@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,7 +37,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -70,6 +70,7 @@ import com.rcmiku.music.extensions.toMediaItem
 import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.playback.IntelligenceModeState
+import com.rcmiku.music.ui.glass.LocalEffectiveDarkTheme
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.navigation.LocalBottomContentPadding
 import com.rcmiku.ncmapi.model.Artist
@@ -291,6 +292,15 @@ fun ListeningStatsScreen(
 
             // Source distribution bar
             item(key = "source_distribution") {
+                val isDark = LocalEffectiveDarkTheme.current
+                val ncmColor = if (isDark) Color(0xFFFF6B6B) else Color(0xFFE53935)
+                val biliColor = if (isDark) Color(0xFF4FC3F7) else Color(0xFF0288D1)
+                val localColor = if (isDark) Color(0xFF4ADE80) else Color(0xFF2E7D32)
+                val (ncmPct, biliPct, localPct) = remember(ncmSec, biliSec, localSec) {
+                    computeSourcePercentages(ncmSec, biliSec, localSec)
+                }
+                val hasAnySourceData = ncmSec > 0L || biliSec > 0L || localSec > 0L
+
                 SnowflakeGlassSurface(
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -299,55 +309,64 @@ fun ListeningStatsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
                             text = "音源分布",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
-                        val ncmColor = MaterialTheme.colorScheme.primary
-                        val biliColor = MaterialTheme.colorScheme.tertiary
-                        val localColor = MaterialTheme.colorScheme.secondary
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f))
-                        ) {
-                            if (ncmSec > 0L) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(ncmSec.toFloat() / sourceTotal.toFloat())
-                                        .fillMaxSize()
-                                        .background(ncmColor)
-                                )
+                        if (hasAnySourceData) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                if (ncmSec > 0L) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(ncmSec.toFloat() / sourceTotal.toFloat())
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(ncmColor)
+                                    )
+                                }
+                                if (biliSec > 0L) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(biliSec.toFloat() / sourceTotal.toFloat())
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(biliColor)
+                                    )
+                                }
+                                if (localSec > 0L) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(localSec.toFloat() / sourceTotal.toFloat())
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(localColor)
+                                    )
+                                }
                             }
-                            if (biliSec > 0L) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(biliSec.toFloat() / sourceTotal.toFloat())
-                                        .fillMaxSize()
-                                        .background(biliColor)
-                                )
-                            }
-                            if (localSec > 0L) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(localSec.toFloat() / sourceTotal.toFloat())
-                                        .fillMaxSize()
-                                        .background(localColor)
-                                )
-                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(12.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f))
+                            )
                         }
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            SourceLegendItem("网易云", ncmSec, sourceTotal, ncmColor)
-                            SourceLegendItem("B站", biliSec, sourceTotal, biliColor)
-                            SourceLegendItem("本地", localSec, sourceTotal, localColor)
+                            SourceLegendRow("网易云", ncmSec, ncmPct, ncmColor)
+                            SourceLegendRow("B站", biliSec, biliPct, biliColor)
+                            SourceLegendRow("本地", localSec, localPct, localColor)
                         }
                     }
                 }
@@ -474,29 +493,94 @@ private fun StatTileCard(
     }
 }
 
+/**
+ * Computes integer percentages for Netease / Bilibili / Local listening seconds
+ * using the Largest Remainder Method so non-empty inputs always sum to exactly 100.
+ */
+fun computeSourcePercentages(
+    ncmSec: Long,
+    biliSec: Long,
+    localSec: Long
+): Triple<Int, Int, Int> {
+    val values = longArrayOf(
+        ncmSec.coerceAtLeast(0L),
+        biliSec.coerceAtLeast(0L),
+        localSec.coerceAtLeast(0L)
+    )
+    val total = values.sum()
+    if (total <= 0L) return Triple(0, 0, 0)
+
+    val floors = IntArray(3)
+    val remainders = LongArray(3)
+    var floorSum = 0
+    for (i in 0..2) {
+        val scaled = values[i] * 100L
+        val floorVal = (scaled / total).toInt()
+        floors[i] = floorVal
+        floorSum += floorVal
+        remainders[i] = scaled % total
+    }
+    var remaining = 100 - floorSum
+    val order = listOf(0, 1, 2).sortedWith(
+        compareByDescending<Int> { remainders[it] }
+            .thenByDescending { values[it] }
+    )
+    for (idx in order) {
+        if (remaining <= 0) break
+        floors[idx] += 1
+        remaining--
+    }
+    return Triple(floors[0], floors[1], floors[2])
+}
+
 @Composable
-private fun SourceLegendItem(
+private fun SourceLegendRow(
     label: String,
     seconds: Long,
-    total: Long,
+    percent: Int,
     color: Color
 ) {
-    val pct = if (seconds <= 0L) 0 else ((seconds * 100L) / total).toInt()
     Row(
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(color)
-        )
-        Text(
-            text = "$label $pct% (${LocalListeningStatsStore.formatDurationZh(seconds)})",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(color)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "${LocalListeningStatsStore.formatDurationZh(seconds)} ·",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Text(
+                text = "$percent%",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+        }
     }
 }
 
