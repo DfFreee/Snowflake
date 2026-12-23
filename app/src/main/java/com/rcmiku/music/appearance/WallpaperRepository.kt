@@ -116,6 +116,9 @@ object WallpaperRepository {
                     customWallpaperBlurVersion = stamp,
                     customGlassBlurVersion = stamp,
                     wallpaperLuminance = analysis.luminance,
+                    wallpaperTopLuminance = analysis.topLuminance,
+                    wallpaperMidLuminance = analysis.midLuminance,
+                    wallpaperBottomLuminance = analysis.bottomLuminance,
                     wallpaperDominantArgb = analysis.dominantArgb,
                     wallpaperScale = 1.0f,
                     wallpaperOffsetX = 0f,
@@ -252,13 +255,33 @@ object WallpaperRepository {
         outBitmap.recycle()
     }
 
+    suspend fun backfillZoneLuminancesIfNeeded(context: Context) = withContext(Dispatchers.IO) {
+        val crisp = wallpaperFile(context)
+        if (!crisp.isFile) return@withContext
+        val bmp = BitmapFactory.decodeFile(crisp.absolutePath) ?: return@withContext
+        try {
+            val analysis = sampleBitmap(bmp)
+            AppearanceRepository.update(context) { current ->
+                current.copy(
+                    wallpaperLuminance = analysis.luminance,
+                    wallpaperTopLuminance = analysis.topLuminance,
+                    wallpaperMidLuminance = analysis.midLuminance,
+                    wallpaperBottomLuminance = analysis.bottomLuminance,
+                    wallpaperDominantArgb = analysis.dominantArgb
+                )
+            }
+        } finally {
+            bmp.recycle()
+        }
+    }
+
     fun sampleBitmap(bitmap: Bitmap): WallpaperAnalysis {
         val sampleSize = 64
         val scaled = Bitmap.createScaledBitmap(bitmap, sampleSize, sampleSize, true)
         val pixels = IntArray(sampleSize * sampleSize)
         scaled.getPixels(pixels, 0, sampleSize, 0, 0, sampleSize, sampleSize)
         if (scaled !== bitmap) scaled.recycle()
-        return WallpaperReadability.analyzePixels(pixels)
+        return WallpaperReadability.analyzePixelsZoned(pixels, sampleSize, sampleSize)
     }
 
     private fun saveWebp(bitmap: Bitmap, outFile: File, quality: Int) {

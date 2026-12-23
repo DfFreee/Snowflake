@@ -20,6 +20,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rcmiku.music.R
+import com.rcmiku.music.appearance.WallpaperZone
+import com.rcmiku.music.appearance.rememberAdaptiveBareTextStyle
 
 @Composable
 fun NavigationTitle(
@@ -29,6 +31,7 @@ fun NavigationTitle(
     thumbnail: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
+    val bareStyle = rememberAdaptiveBareTextStyle(zone = WallpaperZone.MID)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -48,16 +51,21 @@ fun NavigationTitle(
             label?.let { label ->
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLarge.let { base ->
+                        if (bareStyle != null) base.copy(shadow = bareStyle.shadow) else base
+                    },
+                    color = bareStyle?.color ?: MaterialTheme.colorScheme.onSurface,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
 
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleLarge.let { base ->
+                    if (bareStyle != null) base.copy(shadow = bareStyle.shadow) else base
+                },
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
+                color = bareStyle?.color ?: MaterialTheme.colorScheme.primary,
                 overflow = TextOverflow.Ellipsis,
                 maxLines = 1,
             )
@@ -67,7 +75,8 @@ fun NavigationTitle(
             IconButton(onClick = onClick) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = stringResource(R.string.more)
+                    contentDescription = stringResource(R.string.more),
+                    tint = bareStyle?.color ?: MaterialTheme.colorScheme.onSurface
                 )
             }
         }

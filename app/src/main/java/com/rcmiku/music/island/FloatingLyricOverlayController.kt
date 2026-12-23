@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -18,9 +19,11 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.datastore.preferences.core.edit
 import com.rcmiku.music.MainActivity
 import com.rcmiku.music.constants.floatingLyricAlphaKey
+import com.rcmiku.music.constants.floatingLyricBgAlphaKey
 import com.rcmiku.music.constants.floatingLyricEnabledKey
 import com.rcmiku.music.constants.floatingLyricFontSizeSpKey
 import com.rcmiku.music.constants.floatingLyricLockedKey
@@ -31,20 +34,24 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Ultra-lightweight native WindowManager desktop floating lyric overlay (zero extra deps,
- * zero extra permissions — reuses SYSTEM_ALERT_WINDOW and PlaybackService lifecycle).
+ * Lightweight native WindowManager desktop floating lyric overlay:
+ * - Fixed comfortable width (88% of screen) so short lines or collapsing controls never shrink it.
+ * - Pure transparent borderless default (`bgAlpha = 0f`) with crisp dark halo shadow.
+ * - Drag cancels auto-hide timers cleanly; tap reveals mini controls (lock, bg toggle, open, close).
  */
 object FloatingLyricOverlayController {
 
     private data class FloatingLyricConfig(
         val enabled: Boolean = false,
         val fontSizeSp: Float = 16f,
-        val alpha: Float = 0.88f,
+        val alpha: Float = 0.92f,
+        val bgAlpha: Float = 0.0f,
         val showTranslation: Boolean = true,
         val locked: Boolean = false,
         val yOffsetPx: Int = 220
@@ -70,10 +77,13 @@ object FloatingLyricOverlayController {
     private var primaryTextView: TextView? = null
     private var translationTextView: TextView? = null
     private var miniControlsRow: LinearLayout? = null
+    private var lockChipView: TextView? = null
+    private var bgChipView: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var hideRunnable: Runnable? = null
     private var hideControlsRunnable: Runnable? = null
     private var attached = false
+    private var isDragging = false
 
     fun init(context: Context) {
         val ctx = context.applicationContext
@@ -89,7 +99,8 @@ object FloatingLyricOverlayController {
                     FloatingLyricConfig(
                         enabled = prefs[floatingLyricEnabledKey] ?: false,
                         fontSizeSp = (prefs[floatingLyricFontSizeSpKey] ?: 16f).coerceIn(12f, 26f),
-                        alpha = (prefs[floatingLyricAlphaKey] ?: 0.88f).coerceIn(0.4f, 1.0f),
+                        alpha = (prefs[floatingLyricAlphaKey] ?: 0.92f).coerceIn(0.4f, 1.0f),
+                        bgAlpha = (prefs[floatingLyricBgAlphaKey] ?: 0.0f).coerceIn(0.0f, 0.80f),
                         showTranslation = prefs[floatingLyricShowTranslationKey] ?: true,
                         locked = prefs[floatingLyricLockedKey] ?: false,
                         yOffsetPx = prefs[floatingLyricYOffsetPxKey] ?: dpToPx(ctx, 120f)
@@ -100,6 +111,46 @@ object FloatingLyricOverlayController {
                     config = next
                     mainHandler.post { applyStateAndRender() }
                 }
+        }
+    }
+
+    fun toggleFromUser(context: Context) {
+        val ctx = context.applicationContext
+        init(ctx)
+        if (!Settings.canDrawOverlays(ctx)) {
+            Toast.makeText(ctx, "请先开启“显示在其他应用上层”权限", Toast.LENGTH_SHORT).show()
+            runCatching {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${ctx.packageName}")
+                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                ctx.startActivity(intent)
+            }
+            return
+        }
+        scope.launch {
+            val prefs = ctx.dataStore.data.first()
+            val cur = prefs[floatingLyricEnabledKey] ?: false
+            val next = !cur
+            ctx.dataStore.edit { it[floatingLyricEnabledKey] = next }
+            mainHandler.post {
+                Toast.makeText(
+                    ctx,
+                    if (next) "已开启桌面悬浮歌词" else "已关闭桌面悬浮歌词",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    fun unlockFromUser(context: Context) {
+        val ctx = context.applicationContext
+        init(ctx)
+        scope.launch {
+            ctx.dataStore.edit { it[floatingLyricLockedKey] = false }
+            mainHandler.post {
+                Toast.makeText(ctx, "已解锁悬浮歌词，现在可拖动", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -116,7 +167,6 @@ object FloatingLyricOverlayController {
             if (playing) {
                 applyStateAndRender()
             } else {
-                // Auto-hide 5s after pause to stay unobtrusive
                 val r = Runnable { detachView() }
                 hideRunnable = r
                 mainHandler.postDelayed(r, 5_000L)
@@ -157,7 +207,8 @@ object FloatingLyricOverlayController {
         }
         if (!isPlaying && !attached) return
         ensureView(ctx)
-        updateLayoutParams()
+        updateLayoutParams(ctx)
+        renderContainerBackground(ctx)
         renderTexts()
         if (!attached) {
             runCatching {
@@ -175,17 +226,9 @@ object FloatingLyricOverlayController {
     private fun ensureView(ctx: Context) {
         if (rootView != null) return
 
-        val bg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpToPx(ctx, 18f).toFloat()
-            setColor(Color.argb(170, 14, 22, 36))
-            setStroke(dpToPx(ctx, 0.8f), Color.argb(72, 255, 255, 255))
-        }
-
         val container = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = bg
             val padH = dpToPx(ctx, 16f)
             val padV = dpToPx(ctx, 8f)
             setPadding(padH, padV, padH, padV)
@@ -194,71 +237,82 @@ object FloatingLyricOverlayController {
         val primaryTv = TextView(ctx).apply {
             setTextColor(Color.WHITE)
             setTypeface(Typeface.DEFAULT_BOLD)
-            setShadowLayer(4f, 0f, 1f, Color.argb(180, 0, 0, 0))
+            // Crisp dual-feeling dark halo outline so white text pops on both pure white & black apps
+            setShadowLayer(7f, 0f, 1.5f, Color.argb(235, 0, 0, 0))
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
 
         val translationTv = TextView(ctx).apply {
-            setTextColor(Color.argb(220, 214, 232, 250))
-            setShadowLayer(3f, 0f, 1f, Color.argb(160, 0, 0, 0))
+            setTextColor(Color.argb(240, 232, 242, 255))
+            setShadowLayer(6f, 0f, 1.5f, Color.argb(225, 0, 0, 0))
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setPadding(0, dpToPx(ctx, 2f), 0, 0)
         }
 
+        fun makeChip(label: String, onClick: () -> Unit): TextView = TextView(ctx).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpToPx(ctx, 12f).toFloat()
+                setColor(Color.argb(145, 72, 146, 224))
+            }
+            val ch = dpToPx(ctx, 10f)
+            val cv = dpToPx(ctx, 4f)
+            setPadding(ch, cv, ch, cv)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dpToPx(ctx, 4f)
+                marginEnd = dpToPx(ctx, 4f)
+            }
+            setOnClickListener { onClick() }
+        }
+
         val controlsRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             visibility = View.GONE
-            setPadding(0, dpToPx(ctx, 6f), 0, 0)
-
-            fun makeChip(label: String, onClick: () -> Unit): TextView = TextView(ctx).apply {
-                text = label
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dpToPx(ctx, 12f).toFloat()
-                    setColor(Color.argb(95, 130, 198, 255))
-                }
-                val ch = dpToPx(ctx, 10f)
-                val cv = dpToPx(ctx, 4f)
-                setPadding(ch, cv, ch, cv)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    marginStart = dpToPx(ctx, 4f)
-                    marginEnd = dpToPx(ctx, 4f)
-                }
-                setOnClickListener { onClick() }
-            }
-
-            addView(makeChip("锁定穿透") {
-                scope.launch {
-                    ctx.dataStore.edit { it[floatingLyricLockedKey] = true }
-                }
-                visibility = View.GONE
-            })
-            addView(makeChip("打开") {
-                runCatching {
-                    val intent = Intent(ctx, MainActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    }
-                    ctx.startActivity(intent)
-                }
-                visibility = View.GONE
-            })
-            addView(makeChip("关闭") {
-                scope.launch {
-                    ctx.dataStore.edit { it[floatingLyricEnabledKey] = false }
-                }
-                visibility = View.GONE
-            })
+            setPadding(0, dpToPx(ctx, 8f), 0, 0)
         }
+
+        val lockChip = makeChip("锁定穿透") {
+            scope.launch { ctx.dataStore.edit { it[floatingLyricLockedKey] = true } }
+            controlsRow.visibility = View.GONE
+            renderContainerBackground(ctx)
+        }
+        val bgChip = makeChip("底色") {
+            scope.launch {
+                val nextBg = if (config.bgAlpha <= 0.05f) 0.45f else 0.0f
+                ctx.dataStore.edit { it[floatingLyricBgAlphaKey] = nextBg }
+            }
+            scheduleHideControls(ctx)
+        }
+        val openChip = makeChip("打开") {
+            runCatching {
+                val intent = Intent(ctx, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                ctx.startActivity(intent)
+            }
+            controlsRow.visibility = View.GONE
+            renderContainerBackground(ctx)
+        }
+        val closeChip = makeChip("关闭") {
+            scope.launch { ctx.dataStore.edit { it[floatingLyricEnabledKey] = false } }
+            controlsRow.visibility = View.GONE
+        }
+
+        controlsRow.addView(lockChip)
+        controlsRow.addView(bgChip)
+        controlsRow.addView(openChip)
+        controlsRow.addView(closeChip)
 
         container.addView(primaryTv)
         container.addView(translationTv)
@@ -272,9 +326,14 @@ object FloatingLyricOverlayController {
             if (config.locked) return@setOnTouchListener false
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
+                    // Immediately cancel pending hide timer so dragging never shrinks mid-gesture!
+                    hideControlsRunnable?.let(mainHandler::removeCallbacks)
+                    hideControlsRunnable = null
                     downY = event.rawY
                     startOffsetY = layoutParams?.y ?: config.yOffsetPx
                     dragged = false
+                    isDragging = true
+                    renderContainerBackground(ctx)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -288,10 +347,14 @@ object FloatingLyricOverlayController {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    isDragging = false
                     if (dragged) {
                         val finalY = layoutParams?.y ?: config.yOffsetPx
                         scope.launch {
                             ctx.dataStore.edit { it[floatingLyricYOffsetPxKey] = finalY }
+                        }
+                        if (controlsRow.visibility == View.VISIBLE) {
+                            scheduleHideControls(ctx)
                         }
                     } else {
                         controlsRow.visibility = if (controlsRow.visibility == View.VISIBLE) {
@@ -299,21 +362,20 @@ object FloatingLyricOverlayController {
                         } else {
                             View.VISIBLE
                         }
-                        hideControlsRunnable?.let(mainHandler::removeCallbacks)
                         if (controlsRow.visibility == View.VISIBLE) {
-                            val r = Runnable { controlsRow.visibility = View.GONE }
-                            hideControlsRunnable = r
-                            mainHandler.postDelayed(r, 3_500L)
+                            scheduleHideControls(ctx)
                         }
                     }
+                    renderContainerBackground(ctx)
                     true
                 }
                 else -> false
             }
         }
 
+        val fixedWidth = computeFixedWidthPx(ctx)
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            fixedWidth,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             buildFlags(config.locked),
@@ -327,7 +389,24 @@ object FloatingLyricOverlayController {
         primaryTextView = primaryTv
         translationTextView = translationTv
         miniControlsRow = controlsRow
+        lockChipView = lockChip
+        bgChipView = bgChip
         layoutParams = params
+    }
+
+    private fun scheduleHideControls(ctx: Context) {
+        hideControlsRunnable?.let(mainHandler::removeCallbacks)
+        val r = Runnable {
+            miniControlsRow?.visibility = View.GONE
+            renderContainerBackground(ctx)
+        }
+        hideControlsRunnable = r
+        mainHandler.postDelayed(r, 3_500L)
+    }
+
+    private fun computeFixedWidthPx(ctx: Context): Int {
+        val screenWidth = ctx.resources.displayMetrics.widthPixels
+        return (screenWidth * 0.88f).toInt().coerceAtLeast(dpToPx(ctx, 240f))
     }
 
     private fun buildFlags(locked: Boolean): Int {
@@ -339,11 +418,37 @@ object FloatingLyricOverlayController {
         return flags
     }
 
-    private fun updateLayoutParams() {
+    private fun renderContainerBackground(ctx: Context) {
+        val container = rootView ?: return
+        val controlsShowing = miniControlsRow?.visibility == View.VISIBLE
+        val effectiveBgAlpha = when {
+            isDragging || controlsShowing -> maxOf(config.bgAlpha, 0.50f)
+            else -> config.bgAlpha
+        }.coerceIn(0f, 0.85f)
+
+        bgChipView?.text = if (config.bgAlpha <= 0.05f) "加底色" else "去底色"
+        lockChipView?.text = "锁定穿透"
+
+        if (effectiveBgAlpha <= 0.01f) {
+            container.background = null
+        } else {
+            val alphaByte = (effectiveBgAlpha * 255f).toInt().coerceIn(0, 220)
+            container.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpToPx(ctx, 18f).toFloat()
+                setColor(Color.argb(alphaByte, 14, 22, 36))
+                setStroke(dpToPx(ctx, 0.8f), Color.argb((alphaByte * 0.45f).toInt(), 255, 255, 255))
+            }
+        }
+    }
+
+    private fun updateLayoutParams(ctx: Context) {
         val params = layoutParams ?: return
+        params.width = computeFixedWidthPx(ctx)
         params.flags = buildFlags(config.locked)
         params.y = config.yOffsetPx
-        rootView?.alpha = config.alpha
+        primaryTextView?.alpha = config.alpha
+        translationTextView?.alpha = config.alpha
         if (config.locked) {
             miniControlsRow?.visibility = View.GONE
         }

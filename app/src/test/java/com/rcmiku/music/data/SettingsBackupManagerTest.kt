@@ -18,6 +18,8 @@ class SettingsBackupManagerTest {
                 wallpaperBlurDp = 0f,
                 glassBlurDp = 20f,
                 listTextReadabilityBackdrop = true,
+                widgetStyle = com.rcmiku.music.appearance.WidgetStyle.ARTWORK_GRADIENT.name,
+                widgetOpacity = 0.72f,
                 globalIslandEnabled = true
             ),
             alwaysSkipPrevious = false,
@@ -69,8 +71,10 @@ class SettingsBackupManagerTest {
             floatingLyricEnabled = true,
             floatingLyricFontSizeSp = 18f,
             floatingLyricAlpha = 0.8f,
+            floatingLyricBgAlpha = 0.25f,
             floatingLyricShowTranslation = false,
-            floatingLyricLocked = true
+            floatingLyricLocked = true,
+            pauseOnOtherMediaAudio = false
         )
 
         val encoded = SettingsBackupManager.encodePayload(original)
@@ -94,5 +98,9 @@ class SettingsBackupManagerTest {
         assertEquals(true, restored.systemLyricPushEnabled)
         assertEquals(true, restored.floatingLyricEnabled)
         assertEquals(true, restored.floatingLyricLocked)
+        assertEquals(0.25f, restored.floatingLyricBgAlpha, 0.001f)
+        assertEquals(false, restored.pauseOnOtherMediaAudio)
+        assertEquals(com.rcmiku.music.appearance.WidgetStyle.ARTWORK_GRADIENT.name, restored.appearance.widgetStyle)
+        assertEquals(0.72f, restored.appearance.widgetOpacity, 0.001f)
     }
 }

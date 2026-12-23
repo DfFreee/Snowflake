@@ -64,6 +64,7 @@ import com.rcmiku.music.constants.alwaysSkipPreviousKey
 import com.rcmiku.music.constants.audioQualityKey
 import com.rcmiku.music.constants.autoSkipNextOnErrorKey
 import com.rcmiku.music.constants.floatingLyricEnabledKey
+import com.rcmiku.music.constants.pauseOnOtherMediaAudioKey
 import com.rcmiku.music.constants.systemLyricPushKey
 import com.rcmiku.music.constants.use40DpIconKey
 import com.rcmiku.music.constants.userIdKye
@@ -149,6 +150,7 @@ class PlaybackService : MediaSessionService() {
     private var lyricOffsetsMap: Map<String, Long> = emptyMap()
     private val systemLyricPushEnabled = AtomicBoolean(false)
     private val floatingLyricEnabled = AtomicBoolean(false)
+    private val pauseOnOtherMediaAudio = AtomicBoolean(true)
     private var sessionSaveTickCounter = 0
     private var audioManager: AudioManager? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -445,6 +447,16 @@ class PlaybackService : MediaSessionService() {
         observeLyricOverlayPrefs()
         observeScrobble(player)
         registerOutputDisconnectGuards()
+        ExternalMediaAudioGuard.register(
+            context = this,
+            isEnabled = { pauseOnOtherMediaAudio.get() },
+            isPlaying = { mediaSession?.player?.isPlaying == true },
+            onPauseRequested = {
+                mainHandler.post {
+                    mediaSession?.player?.pause()
+                }
+            }
+        )
         FloatingLyricOverlayController.init(this)
         restorePlaybackSessionIfEmpty(sessionPlayer)
         pushWidgetUpdate(sessionPlayer)
@@ -541,6 +553,7 @@ class PlaybackService : MediaSessionService() {
         savePlaybackSessionAsync()
         DynamicIslandOverlayController.unbindPlaybackHost(this)
         FloatingLyricOverlayController.release()
+        ExternalMediaAudioGuard.unregister()
         SystemLyricBridge.clearLyric(this)
         unregisterOutputDisconnectGuards()
         flushListeningStatsAsync()
@@ -701,6 +714,11 @@ class PlaybackService : MediaSessionService() {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
                     consecutiveFailures = 0
                 }
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT &&
+                    mediaItem?.mediaId != PlaybackSessionStore.pendingRestoredProgress.value?.first
+                ) {
+                    PlaybackSessionStore.clearPendingRestoredProgress()
+                }
                 flushListeningStatsAsync()
                 statsSession = mediaItem?.let { buildListeningSession(it) }
                 syncAudioOffloadForItem(player, mediaItem)
@@ -721,6 +739,7 @@ class PlaybackService : MediaSessionService() {
                 pushWidgetUpdate(player)
                 if (isPlaying) {
                     consecutiveFailures = 0
+                    PlaybackSessionStore.clearPendingRestoredProgress()
                     cacheTrackMeta(player.currentMediaItem)
                     startScrobbleTicker(player)
                     startStatsTicker(player)
@@ -745,6 +764,7 @@ class PlaybackService : MediaSessionService() {
                         "state=$playbackState isPlaying=${player.isPlaying}"
                 )
                 if (playbackState == Player.STATE_READY) {
+                    PlaybackSessionStore.clearPendingRestoredProgress()
                     cacheTrackMeta(player.currentMediaItem)
                 }
                 if (playbackState == Player.STATE_ENDED) {
@@ -997,6 +1017,12 @@ class PlaybackService : MediaSessionService() {
             LyricOffsetStore.observeAll(applicationContext)
                 .collect { offsets -> lyricOffsetsMap = offsets }
         }
+        scope.launch {
+            applicationContext.dataStore.data
+                .map { it[pauseOnOtherMediaAudioKey] ?: true }
+                .distinctUntilChanged()
+                .collect { enabled -> pauseOnOtherMediaAudio.set(enabled) }
+        }
     }
 
     private fun restorePlaybackSessionIfEmpty(player: Player) {
@@ -1010,6 +1036,7 @@ class PlaybackService : MediaSessionService() {
         player.shuffleModeEnabled = snapshot.shuffleModeEnabled
         player.setPlaybackSpeed(snapshot.playbackSpeed.coerceIn(0.5f, 3.0f))
         player.playWhenReady = false
+        PlaybackSessionStore.setPendingRestoredProgress(items[safeIdx].mediaId, snapshot.positionMs)
     }
 
     private fun savePlaybackSessionAsync() {
@@ -1043,6 +1070,15 @@ class PlaybackService : MediaSessionService() {
             onlineId != null -> favoriteSongIds.contains(onlineId)
             else -> false
         }
+        val metaDur = meta?.extras?.getLong(MediaSessionConstants.EXTRA_DURATION_MS) ?: 0L
+        val (displayPos, displayDur) = PlaybackSessionStore.resolveDisplayPlaybackProgress(
+            currentMediaId = mediaId,
+            currentPositionMs = player.currentPosition.coerceAtLeast(0L),
+            playerDurationMs = player.duration.takeIf { it > 0L } ?: 0L,
+            metadataDurationMs = metaDur,
+            restoredProgress = PlaybackSessionStore.pendingRestoredProgress.value
+        )
+        val pct = if (displayDur > 0L) ((displayPos * 100L) / displayDur).toInt().coerceIn(0, 100) else 0
         SnowflakeWidgetUpdater.updateAll(
             context = applicationContext,
             title = meta?.title?.toString().orEmpty(),
@@ -1050,7 +1086,8 @@ class PlaybackService : MediaSessionService() {
             isPlaying = player.isPlaying,
             isLiked = isLiked,
             showLike = showLike,
-            artworkUri = meta?.artworkUri?.toString()
+            artworkUri = meta?.artworkUri?.toString(),
+            progressPercent = pct
         )
     }
 

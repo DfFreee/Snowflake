@@ -101,12 +101,17 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.rcmiku.music.constants.MediaItemHeight
 import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.music.constants.floatingLyricEnabledKey
+import com.rcmiku.music.constants.floatingLyricLockedKey
 import com.rcmiku.music.constants.lyricFontScaleKey
 import com.rcmiku.music.constants.showLyricRomajiKey
 import com.rcmiku.music.constants.showLyricTranslationKey
 import com.rcmiku.music.data.LibraryPlaylistRules
 import com.rcmiku.music.data.LyricOffsetStore
+import com.rcmiku.music.island.FloatingLyricOverlayController
 import com.rcmiku.music.local.LocalMediaId
+import com.rcmiku.music.utils.dataStore
+import kotlinx.coroutines.flow.map
 import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
@@ -159,6 +164,12 @@ fun Lyric(
     var lyricFontScale by rememberPreference(lyricFontScaleKey, 1.0f)
     val lyricOffsets by remember { LyricOffsetStore.observeAll(context) }
         .collectAsState(initial = emptyMap())
+    val floatingLyricOn by remember {
+        context.dataStore.data.map { it[floatingLyricEnabledKey] ?: false }
+    }.collectAsState(initial = false)
+    val floatingLyricLocked by remember {
+        context.dataStore.data.map { it[floatingLyricLockedKey] ?: false }
+    }.collectAsState(initial = false)
     val lyricOffsetMs = currentMediaId?.let { lyricOffsets[it] } ?: 0L
     var showTunePanel by remember { mutableStateOf(false) }
     var showLyricSearchSheet by remember { mutableStateOf(false) }
@@ -383,6 +394,36 @@ fun Lyric(
                                 onClick = { showRomaji = !showRomaji },
                                 label = { Text(stringResource(R.string.lyric_romaji)) }
                             )
+                        }
+                        IconButton(onClick = {
+                            if (floatingLyricOn && floatingLyricLocked) {
+                                FloatingLyricOverlayController.unlockFromUser(context)
+                            } else {
+                                FloatingLyricOverlayController.toggleFromUser(context)
+                            }
+                        }) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (floatingLyricOn) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "词",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (floatingLyricOn) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            }
                         }
                         if (isBiliTrack || isLocalTrack || parsedLyrics is ParsedLyrics.Empty) {
                             IconButton(onClick = { showLyricSearchSheet = true }) {

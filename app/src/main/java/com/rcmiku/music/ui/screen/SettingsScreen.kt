@@ -78,6 +78,9 @@ import androidx.navigation.NavHostController
 import com.rcmiku.music.R
 import com.rcmiku.music.appearance.AppearanceRepository
 import com.rcmiku.music.appearance.AppearanceSettings
+import com.rcmiku.music.appearance.WallpaperZone
+import com.rcmiku.music.appearance.rememberAdaptiveBareTextStyle
+import com.rcmiku.music.appearance.rememberAdaptiveGlassContentColors
 import com.rcmiku.music.constants.SettingItemCorner
 import com.rcmiku.music.constants.SettingItemHeight
 import com.rcmiku.music.constants.SettingItemSubCorner
@@ -89,12 +92,14 @@ import com.rcmiku.music.constants.autoSkipNextOnErrorKey
 import com.rcmiku.music.constants.biliAudioFallbackKey
 import com.rcmiku.music.constants.dynamicThemeColorKey
 import com.rcmiku.music.constants.floatingLyricAlphaKey
+import com.rcmiku.music.constants.floatingLyricBgAlphaKey
 import com.rcmiku.music.constants.floatingLyricEnabledKey
 import com.rcmiku.music.constants.floatingLyricFontSizeSpKey
 import com.rcmiku.music.constants.floatingLyricLockedKey
 import com.rcmiku.music.constants.floatingLyricShowTranslationKey
 import com.rcmiku.music.constants.githubMirrorPrefixKey
 import com.rcmiku.music.constants.ncmCookieKey
+import com.rcmiku.music.constants.pauseOnOtherMediaAudioKey
 import com.rcmiku.music.constants.systemLyricPushKey
 import com.rcmiku.music.constants.themeSeedColorKey
 import com.rcmiku.music.constants.unblockBaseUrlKey
@@ -160,9 +165,11 @@ fun SettingsScreen(navController: NavHostController) {
     var systemLyricPush by rememberPreference(systemLyricPushKey, false)
     var floatingLyricEnabled by rememberPreference(floatingLyricEnabledKey, false)
     var floatingLyricFontSize by rememberPreference(floatingLyricFontSizeSpKey, 16f)
-    var floatingLyricAlpha by rememberPreference(floatingLyricAlphaKey, 0.88f)
+    var floatingLyricAlpha by rememberPreference(floatingLyricAlphaKey, 0.92f)
+    var floatingLyricBgAlpha by rememberPreference(floatingLyricBgAlphaKey, 0.0f)
     var floatingLyricShowTrans by rememberPreference(floatingLyricShowTranslationKey, true)
     var floatingLyricLocked by rememberPreference(floatingLyricLockedKey, false)
+    var pauseOnOtherMediaAudio by rememberPreference(pauseOnOtherMediaAudioKey, true)
     var audioCacheMaxSize by rememberPreference(
         audioCacheMaxSizeKey,
         AudioCache.DEFAULT_MAX_SIZE_BYTES,
@@ -352,6 +359,16 @@ fun SettingsScreen(navController: NavHostController) {
             onClick = { autoSkipNextOnError = !autoSkipNextOnError }
         ),
         SettingItemData(
+            title = "其他软件播放视频/音频时自动暂停",
+            subtitle = "刷 B 站、Telegram 等软件出声时自动暂停音乐，不互相叠音",
+            imageVector = PlayPause,
+            trailingContent = {
+                Switch(checked = pauseOnOtherMediaAudio, onCheckedChange = { pauseOnOtherMediaAudio = it })
+                Spacer(Modifier.width(12.dp))
+            },
+            onClick = { pauseOnOtherMediaAudio = !pauseOnOtherMediaAudio }
+        ),
+        SettingItemData(
             title = "通知栏按钮缩小适配",
             subtitle = "解决小米澎湃 OS 通知栏按钮显示过大的问题",
             imageVector = PlayPause,
@@ -486,6 +503,21 @@ fun SettingsScreen(navController: NavHostController) {
             subtitle = githubMirrorPrefix.ifBlank { "下载更新很慢时可填代理地址，留空则直连" },
             imageVector = Dns,
             onClick = { showMirrorPrefixDialog = true }
+        ),
+        SettingItemData(
+            title = "项目主页（GitHub）",
+            subtitle = "github.com/DfFreee/Snowflake · 查看源码与反馈问题",
+            imageVector = Github,
+            onClick = {
+                val intent = Intent(
+                    Intent.ACTION_VIEW,
+                    "https://github.com/DfFreee/Snowflake".toUri()
+                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                val ok = runCatching { context.startActivity(intent) }.isSuccess
+                if (!ok) {
+                    Toast.makeText(context, "未找到可用的浏览器应用", Toast.LENGTH_SHORT).show()
+                }
+            }
         )
     )
 
@@ -659,13 +691,22 @@ fun SettingsScreen(navController: NavHostController) {
                                     valueRange = 12f..26f
                                 )
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("悬浮条不透明度", style = MaterialTheme.typography.bodySmall)
+                                    Text("文字不透明度", style = MaterialTheme.typography.bodySmall)
                                     Text("${(floatingLyricAlpha * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                                 }
                                 Slider(
                                     value = floatingLyricAlpha.coerceIn(0.4f, 1.0f),
                                     onValueChange = { floatingLyricAlpha = it },
                                     valueRange = 0.4f..1.0f
+                                )
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("背景底色浓度（默认 0% 无底框）", style = MaterialTheme.typography.bodySmall)
+                                    Text("${(floatingLyricBgAlpha * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Slider(
+                                    value = floatingLyricBgAlpha.coerceIn(0.0f, 0.80f),
+                                    onValueChange = { floatingLyricBgAlpha = it },
+                                    valueRange = 0.0f..0.80f
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -765,6 +806,7 @@ fun SettingsScreen(navController: NavHostController) {
             }
 
             item {
+                val bareStyle = rememberAdaptiveBareTextStyle(WallpaperZone.BOTTOM)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -773,9 +815,11 @@ fun SettingsScreen(navController: NavHostController) {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Snowflake v1.4.0（点此查看开源声明）",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = "Snowflake v1.4.1（点此查看开源声明）",
+                        style = MaterialTheme.typography.labelSmall.let { base ->
+                            if (bareStyle != null) base.copy(shadow = bareStyle.shadow) else base
+                        },
+                        color = bareStyle?.color ?: MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .clickable { showLicenseDialog = true }
                             .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -797,7 +841,7 @@ fun SettingsScreen(navController: NavHostController) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Snowflake v1.4.0 遵循 GNU General Public License v3.0 (GPLv3)。",
+                        text = "Snowflake v1.4.1 遵循 GNU General Public License v3.0 (GPLv3)。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
@@ -967,12 +1011,15 @@ fun SettingsScreen(navController: NavHostController) {
 
 @Composable
 private fun SectionHeader(title: String) {
+    val bareStyle = rememberAdaptiveBareTextStyle(WallpaperZone.MID)
     Text(
         text = title,
         modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 8.dp),
-        style = MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.titleSmall.let { base ->
+            if (bareStyle != null) base.copy(shadow = bareStyle.shadow) else base
+        },
         fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.primary
+        color = bareStyle?.color ?: MaterialTheme.colorScheme.primary
     )
 }
 
@@ -1009,6 +1056,7 @@ fun SettingItem(
     onClick: (() -> Unit)? = null,
     trailingContent: @Composable (() -> Unit)? = null
 ) {
+    val cardColors = rememberAdaptiveGlassContentColors(WallpaperZone.MID)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1019,7 +1067,9 @@ fun SettingItem(
         Image(
             imageVector = imageVector,
             contentDescription = null,
-            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
+            colorFilter = ColorFilter.tint(
+                if (cardColors.isLightOnDark) Color(0xFFAAD8FF) else MaterialTheme.colorScheme.primary
+            ),
             modifier = Modifier.padding(start = 12.dp)
         )
         Column(
@@ -1030,6 +1080,7 @@ fun SettingItem(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
+                color = cardColors.primaryContent,
                 overflow = TextOverflow.Ellipsis,
                 maxLines = 1
             )
@@ -1037,7 +1088,7 @@ fun SettingItem(
                 Text(
                     text = description,
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = cardColors.secondaryContent
                 )
             }
         }

@@ -94,15 +94,19 @@ import com.rcmiku.music.R
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.music.constants.floatingLyricEnabledKey
+import com.rcmiku.music.constants.floatingLyricLockedKey
 import com.rcmiku.music.data.BiliFavoriteStore
 import com.rcmiku.music.data.CustomAudioSourceStore
 import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.removeSongAndAdvance
 import com.rcmiku.music.extensions.toMediaItem
+import com.rcmiku.music.island.FloatingLyricOverlayController
 import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.playback.IntelligenceModeState
+import com.rcmiku.music.utils.dataStore
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
 import com.rcmiku.music.ui.glass.PlayerFrostedBackdrop
@@ -183,6 +187,12 @@ fun Player(
         .collectAsState(initial = emptyMap())
     val biliFavBvids by remember { BiliFavoriteStore.observeBvids(context) }
         .collectAsState(initial = emptySet())
+    val floatingLyricOn by remember {
+        context.dataStore.data.map { it[floatingLyricEnabledKey] ?: false }
+    }.collectAsState(initial = false)
+    val floatingLyricLocked by remember {
+        context.dataStore.data.map { it[floatingLyricLockedKey] ?: false }
+    }.collectAsState(initial = false)
     val activeBiliOverride = onlineSongId?.let { customSources[it] }
     val coroutineScope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -399,7 +409,48 @@ fun Player(
                             )
                         }
                     }
-                    Spacer(Modifier.size(40.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = if (floatingLyricOn) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f)
+                        },
+                        border = subtleChromeBorder,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClick = {
+                                    if (floatingLyricOn && floatingLyricLocked) {
+                                        FloatingLyricOverlayController.unlockFromUser(context)
+                                    } else {
+                                        FloatingLyricOverlayController.toggleFromUser(context)
+                                    }
+                                },
+                                onLongClick = {
+                                    if (floatingLyricLocked) {
+                                        FloatingLyricOverlayController.unlockFromUser(context)
+                                    } else {
+                                        FloatingLyricOverlayController.toggleFromUser(context)
+                                    }
+                                }
+                            )
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (floatingLyricOn && floatingLyricLocked) "解" else "词",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (floatingLyricOn) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                            )
+                        }
+                    }
                 }
 
                 // Album artwork with horizontal swipe-to-skip & smooth crossfade on track change

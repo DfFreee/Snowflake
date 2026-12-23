@@ -9,6 +9,9 @@ import androidx.media3.common.Player
 import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.local.LocalMediaId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -54,6 +57,54 @@ object PlaybackSessionStore {
 
     const val MAX_SAVED_ITEMS = 200
     private const val FILE_NAME = "playback_session_v1.json"
+
+    private val _pendingRestoredProgress = MutableStateFlow<Pair<String, Long>?>(null)
+    val pendingRestoredProgress: StateFlow<Pair<String, Long>?> =
+        _pendingRestoredProgress.asStateFlow()
+
+    fun setPendingRestoredProgress(mediaId: String?, positionMs: Long) {
+        if (mediaId.isNullOrBlank() || positionMs <= 0L) {
+            _pendingRestoredProgress.value = null
+        } else {
+            _pendingRestoredProgress.value = mediaId to positionMs
+        }
+    }
+
+    fun clearPendingRestoredProgress() {
+        _pendingRestoredProgress.value = null
+    }
+
+    /**
+     * Pure display helper ensuring restored paused queues show accurate duration & progress
+     * on frame 0 (even while ExoPlayer is STATE_IDLE with duration == TIME_UNSET).
+     */
+    fun resolveDisplayPlaybackProgress(
+        currentMediaId: String?,
+        currentPositionMs: Long,
+        playerDurationMs: Long,
+        metadataDurationMs: Long,
+        restoredProgress: Pair<String, Long>?
+    ): Pair<Long, Long> {
+        val resolvedDuration = if (playerDurationMs > 0L) {
+            playerDurationMs
+        } else {
+            metadataDurationMs.coerceAtLeast(0L)
+        }
+        val restoredForCurrent = if (
+            restoredProgress != null &&
+            !currentMediaId.isNullOrBlank() &&
+            restoredProgress.first == currentMediaId
+        ) {
+            restoredProgress.second.coerceAtLeast(0L)
+        } else 0L
+        val rawPos = if (currentPositionMs > 0L) currentPositionMs else restoredForCurrent
+        val resolvedPos = if (resolvedDuration > 0L) {
+            rawPos.coerceIn(0L, resolvedDuration)
+        } else {
+            rawPos.coerceAtLeast(0L)
+        }
+        return resolvedPos to resolvedDuration
+    }
 
     private val jsonParser = Json {
         ignoreUnknownKeys = true

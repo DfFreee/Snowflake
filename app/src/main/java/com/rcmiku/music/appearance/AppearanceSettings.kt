@@ -29,6 +29,13 @@ enum class GlassRenderMode(val label: String) {
     REALTIME_HAZE("实时动态模糊")
 }
 
+enum class WidgetStyle(val label: String) {
+    SYSTEM_GLASS("跟随系统毛玻璃"),
+    TRANSPARENT_LIGHT("透明浅色字"),
+    TRANSPARENT_DARK("透明深色字"),
+    ARTWORK_GRADIENT("封面柔和渐变")
+}
+
 data class AppearanceSettings(
     val backdropMode: BackdropMode = BackdropMode.ALBUM_FLOW,
     val glassStyle: GlassStyle = GlassStyle.LIQUID_GLASS,
@@ -47,7 +54,12 @@ data class AppearanceSettings(
     val customWallpaperBlurVersion: Long = 0L,
     val customGlassBlurVersion: Long = 0L,
     val wallpaperLuminance: Float = 0.25f,
+    val wallpaperTopLuminance: Float = 0.25f,
+    val wallpaperMidLuminance: Float = 0.25f,
+    val wallpaperBottomLuminance: Float = 0.25f,
     val wallpaperDominantArgb: Int = DEFAULT_DOMINANT_ARGB,
+    val widgetStyle: WidgetStyle = WidgetStyle.SYSTEM_GLASS,
+    val widgetOpacity: Float = DEFAULT_WIDGET_OPACITY,
     // Transient global Dynamic Island config (legacy offset/width/pause prefs ignored safely)
     val globalIslandEnabled: Boolean = false,
     val islandHideInLandscape: Boolean = true
@@ -62,6 +74,10 @@ data class AppearanceSettings(
         const val MIN_GLASS_OPACITY = 0.08f
         const val MAX_GLASS_OPACITY = 0.65f
         const val DEFAULT_GLASS_OPACITY = 0.24f
+
+        const val MIN_WIDGET_OPACITY = 0.15f
+        const val MAX_WIDGET_OPACITY = 1.0f
+        const val DEFAULT_WIDGET_OPACITY = 0.86f
 
         const val MIN_WALLPAPER_SCALE = 1.0f
         const val MAX_WALLPAPER_SCALE = 2.0f
@@ -156,7 +172,10 @@ object GlobalIslandConfigRules {
 
 data class WallpaperAnalysis(
     val luminance: Float,
-    val dominantArgb: Int
+    val dominantArgb: Int,
+    val topLuminance: Float = luminance,
+    val midLuminance: Float = luminance,
+    val bottomLuminance: Float = luminance
 )
 
 /**
@@ -240,7 +259,46 @@ object WallpaperReadability {
         }
 
         val avgLum = (lumSum / pixels.size.toDouble()).toFloat().coerceIn(0f, 1f)
-        return WallpaperAnalysis(luminance = avgLum, dominantArgb = dominant)
+        return WallpaperAnalysis(
+            luminance = avgLum,
+            dominantArgb = dominant,
+            topLuminance = avgLum,
+            midLuminance = avgLum,
+            bottomLuminance = avgLum
+        )
+    }
+
+    /**
+     * Computes Rec.709 relative luminance across three vertical screen zones:
+     * top (0%..22%), mid (22%..78%), bottom (78%..100%).
+     */
+    fun analyzePixelsZoned(pixels: IntArray, width: Int, height: Int): WallpaperAnalysis {
+        val base = analyzePixels(pixels)
+        if (pixels.isEmpty() || width <= 0 || height <= 0 || pixels.size < width * height) {
+            return base
+        }
+        val topEnd = (height * 0.22f).toInt().coerceIn(1, height)
+        val bottomStart = (height * 0.78f).toInt().coerceIn(topEnd, height)
+
+        var topSum = 0.0; var topCnt = 0
+        var midSum = 0.0; var midCnt = 0
+        var botSum = 0.0; var botCnt = 0
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                val lum = relativeLuminance(pixels[rowOffset + x]).toDouble()
+                when {
+                    y < topEnd -> { topSum += lum; topCnt++ }
+                    y >= bottomStart -> { botSum += lum; botCnt++ }
+                    else -> { midSum += lum; midCnt++ }
+                }
+            }
+        }
+        return base.copy(
+            topLuminance = if (topCnt > 0) (topSum / topCnt).toFloat().coerceIn(0f, 1f) else base.luminance,
+            midLuminance = if (midCnt > 0) (midSum / midCnt).toFloat().coerceIn(0f, 1f) else base.luminance,
+            bottomLuminance = if (botCnt > 0) (botSum / botCnt).toFloat().coerceIn(0f, 1f) else base.luminance
+        )
     }
 
     fun recommendedScrimAlpha(wallpaperLuminance: Float, isDarkTheme: Boolean): Float {
@@ -280,7 +338,12 @@ object AppearanceRepository {
     private val customWallpaperBlurVersionKey = longPreferencesKey("appearance_custom_wallpaper_blur_version")
     private val customGlassBlurVersionKey = longPreferencesKey("appearance_custom_glass_blur_version")
     private val wallpaperLuminanceKey = floatPreferencesKey("appearance_wallpaper_luminance")
+    private val wallpaperTopLumKey = floatPreferencesKey("appearance_wallpaper_top_luminance")
+    private val wallpaperMidLumKey = floatPreferencesKey("appearance_wallpaper_mid_luminance")
+    private val wallpaperBottomLumKey = floatPreferencesKey("appearance_wallpaper_bottom_luminance")
     private val wallpaperDominantKey = intPreferencesKey("appearance_wallpaper_dominant_argb")
+    private val widgetStyleKey = stringPreferencesKey("appearance_widget_style")
+    private val widgetOpacityKey = floatPreferencesKey("appearance_widget_opacity")
 
     private val globalIslandEnabledKey = booleanPreferencesKey("global_island_enabled")
     private val islandHideLandscapeKey = booleanPreferencesKey("global_island_hide_landscape")
@@ -326,8 +389,16 @@ object AppearanceRepository {
                 ?: prefs[legacyCustomBlurVersionKey]
                 ?: 0L,
             wallpaperLuminance = (prefs[wallpaperLuminanceKey] ?: 0.25f).coerceIn(0f, 1f),
+            wallpaperTopLuminance = (prefs[wallpaperTopLumKey] ?: prefs[wallpaperLuminanceKey] ?: 0.25f).coerceIn(0f, 1f),
+            wallpaperMidLuminance = (prefs[wallpaperMidLumKey] ?: prefs[wallpaperLuminanceKey] ?: 0.25f).coerceIn(0f, 1f),
+            wallpaperBottomLuminance = (prefs[wallpaperBottomLumKey] ?: prefs[wallpaperLuminanceKey] ?: 0.25f).coerceIn(0f, 1f),
             wallpaperDominantArgb = prefs[wallpaperDominantKey]
                 ?: AppearanceSettings.DEFAULT_DOMINANT_ARGB,
+            widgetStyle = runCatching {
+                WidgetStyle.valueOf(prefs[widgetStyleKey] ?: WidgetStyle.SYSTEM_GLASS.name)
+            }.getOrDefault(WidgetStyle.SYSTEM_GLASS),
+            widgetOpacity = (prefs[widgetOpacityKey] ?: AppearanceSettings.DEFAULT_WIDGET_OPACITY)
+                .coerceIn(AppearanceSettings.MIN_WIDGET_OPACITY, AppearanceSettings.MAX_WIDGET_OPACITY),
             globalIslandEnabled = prefs[globalIslandEnabledKey] ?: false,
             islandHideInLandscape = prefs[islandHideLandscapeKey] ?: true
         )
@@ -357,7 +428,13 @@ object AppearanceRepository {
             prefs[customWallpaperBlurVersionKey] = next.customWallpaperBlurVersion
             prefs[customGlassBlurVersionKey] = next.customGlassBlurVersion
             prefs[wallpaperLuminanceKey] = next.wallpaperLuminance.coerceIn(0f, 1f)
+            prefs[wallpaperTopLumKey] = next.wallpaperTopLuminance.coerceIn(0f, 1f)
+            prefs[wallpaperMidLumKey] = next.wallpaperMidLuminance.coerceIn(0f, 1f)
+            prefs[wallpaperBottomLumKey] = next.wallpaperBottomLuminance.coerceIn(0f, 1f)
             prefs[wallpaperDominantKey] = next.wallpaperDominantArgb
+            prefs[widgetStyleKey] = next.widgetStyle.name
+            prefs[widgetOpacityKey] = next.widgetOpacity
+                .coerceIn(AppearanceSettings.MIN_WIDGET_OPACITY, AppearanceSettings.MAX_WIDGET_OPACITY)
             prefs[globalIslandEnabledKey] = next.globalIslandEnabled
             prefs[islandHideLandscapeKey] = next.islandHideInLandscape
         }

@@ -60,7 +60,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import com.rcmiku.music.ui.components.SnowflakePullToRefreshBox
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -72,7 +74,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -166,6 +171,12 @@ fun PlaylistScreen(
     var filterQuery by rememberSaveable { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(TrackSortMode.DEFAULT) }
     var showSortMenu by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(showSearchBar) {
+        if (showSearchBar) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
 
     val detail = playlistDetailState?.playlist
     val tracks = detail?.tracks.orEmpty()
@@ -262,19 +273,55 @@ fun PlaylistScreen(
                                     scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
                                 ),
                                 title = {
-                                    AnimatedContent(
-                                        targetState = if (showPlaylistTitle) playlistTitle else stringResource(R.string.playlist),
-                                        transitionSpec = {
-                                            (slideInVertically(tween(180)) { it / 2 } + fadeIn(tween(180))) togetherWith
-                                                (slideOutVertically(tween(140)) { -it / 2 } + fadeOut(tween(140)))
-                                        },
-                                        label = "playlistTitle"
-                                    ) { title ->
-                                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (showSearchBar) {
+                                        BasicTextField(
+                                            value = filterQuery,
+                                            onValueChange = { filterQuery = it },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.titleMedium.copy(
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(searchFocusRequester),
+                                            decorationBox = { inner ->
+                                                Box(contentAlignment = Alignment.CenterStart) {
+                                                    if (filterQuery.isEmpty()) {
+                                                        Text(
+                                                            text = "搜索本歌单歌曲或歌手…",
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    inner()
+                                                }
+                                            }
+                                        )
+                                    } else {
+                                        AnimatedContent(
+                                            targetState = if (showPlaylistTitle) playlistTitle else stringResource(R.string.playlist),
+                                            transitionSpec = {
+                                                (slideInVertically(tween(180)) { it / 2 } + fadeIn(tween(180))) togetherWith
+                                                    (slideOutVertically(tween(140)) { -it / 2 } + fadeOut(tween(140)))
+                                            },
+                                            label = "playlistTitle"
+                                        ) { title ->
+                                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                 },
                                 navigationIcon = {
-                                    IconButton(onClick = { navController.navigateUp() }) {
+                                    IconButton(onClick = {
+                                        if (showSearchBar) {
+                                            showSearchBar = false
+                                            filterQuery = ""
+                                        } else {
+                                            navController.navigateUp()
+                                        }
+                                    }) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                             contentDescription = null
@@ -354,31 +401,6 @@ fun PlaylistScreen(
                             state = listState,
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            if (showSearchBar) {
-                                item(key = "playlist_inline_search") {
-                                    OutlinedTextField(
-                                        value = filterQuery,
-                                        onValueChange = { filterQuery = it },
-                                        placeholder = { Text("在当前歌单中筛选歌名 / 歌手 / 专辑") },
-                                        singleLine = true,
-                                        leadingIcon = {
-                                            Icon(Icons.Default.Search, contentDescription = null)
-                                        },
-                                        trailingIcon = {
-                                            if (filterQuery.isNotEmpty()) {
-                                                IconButton(onClick = { filterQuery = "" }) {
-                                                    Icon(Icons.Default.Close, contentDescription = "清除")
-                                                }
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(16.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-
                             item(key = "playlist_header") {
                                 Column(
                                     modifier = Modifier

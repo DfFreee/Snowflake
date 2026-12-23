@@ -147,4 +147,6 @@
     <string name="recognize_history">识别历史</string>
     <string name="recognize_history_empty">暂无识别记录</string>
     <string name="appearance_studio">壁纸、毛玻璃与图标</string>
+    <string name="shortcut_toggle_floating_lyric_short">悬浮歌词</string>
+    <string name="shortcut_toggle_floating_lyric_long">开关桌面悬浮歌词</string>
 </resources>

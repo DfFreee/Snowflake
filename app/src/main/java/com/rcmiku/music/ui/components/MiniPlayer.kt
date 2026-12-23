@@ -55,6 +55,8 @@ import androidx.media3.common.MediaMetadata
 import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
+import com.rcmiku.music.appearance.WallpaperZone
+import com.rcmiku.music.appearance.rememberAdaptiveGlassContentColors
 import com.rcmiku.music.constants.MiniPlayerHeight
 import com.rcmiku.music.constants.ThumbnailCornerRadius
 import com.rcmiku.music.ui.glass.LocalChromeHazeState
@@ -97,8 +99,16 @@ fun MiniPlayer(
 
     if (showMiniPlayer) {
         val pillShape = RoundedCornerShape(24.dp)
-        val progressColor = MaterialTheme.colorScheme.primary
-        val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+        val adaptiveColors = rememberAdaptiveGlassContentColors(
+            zone = WallpaperZone.BOTTOM,
+            glassOpacityOverride = 0.34f
+        )
+        val progressColor = if (adaptiveColors.isLightOnDark) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.primary
+        }
+        val trackColor = adaptiveColors.primaryContent.copy(alpha = 0.16f)
 
         Box(
             modifier = modifier
@@ -161,6 +171,7 @@ fun MiniPlayer(
                     Icon(
                         imageVector = if (isPlaying) Pause else PlayArrow,
                         contentDescription = null,
+                        tint = adaptiveColors.iconTint,
                         modifier = Modifier.graphicsLayer {
                             scaleX = playIconScale
                             scaleY = playIconScale
@@ -168,7 +179,11 @@ fun MiniPlayer(
                     )
                 }
                 IconButton(onClick = onQueueClick) {
-                    Icon(imageVector = Icons.Filled.Menu, contentDescription = null)
+                    Icon(
+                        imageVector = Icons.Filled.Menu,
+                        contentDescription = null,
+                        tint = adaptiveColors.iconTint
+                    )
                 }
             }
 
@@ -206,6 +221,10 @@ fun MiniMediaInfo(
     modifier: Modifier = Modifier,
     imageModifier: Modifier = Modifier,
 ) {
+    val adaptiveColors = rememberAdaptiveGlassContentColors(
+        zone = WallpaperZone.BOTTOM,
+        glassOpacityOverride = 0.34f
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
@@ -250,7 +269,7 @@ fun MiniMediaInfo(
                     if (title.isNotEmpty()) {
                         Text(
                             text = title,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = adaptiveColors.primaryContent,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -260,7 +279,7 @@ fun MiniMediaInfo(
                     if (artist.isNotEmpty()) {
                         Text(
                             text = artist,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = adaptiveColors.secondaryContent,
                             fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

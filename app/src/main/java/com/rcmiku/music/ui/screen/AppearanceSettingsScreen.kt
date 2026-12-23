@@ -79,6 +79,8 @@ import com.rcmiku.music.appearance.GlassRenderMode
 import com.rcmiku.music.appearance.GlassStyle
 import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.appearance.WallpaperRepository
+import com.rcmiku.music.appearance.WidgetStyle
+import com.rcmiku.music.widget.SnowflakeWidgetUpdater
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
 import com.rcmiku.music.ui.glass.LocalHazeState
@@ -708,6 +710,90 @@ fun AppearanceSettingsScreen(
                                 }
                             )
                         }
+                    }
+                }
+            }
+
+            item {
+                SnowflakeGlassSurface(
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "桌面小组件样式",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "修改后立即刷新桌面上的小组件，拖动缩放可自动切换排版",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        val widgetStyles = WidgetStyle.entries
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            widgetStyles.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    pair.forEach { style ->
+                                        val selected = settings.widgetStyle == style
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    AppearanceRepository.update(context) {
+                                                        it.copy(widgetStyle = style)
+                                                    }
+                                                    SnowflakeWidgetUpdater.refreshStyleAndOpacity(
+                                                        context,
+                                                        style,
+                                                        settings.widgetOpacity
+                                                    )
+                                                }
+                                            },
+                                            border = androidx.compose.foundation.BorderStroke(
+                                                width = if (selected) 2.dp else 1.dp,
+                                                color = if (selected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                text = style.label,
+                                                maxLines = 1,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        LabeledSlider(
+                            label = "小组件不透明度",
+                            valueLabel = "${(settings.widgetOpacity * 100).roundToInt()}%",
+                            value = settings.widgetOpacity,
+                            range = AppearanceSettings.MIN_WIDGET_OPACITY..AppearanceSettings.MAX_WIDGET_OPACITY,
+                            onValueChange = { v ->
+                                SnowflakeWidgetUpdater.refreshStyleAndOpacity(
+                                    context,
+                                    settings.widgetStyle,
+                                    v
+                                )
+                                scope.launch {
+                                    AppearanceRepository.update(context) {
+                                        it.copy(widgetOpacity = v)
+                                    }
+                                }
+                            }
+                        )
                     }
                 }
             }

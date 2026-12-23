@@ -46,6 +46,9 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.rcmiku.music.R
 import com.rcmiku.music.appearance.BackdropMode
+import com.rcmiku.music.appearance.WallpaperZone
+import com.rcmiku.music.appearance.rememberAdaptiveBareTextStyle
+import com.rcmiku.music.appearance.rememberAdaptiveGlassContentColors
 import com.rcmiku.music.constants.GridThumbnailHeight
 import com.rcmiku.music.constants.ListItemHeight
 import com.rcmiku.music.constants.ListThumbnailSize
@@ -82,6 +85,7 @@ inline fun ListItem(
     val useReadabilityBackdrop = appearance.backdropMode == BackdropMode.CUSTOM_IMAGE &&
         appearance.hasCustomWallpaper &&
         appearance.listTextReadabilityBackdrop
+    val bareStyle = if (!useReadabilityBackdrop) rememberAdaptiveBareTextStyle(WallpaperZone.MID) else null
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
@@ -113,6 +117,10 @@ inline fun ListItem(
                 text = title,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
+                color = bareStyle?.color ?: MaterialTheme.colorScheme.onSurface,
+                style = if (bareStyle != null) {
+                    MaterialTheme.typography.bodyMedium.copy(shadow = bareStyle.shadow)
+                } else MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -213,9 +221,13 @@ fun GridItem(
 ) = GridItem(
     modifier = modifier,
     title = {
+        val bareStyle = rememberAdaptiveBareTextStyle(WallpaperZone.MID)
         Text(
             text = title,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyLarge.let { base ->
+                if (bareStyle != null) base.copy(shadow = bareStyle.shadow) else base
+            },
+            color = bareStyle?.color ?: MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.Bold,
             maxLines = maxLine,
             textAlign = textAlign,
@@ -225,11 +237,14 @@ fun GridItem(
         )
     },
     subtitle = {
+        val bareStyle = rememberAdaptiveBareTextStyle(WallpaperZone.MID)
         subtitle?.let {
             Text(
                 text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.secondary,
+                style = MaterialTheme.typography.bodyMedium.let { base ->
+                    if (bareStyle != null) base.copy(shadow = bareStyle.shadow) else base
+                },
+                color = bareStyle?.color?.copy(alpha = 0.90f) ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
             )
         }

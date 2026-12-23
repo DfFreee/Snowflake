@@ -21,9 +21,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -96,11 +99,14 @@ import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.appearance.GlobalIslandConfigRules
 import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.data.DislikedTrackRepository
+import com.rcmiku.music.constants.floatingLyricEnabledKey
+import com.rcmiku.music.constants.floatingLyricLockedKey
 import com.rcmiku.music.data.BiliFavoriteStore
 import com.rcmiku.music.data.CustomLyricBindingStore
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.utils.BiliLyricMatcher
+import com.rcmiku.music.utils.dataStore
 import com.rcmiku.ncmapi.api.search.SearchApi
 import com.rcmiku.ncmapi.api.search.SearchType
 import com.rcmiku.music.extensions.addSong
@@ -857,6 +863,7 @@ object DynamicIslandOverlayController {
 }
 
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TransientDynamicIslandContent(
     settings: AppearanceSettings,
@@ -891,6 +898,12 @@ private fun TransientDynamicIslandContent(
         .collectAsState(initial = emptyList())
     val biliFavBvids by remember { BiliFavoriteStore.observeBvids(context) }
         .collectAsState(initial = emptySet())
+    val floatingLyricEnabled by remember {
+        context.dataStore.data.map { it[floatingLyricEnabledKey] ?: false }
+    }.collectAsState(initial = false)
+    val floatingLyricLocked by remember {
+        context.dataStore.data.map { it[floatingLyricLockedKey] ?: false }
+    }.collectAsState(initial = false)
     val isIntelligence by IntelligenceModeState.active.collectAsState()
 
     // Guarantee enter animation runs cleanly after first composed frame, with forced fallback.
@@ -1393,6 +1406,48 @@ private fun TransientDynamicIslandContent(
                                         contentDescription = "喜欢",
                                         tint = if (isLiked) Color(0xFFFF6B8B) else Color(0xFFD6E0EA),
                                         modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = when {
+                                    floatingLyricEnabled && floatingLyricLocked -> Color(0xFFFFB74D).copy(alpha = 0.28f)
+                                    floatingLyricEnabled -> Color(0xFF7CD4FF).copy(alpha = 0.30f)
+                                    else -> Color.White.copy(alpha = 0.14f)
+                                },
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (floatingLyricEnabled && floatingLyricLocked) {
+                                                FloatingLyricOverlayController.unlockFromUser(context)
+                                            } else {
+                                                FloatingLyricOverlayController.toggleFromUser(context)
+                                            }
+                                            onInteraction()
+                                        },
+                                        onLongClick = {
+                                            if (floatingLyricLocked) {
+                                                FloatingLyricOverlayController.unlockFromUser(context)
+                                            } else {
+                                                FloatingLyricOverlayController.toggleFromUser(context)
+                                            }
+                                            onInteraction()
+                                        }
+                                    )
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = if (floatingLyricEnabled && floatingLyricLocked) "解" else "词",
+                                        color = when {
+                                            floatingLyricEnabled && floatingLyricLocked -> Color(0xFFFFD180)
+                                            floatingLyricEnabled -> Color(0xFF8FD9FF)
+                                            else -> Color(0xFFD6E0EA)
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }

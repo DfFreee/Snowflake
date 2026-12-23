@@ -93,6 +93,8 @@ import com.rcmiku.music.ui.components.SongMultiSelectActionBar
 import com.rcmiku.music.ui.components.SongMultiSelectTopBar
 import com.rcmiku.music.ui.components.TopBar
 import com.rcmiku.music.ui.components.rememberSongMultiSelectState
+import com.rcmiku.music.appearance.WallpaperZone
+import com.rcmiku.music.appearance.rememberAdaptiveGlassContentColors
 import com.rcmiku.music.ui.glass.snowflakeGlass
 import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.GraphicEq
@@ -472,18 +474,19 @@ private fun IntelligenceQuickCard(
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
+                val cardColors = rememberAdaptiveGlassContentColors(WallpaperZone.TOP)
                 Text(
                     text = stringResource(R.string.intelligence_mode),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = cardColors.primaryContent,
                     maxLines = 1
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = "相似好歌推荐",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                    color = cardColors.secondaryContent,
                     maxLines = 1
                 )
             }
@@ -539,18 +542,19 @@ private fun RecognizeQuickCard(
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
+                val recColors = rememberAdaptiveGlassContentColors(WallpaperZone.TOP)
                 Text(
                     text = stringResource(R.string.song_recognize),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    color = recColors.primaryContent,
                     maxLines = 1
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = "外放 / 内录",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
+                    color = recColors.secondaryContent,
                     maxLines = 1
                 )
             }

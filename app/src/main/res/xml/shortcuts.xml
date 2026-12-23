@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_music_note"
+        android:shortcutId="toggle_floating_lyric"
+        android:shortcutLongLabel="@string/shortcut_toggle_floating_lyric_long"
+        android:shortcutShortLabel="@string/shortcut_toggle_floating_lyric_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.rcmiku.music.island.ToggleFloatingLyricActivity"
+            android:targetPackage="com.snowflake.music" />
+    </shortcut>
+</shortcuts>

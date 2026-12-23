@@ -7,14 +7,17 @@ import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.appearance.BackdropMode
 import com.rcmiku.music.appearance.GlassRenderMode
 import com.rcmiku.music.appearance.GlassStyle
+import com.rcmiku.music.appearance.WidgetStyle
 import com.rcmiku.music.constants.alwaysSkipPreviousKey
 import com.rcmiku.music.constants.biliAudioFallbackKey
 import com.rcmiku.music.constants.floatingLyricAlphaKey
+import com.rcmiku.music.constants.floatingLyricBgAlphaKey
 import com.rcmiku.music.constants.floatingLyricEnabledKey
 import com.rcmiku.music.constants.floatingLyricFontSizeSpKey
 import com.rcmiku.music.constants.floatingLyricLockedKey
 import com.rcmiku.music.constants.floatingLyricShowTranslationKey
 import com.rcmiku.music.constants.lyricFontScaleKey
+import com.rcmiku.music.constants.pauseOnOtherMediaAudioKey
 import com.rcmiku.music.constants.systemLyricPushKey
 import com.rcmiku.music.island.DynamicIslandOverlayController
 import com.rcmiku.music.island.FloatingLyricOverlayController
@@ -36,6 +39,8 @@ data class AppearanceBackupDto(
     val manualScrimAlpha: Float = AppearanceSettings.AUTO_SCRIM_SENTINEL,
     val followArtworkColor: Boolean = true,
     val listTextReadabilityBackdrop: Boolean = false,
+    val widgetStyle: String = WidgetStyle.SYSTEM_GLASS.name,
+    val widgetOpacity: Float = AppearanceSettings.DEFAULT_WIDGET_OPACITY,
     val globalIslandEnabled: Boolean = false,
     val islandHideInLandscape: Boolean = true
 )
@@ -64,8 +69,10 @@ data class SnowflakeBackupPayload(
     val floatingLyricEnabled: Boolean = false,
     val floatingLyricFontSizeSp: Float = 16f,
     val floatingLyricAlpha: Float = 0.88f,
+    val floatingLyricBgAlpha: Float = 0.0f,
     val floatingLyricShowTranslation: Boolean = true,
-    val floatingLyricLocked: Boolean = false
+    val floatingLyricLocked: Boolean = false,
+    val pauseOnOtherMediaAudio: Boolean = true
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1
@@ -122,6 +129,8 @@ object SettingsBackupManager {
                 manualScrimAlpha = appearance.manualScrimAlpha,
                 followArtworkColor = appearance.followArtworkColor,
                 listTextReadabilityBackdrop = appearance.listTextReadabilityBackdrop,
+                widgetStyle = appearance.widgetStyle.name,
+                widgetOpacity = appearance.widgetOpacity,
                 globalIslandEnabled = appearance.globalIslandEnabled,
                 islandHideInLandscape = appearance.islandHideInLandscape
             ),
@@ -137,8 +146,10 @@ object SettingsBackupManager {
             floatingLyricEnabled = prefs[floatingLyricEnabledKey] ?: false,
             floatingLyricFontSizeSp = (prefs[floatingLyricFontSizeSpKey] ?: 16f).coerceIn(12f, 26f),
             floatingLyricAlpha = (prefs[floatingLyricAlphaKey] ?: 0.88f).coerceIn(0.4f, 1.0f),
+            floatingLyricBgAlpha = (prefs[floatingLyricBgAlphaKey] ?: 0.0f).coerceIn(0.0f, 0.80f),
             floatingLyricShowTranslation = prefs[floatingLyricShowTranslationKey] ?: true,
-            floatingLyricLocked = prefs[floatingLyricLockedKey] ?: false
+            floatingLyricLocked = prefs[floatingLyricLockedKey] ?: false,
+            pauseOnOtherMediaAudio = prefs[pauseOnOtherMediaAudioKey] ?: true
         )
         return encodePayload(payload)
     }
@@ -168,6 +179,10 @@ object SettingsBackupManager {
                 manualScrimAlpha = dto.manualScrimAlpha,
                 followArtworkColor = dto.followArtworkColor,
                 listTextReadabilityBackdrop = dto.listTextReadabilityBackdrop,
+                widgetStyle = runCatching { WidgetStyle.valueOf(dto.widgetStyle) }
+                    .getOrDefault(current.widgetStyle),
+                widgetOpacity = dto.widgetOpacity
+                    .coerceIn(AppearanceSettings.MIN_WIDGET_OPACITY, AppearanceSettings.MAX_WIDGET_OPACITY),
                 globalIslandEnabled = dto.globalIslandEnabled,
                 islandHideInLandscape = dto.islandHideInLandscape
             )
@@ -181,8 +196,10 @@ object SettingsBackupManager {
             prefs[floatingLyricEnabledKey] = payload.floatingLyricEnabled
             prefs[floatingLyricFontSizeSpKey] = payload.floatingLyricFontSizeSp.coerceIn(12f, 26f)
             prefs[floatingLyricAlphaKey] = payload.floatingLyricAlpha.coerceIn(0.4f, 1.0f)
+            prefs[floatingLyricBgAlphaKey] = payload.floatingLyricBgAlpha.coerceIn(0.0f, 0.80f)
             prefs[floatingLyricShowTranslationKey] = payload.floatingLyricShowTranslation
             prefs[floatingLyricLockedKey] = payload.floatingLyricLocked
+            prefs[pauseOnOtherMediaAudioKey] = payload.pauseOnOtherMediaAudio
         }
         LyricOffsetStore.replaceAll(context, payload.lyricOffsets)
         CustomAudioSourceStore.replaceAll(context, payload.customAudioSources)

@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.rcmiku.music.R
 import com.rcmiku.music.appearance.BackdropMode
+import com.rcmiku.music.appearance.WallpaperZone
+import com.rcmiku.music.appearance.rememberAdaptiveGlassContentColors
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.snowflakeGlass
 import com.rcmiku.music.ui.navigation.Screen
@@ -29,30 +31,38 @@ import com.rcmiku.music.ui.navigation.Screen
 fun TopBar(navController: NavHostController, @StringRes titleRes: Int) {
     val appearance = LocalAppearanceSettings.current
     val useGlass = appearance.backdropMode != BackdropMode.SOLID_M3
+    val glassOpacity = (appearance.glassOpacity * 0.65f).coerceAtLeast(0.08f)
+    val adaptiveColors = rememberAdaptiveGlassContentColors(
+        zone = WallpaperZone.TOP,
+        glassOpacityOverride = glassOpacity
+    )
 
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = if (useGlass) Color.Transparent else Color.Unspecified
+            containerColor = if (useGlass) Color.Transparent else Color.Unspecified,
+            titleContentColor = adaptiveColors.primaryContent,
+            actionIconContentColor = adaptiveColors.iconTint
         ),
         modifier = if (useGlass) {
             Modifier
                 .fillMaxWidth()
                 .snowflakeGlass(
                     shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
-                    opacityOverride = (appearance.glassOpacity * 0.65f).coerceAtLeast(0.08f),
+                    opacityOverride = glassOpacity,
                     borderWidth = 0.5.dp
                 )
         } else {
             Modifier.fillMaxWidth()
         },
-        title = { Text(stringResource(titleRes)) },
+        title = { Text(stringResource(titleRes), color = adaptiveColors.primaryContent) },
         actions = {
             IconButton(onClick = {
                 navController.navigate(Screen.Search.route)
             }) {
                 Icon(
                     imageVector = Icons.Default.Search,
-                    contentDescription = stringResource(R.string.search)
+                    contentDescription = stringResource(R.string.search),
+                    tint = adaptiveColors.iconTint
                 )
             }
             IconButton(onClick = {
@@ -60,7 +70,8 @@ fun TopBar(navController: NavHostController, @StringRes titleRes: Int) {
             }) {
                 Icon(
                     imageVector = Icons.Outlined.Settings,
-                    contentDescription = stringResource(R.string.settings)
+                    contentDescription = stringResource(R.string.settings),
+                    tint = adaptiveColors.iconTint
                 )
             }
         }

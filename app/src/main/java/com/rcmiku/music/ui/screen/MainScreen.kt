@@ -90,6 +90,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import com.rcmiku.music.appearance.GlassRenderMode
 import com.rcmiku.music.appearance.WallpaperReadability
+import com.rcmiku.music.appearance.WallpaperZone
+import com.rcmiku.music.appearance.rememberAdaptiveGlassContentColors
+import com.rcmiku.music.playback.PlaybackSessionStore
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
 import com.rcmiku.music.ui.glass.LocalChromeHazeState
@@ -148,6 +151,17 @@ fun MainScreen() {
     val rootBackdropBounds = remember { PreblurredBackdropBounds() }
     var glassBackdropBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
+    // Lazily backfill 3-zone wallpaper luminance for upgraded users
+    LaunchedEffect(appearance.hasCustomWallpaper, appearance.customWallpaperVersion) {
+        if (appearance.hasCustomWallpaper &&
+            appearance.wallpaperTopLuminance == appearance.wallpaperLuminance &&
+            appearance.wallpaperMidLuminance == appearance.wallpaperLuminance &&
+            appearance.wallpaperBottomLuminance == appearance.wallpaperLuminance
+        ) {
+            WallpaperRepository.backfillZoneLuminancesIfNeeded(context)
+        }
+    }
+
     // Lazily ensure V1.2.4 split blur caches exist for upgraded users and decode glass blur on IO
     LaunchedEffect(
         appearance.backdropMode,
@@ -204,6 +218,7 @@ fun MainScreen() {
         mutableLongStateOf(playerState?.player?.duration ?: 0L)
     }
     val isPlaying = playerState?.isPlaying == true
+    val restoredProgress by PlaybackSessionStore.pendingRestoredProgress.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val showMiniPlayer = !isOnCropScreen && ((playerState?.player?.mediaItemCount ?: 0) != 0)
     val currentMediaId = playerState?.currentMediaItem?.mediaId
@@ -413,6 +428,10 @@ fun MainScreen() {
                                         .fillMaxWidth()
                                         .height(64.dp)
                                 ) {
+                                    val navColors = rememberAdaptiveGlassContentColors(
+                                        zone = WallpaperZone.BOTTOM,
+                                        glassOpacityOverride = 0.36f
+                                    )
                                     Row(
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -439,9 +458,13 @@ fun MainScreen() {
                                                     imageVector = item.icon,
                                                     contentDescription = stringResource(id = item.titleRes),
                                                     tint = if (selected) {
-                                                        MaterialTheme.colorScheme.primary
+                                                        if (navColors.isLightOnDark) {
+                                                            Color(0xFF9CD8FF)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.primary
+                                                        }
                                                     } else {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                                        navColors.secondaryContent
                                                     },
                                                     modifier = Modifier.size(if (selected) 28.dp else 25.dp)
                                                 )
@@ -473,11 +496,30 @@ fun MainScreen() {
                                         .defaultMinSize(minHeight = MiniPlayerHeight)
                                         .windowInsetsPadding(WindowInsets(bottom = bottomPadding)),
                                 ) {
-                                    playerState?.mediaMetadata?.let {
+                                    playerState?.mediaMetadata?.let { meta ->
+                                        val metaDuration = meta.extras?.getLong(
+                                            com.rcmiku.music.constants.MediaSessionConstants.EXTRA_DURATION_MS
+                                        ) ?: 0L
                                         PlayerTransform(
-                                            mediaMetadata = it,
-                                            positionProvider = { positionState.longValue },
-                                            durationProvider = { durationState.longValue },
+                                            mediaMetadata = meta,
+                                            positionProvider = {
+                                                PlaybackSessionStore.resolveDisplayPlaybackProgress(
+                                                    currentMediaId = currentMediaId,
+                                                    currentPositionMs = positionState.longValue,
+                                                    playerDurationMs = durationState.longValue,
+                                                    metadataDurationMs = metaDuration,
+                                                    restoredProgress = restoredProgress
+                                                ).first
+                                            },
+                                            durationProvider = {
+                                                PlaybackSessionStore.resolveDisplayPlaybackProgress(
+                                                    currentMediaId = currentMediaId,
+                                                    currentPositionMs = positionState.longValue,
+                                                    playerDurationMs = durationState.longValue,
+                                                    metadataDurationMs = metaDuration,
+                                                    restoredProgress = restoredProgress
+                                                ).second
+                                            },
                                             onBackPressed = { showPlayer = false },
                                             onClick = { showPlayer = true },
                                             onPositionUpdate = { updatePosition ->
