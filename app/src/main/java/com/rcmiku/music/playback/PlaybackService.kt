@@ -1123,7 +1123,19 @@ class PlaybackService : MediaSessionService() {
         lyricFetchJob?.cancel()
         currentParsedLyrics = ParsedLyrics.Empty
         currentLyricMediaId = mediaItem?.mediaId
-        if (mediaItem == null) return
+        if (mediaItem == null) {
+            FloatingLyricOverlayController.updateLyricProgress(
+                progress = com.rcmiku.music.utils.ActiveLyricProgress(
+                    primaryText = "",
+                    translation = null,
+                    progressFraction = 0f,
+                    lineKey = ""
+                ),
+                fallbackTitle = "",
+                hasParsedLyrics = false
+            )
+            return
+        }
         if (!floatingLyricEnabled.get() && !systemLyricPushEnabled.get()) return
         val mediaId = mediaItem.mediaId
         val meta = mediaItem.mediaMetadata
@@ -1211,7 +1223,8 @@ class PlaybackService : MediaSessionService() {
         if (wantFloat) {
             FloatingLyricOverlayController.updateLyricProgress(
                 progress = active,
-                fallbackTitle = player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty()
+                fallbackTitle = player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty(),
+                hasParsedLyrics = currentParsedLyrics !is ParsedLyrics.Empty
             )
         }
         if (wantPush && player.isPlaying) {

@@ -542,12 +542,8 @@ fun MainScreen() {
                     content = { padding ->
                         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                         val stableMiniPlayerBottom = navBarBottom + if (showNavigationBar) 80.dp else 8.dp
-                        val bottomPadding = when {
-                            showPlayer || isOnCropScreen -> 0.dp
-                            showNavigationBar -> padding.calculateBottomPadding()
-                            showMiniPlayer -> navBarBottom + 8.dp
-                            else -> navBarBottom
-                        }
+                        val tabBottomPadding = navBarBottom + 80.dp + if (showMiniPlayer) MiniPlayerHeight + 16.dp else 16.dp
+                        val secondaryBottomPadding = navBarBottom + if (showMiniPlayer) MiniPlayerHeight + 24.dp else 16.dp
 
                         if (!isOnCropScreen) {
                             Box(
@@ -603,8 +599,8 @@ fun MainScreen() {
                         ) {
                             NavGraph(
                                 navController = navController,
-                                bottomPadding = bottomPadding + if (showNavigationBar && !showPlayer) 8.dp else 0.dp,
-                                showMiniPlayer = showMiniPlayer
+                                tabBottomPadding = tabBottomPadding,
+                                secondaryBottomPadding = secondaryBottomPadding
                             )
                         }
                     }

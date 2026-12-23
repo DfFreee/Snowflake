@@ -33,7 +33,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -78,6 +78,7 @@ class PreblurredBackdropBounds {
 private class CardWindowPosition {
     var x: Float = 0f
     var y: Float = 0f
+    var hasMeasured: Boolean = false
 }
 
 @Immutable
@@ -258,10 +259,11 @@ fun Modifier.snowflakeGlass(
             val scrimColor = (if (preblurredBackdrop.isDark) Color(0xFF070C16) else Color(0xFFF6F9FF))
                 .copy(alpha = preblurredBackdrop.scrimAlpha)
             clipped
-                .onGloballyPositioned { coords ->
+                .onPlaced { coords ->
                     val pos = coords.positionInWindow()
                     cardPos.x = pos.x
                     cardPos.y = pos.y
+                    cardPos.hasMeasured = true
                 }
                 .drawWithCache {
                     val baseBrush = Brush.verticalGradient(
@@ -277,7 +279,7 @@ fun Modifier.snowflakeGlass(
                     )
                     onDrawBehind {
                         val bounds = preblurredBackdrop.bounds
-                        if (bounds.rootSize.width > 0 && bounds.rootSize.height > 0) {
+                        if (cardPos.hasMeasured && bounds.rootSize.width > 0 && bounds.rootSize.height > 0) {
                             val transform = GlassBackdropCropMath.computeTransformedBounds(
                                 srcWidth = alignedBitmap.width.toFloat(),
                                 srcHeight = alignedBitmap.height.toFloat(),

@@ -87,6 +87,8 @@ object FloatingLyricOverlayController {
     @Volatile
     private var currentLineKey = ""
     @Volatile
+    private var currentHasParsedLyrics = false
+    @Volatile
     private var appContext: Context? = null
 
     private var windowManager: WindowManager? = null
@@ -96,10 +98,10 @@ object FloatingLyricOverlayController {
     private var miniControlsRow: LinearLayout? = null
     private var bgButtonView: ImageView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
-    private var hideRunnable: Runnable? = null
     private var hideControlsRunnable: Runnable? = null
     private var attached = false
     private var isDragging = false
+    private var lastTargetAlpha = -1f
 
     fun init(context: Context) {
         val ctx = context.applicationContext
@@ -187,26 +189,30 @@ object FloatingLyricOverlayController {
     fun updatePlaying(playing: Boolean) {
         isPlaying = playing
         mainHandler.post {
-            hideRunnable?.let(mainHandler::removeCallbacks)
-            hideRunnable = null
-            if (playing) {
+            if (attached) {
+                applyViewAlpha(animated = true)
+            } else if (shouldShow()) {
                 applyStateAndRender()
-            } else {
-                val r = Runnable { detachView() }
-                hideRunnable = r
-                mainHandler.postDelayed(r, 5_000L)
             }
         }
     }
 
-    fun updateLyricProgress(progress: ActiveLyricProgress, fallbackTitle: String = "") {
+    fun updateLyricProgress(
+        progress: ActiveLyricProgress,
+        fallbackTitle: String = "",
+        hasParsedLyrics: Boolean = currentHasParsedLyrics
+    ) {
         currentPrimaryLine = progress.primaryText.trim().ifBlank { fallbackTitle.trim() }
         currentTranslationLine = progress.translation?.trim()?.takeIf { it.isNotEmpty() }
         currentProgressFraction = progress.progressFraction.coerceIn(0f, 1f)
         currentLineKey = progress.lineKey
+        currentHasParsedLyrics = hasParsedLyrics
         mainHandler.post {
-            if (attached) {
+            if (currentPrimaryLine.isBlank()) {
+                detachView()
+            } else if (attached) {
                 renderTexts()
+                applyViewAlpha(animated = true)
             } else if (shouldShow()) {
                 applyStateAndRender()
             }
@@ -215,18 +221,18 @@ object FloatingLyricOverlayController {
 
     fun updateLyricLine(primary: String, translation: String?) {
         updateLyricProgress(
-            ActiveLyricProgress(
+            progress = ActiveLyricProgress(
                 primaryText = primary,
                 translation = translation,
                 progressFraction = 0f,
                 lineKey = primary
-            )
+            ),
+            hasParsedLyrics = primary.isNotBlank()
         )
     }
 
     fun release() {
         mainHandler.post {
-            hideRunnable?.let(mainHandler::removeCallbacks)
             hideControlsRunnable?.let(mainHandler::removeCallbacks)
             detachView()
         }
@@ -234,26 +240,28 @@ object FloatingLyricOverlayController {
 
     private fun shouldShow(): Boolean {
         val ctx = appContext ?: return false
-        return config.enabled && Settings.canDrawOverlays(ctx) && isPlaying
+        return config.enabled && Settings.canDrawOverlays(ctx) && currentPrimaryLine.isNotBlank()
     }
 
     private fun applyStateAndRender() {
         val ctx = appContext ?: return
-        if (!config.enabled || !Settings.canDrawOverlays(ctx)) {
+        if (!config.enabled || !Settings.canDrawOverlays(ctx) || currentPrimaryLine.isBlank()) {
             detachView()
             return
         }
-        if (!isPlaying && !attached) return
         ensureView(ctx)
         updateLayoutParams(ctx)
         renderContainerBackground(ctx)
         renderTexts()
         if (!attached) {
+            lastTargetAlpha = -1f
+            applyViewAlpha(animated = false)
             runCatching {
                 windowManager?.addView(rootView, layoutParams)
                 attached = true
             }
         } else {
+            applyViewAlpha(animated = true)
             runCatching {
                 windowManager?.updateViewLayout(rootView, layoutParams)
             }
@@ -324,6 +332,7 @@ object FloatingLyricOverlayController {
             Toast.makeText(ctx, "已锁定穿透，可在灵动岛或播放页解锁", Toast.LENGTH_SHORT).show()
             controlsRow.visibility = View.GONE
             renderContainerBackground(ctx)
+            applyViewAlpha(animated = true)
         }
         val bgBtn = makeIconBtn(R.drawable.ic_lyric_bg_toggle, "切换底色") {
             scope.launch {
@@ -342,6 +351,7 @@ object FloatingLyricOverlayController {
             }
             controlsRow.visibility = View.GONE
             renderContainerBackground(ctx)
+            applyViewAlpha(animated = true)
         }
         val closeBtn = makeIconBtn(R.drawable.ic_lyric_close, "关闭悬浮歌词") {
             scope.launch { ctx.dataStore.edit { it[floatingLyricEnabledKey] = false } }
@@ -373,6 +383,7 @@ object FloatingLyricOverlayController {
                     dragged = false
                     isDragging = true
                     renderContainerBackground(ctx)
+                    applyViewAlpha(animated = true)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -406,6 +417,7 @@ object FloatingLyricOverlayController {
                         }
                     }
                     renderContainerBackground(ctx)
+                    applyViewAlpha(animated = true)
                     true
                 }
                 else -> false
@@ -438,9 +450,36 @@ object FloatingLyricOverlayController {
         val r = Runnable {
             miniControlsRow?.visibility = View.GONE
             renderContainerBackground(ctx)
+            applyViewAlpha(animated = true)
         }
         hideControlsRunnable = r
         mainHandler.postDelayed(r, 3_500L)
+    }
+
+    private fun applyViewAlpha(animated: Boolean = true) {
+        val container = rootView ?: return
+        val controlsShowing = miniControlsRow?.visibility == View.VISIBLE
+        val isInstrumentalOrNoLyric = FloatingLyricAlphaPolicy.isInstrumentalOrEmptyLyric(
+            primaryText = currentPrimaryLine,
+            hasParsedLyrics = currentHasParsedLyrics
+        )
+        val targetAlpha = FloatingLyricAlphaPolicy.resolveEffectiveAlpha(
+            baseAlpha = config.alpha,
+            isPlaying = isPlaying,
+            isInstrumentalOrNoLyric = isInstrumentalOrNoLyric,
+            isInteracting = isDragging || controlsShowing
+        )
+        if (abs(targetAlpha - lastTargetAlpha) < 0.005f) return
+        lastTargetAlpha = targetAlpha
+        container.animate().cancel()
+        if (animated && attached) {
+            container.animate()
+                .alpha(targetAlpha)
+                .setDuration(260L)
+                .start()
+        } else {
+            container.alpha = targetAlpha
+        }
     }
 
     private fun computeFixedWidthPx(ctx: Context): Int {
@@ -495,8 +534,8 @@ object FloatingLyricOverlayController {
         params.width = computeFixedWidthPx(ctx)
         params.flags = buildFlags(config.locked)
         params.y = config.yOffsetPx
-        primaryLyricView?.alpha = config.alpha
-        translationLyricView?.alpha = config.alpha
+        primaryLyricView?.alpha = 1f
+        translationLyricView?.alpha = 1f
         if (config.locked) {
             miniControlsRow?.visibility = View.GONE
         }
@@ -532,6 +571,8 @@ object FloatingLyricOverlayController {
     }
 
     private fun detachView() {
+        rootView?.animate()?.cancel()
+        lastTargetAlpha = -1f
         if (attached && rootView != null) {
             runCatching { windowManager?.removeView(rootView) }
         }

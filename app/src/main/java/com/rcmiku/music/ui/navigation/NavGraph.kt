@@ -17,7 +17,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import com.rcmiku.music.constants.EmphasizedAccelerateEasing
 import com.rcmiku.music.constants.EmphasizedDecelerateEasing
-import com.rcmiku.music.constants.MiniPlayerHeight
 import com.rcmiku.music.ui.screen.AlbumScreen
 import com.rcmiku.music.ui.screen.AlbumSublistScreen
 import com.rcmiku.music.ui.screen.AppearanceSettingsScreen
@@ -47,11 +46,10 @@ val LocalBottomContentPadding = staticCompositionLocalOf { 0.dp }
 @Composable
 fun NavGraph(
     navController: NavHostController,
-    bottomPadding: Dp,
-    showMiniPlayer: Boolean
+    tabBottomPadding: Dp,
+    secondaryBottomPadding: Dp
 ) {
-    val effectiveBottomPadding = bottomPadding + if (showMiniPlayer) MiniPlayerHeight + 16.dp else 16.dp
-    CompositionLocalProvider(LocalBottomContentPadding provides effectiveBottomPadding) {
+    CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
         SharedTransitionLayout {
             NavHost(
                 navController = navController,
@@ -90,86 +88,150 @@ fun NavGraph(
                 }
             ) {
             composable(Screen.Home.route) {
-                HomeScreen(
-                    navController = navController,
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedContentScope = this@composable
-                )
+                CompositionLocalProvider(LocalBottomContentPadding provides tabBottomPadding) {
+                    HomeScreen(
+                        navController = navController,
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedContentScope = this@composable
+                    )
+                }
             }
             composable(Screen.Explore.route) {
-                ExploreScreen(
-                    navController = navController,
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedContentScope = this@composable
-                )
+                CompositionLocalProvider(LocalBottomContentPadding provides tabBottomPadding) {
+                    ExploreScreen(
+                        navController = navController,
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedContentScope = this@composable
+                    )
+                }
             }
             composable(Screen.Library.route) {
-                LibraryScreen(
-                    navController = navController,
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedContentScope = this@composable
-                )
+                CompositionLocalProvider(LocalBottomContentPadding provides tabBottomPadding) {
+                    LibraryScreen(
+                        navController = navController,
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedContentScope = this@composable
+                    )
+                }
             }
-            composable(Screen.Settings.route) { SettingsScreen(navController = navController) }
-            composable(Screen.Login.route) { LoginScreen(navController = navController) }
-            composable(Screen.Search.route) { SearchScreen(navController = navController) }
-            composable(Screen.LocalMusic.route) { LocalMusicScreen(navController = navController) }
-            composable(Screen.PodcastLibrary.route) { PodcastLibraryScreen(navController = navController) }
-            composable(Screen.Recognize.route) { RecognizeScreen(navController = navController) }
-            composable(Screen.Appearance.route) { AppearanceSettingsScreen(navController = navController) }
-            composable(Screen.WallpaperCrop.route) { WallpaperCropScreen(navController = navController) }
-            composable(Screen.DislikedTracks.route) { DislikedTracksScreen(navController = navController) }
-            composable(Screen.ListeningStats.route) { ListeningStatsScreen(navController = navController) }
+            composable(Screen.Settings.route) {
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    SettingsScreen(navController = navController)
+                }
+            }
+            composable(Screen.Login.route) {
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    LoginScreen(navController = navController)
+                }
+            }
+            composable(Screen.Search.route) {
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    SearchScreen(navController = navController)
+                }
+            }
+            composable(Screen.LocalMusic.route) {
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    LocalMusicScreen(navController = navController)
+                }
+            }
+            composable(Screen.PodcastLibrary.route) {
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    PodcastLibraryScreen(navController = navController)
+                }
+            }
+            composable(Screen.Recognize.route) {
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    RecognizeScreen(navController = navController)
+                }
+            }
+            composable(Screen.Appearance.route) {
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    AppearanceSettingsScreen(navController = navController)
+                }
+            }
+            composable(Screen.WallpaperCrop.route) {
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    WallpaperCropScreen(navController = navController)
+                }
+            }
+            composable(Screen.DislikedTracks.route) {
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    DislikedTracksScreen(navController = navController)
+                }
+            }
+            composable(Screen.ListeningStats.route) {
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    ListeningStatsScreen(navController = navController)
+                }
+            }
             composable<PlaylistNav> {
-                PlaylistScreen(
-                    navController = navController,
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedContentScope = this@composable
-                )
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    PlaylistScreen(
+                        navController = navController,
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedContentScope = this@composable
+                    )
+                }
             }
             composable<AlbumNav> {
-                AlbumScreen(
-                    navController = navController,
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedContentScope = this@composable
-                )
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    AlbumScreen(
+                        navController = navController,
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedContentScope = this@composable
+                    )
+                }
             }
             composable(Screen.TopList.route) {
-                ListScreen(
-                    navController = navController,
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedContentScope = this@composable
-                )
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    ListScreen(
+                        navController = navController,
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedContentScope = this@composable
+                    )
+                }
             }
             composable(Screen.AlbumSublist.route) {
-                AlbumSublistScreen(
-                    navController = navController,
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedContentScope = this@composable
-                )
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    AlbumSublistScreen(
+                        navController = navController,
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedContentScope = this@composable
+                    )
+                }
             }
             composable<UserPlayListNav> {
-                UserPlaylistScreen(
-                    navController = navController,
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedContentScope = this@composable
-                )
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    UserPlaylistScreen(
+                        navController = navController,
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedContentScope = this@composable
+                    )
+                }
             }
             composable<RecordNav> {
-                RecordScreen(navController = navController)
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    RecordScreen(navController = navController)
+                }
             }
             composable<CloudSongNav> {
-                CloudSongScreen(navController = navController)
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    CloudSongScreen(navController = navController)
+                }
             }
             composable<ArtistNav> {
-                ArtistScreen(navController = navController)
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    ArtistScreen(navController = navController)
+                }
             }
             composable<RadioNav> {
-                ProgramRadioScreen(
-                    navController = navController,
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedContentScope = this@composable
-                )
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    ProgramRadioScreen(
+                        navController = navController,
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedContentScope = this@composable
+                    )
+                }
             }
             }
         }
