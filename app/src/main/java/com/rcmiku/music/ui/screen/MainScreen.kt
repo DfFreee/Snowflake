@@ -233,7 +233,10 @@ fun MainScreen() {
             )
             return@LaunchedEffect
         }
-        if (appearance.glassRenderMode == GlassRenderMode.SMOOTH_PREBLURRED && appearance.glassBlurDp > 0.5f) {
+        // Also decode the lightweight 1/4-res frosted wallpaper bitmap in REALTIME_HAZE mode
+        // so the Player/Lyric/Queue overlay (which disables offscreen Haze to prevent GPU flicker)
+        // still displays crisp window-aligned frosted glass.
+        if (appearance.glassBlurDp > 0.5f) {
             val decoded = withContext(Dispatchers.IO) {
                 val file = WallpaperRepository.glassBlurredFile(context)
                 if (file.isFile) {

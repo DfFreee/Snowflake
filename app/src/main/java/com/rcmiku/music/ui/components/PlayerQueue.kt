@@ -71,10 +71,6 @@ import com.rcmiku.music.extensions.currentMediaItems
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.removeSong
 import com.rcmiku.music.playback.IntelligenceModeState
-import com.rcmiku.music.ui.glass.LocalAppearanceSettings
-import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
-import com.rcmiku.music.ui.glass.LocalEffectiveDarkTheme
-import com.rcmiku.music.ui.glass.PlayerFrostedBackdrop
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.icons.DragHandle
 import com.rcmiku.music.ui.icons.FavoriteFill
@@ -123,13 +119,6 @@ fun PlayerQueue(
         modifier = Modifier.fillMaxHeight(),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            PlayerFrostedBackdrop(
-                settings = LocalAppearanceSettings.current,
-                accentColor = LocalArtworkAccentColor.current,
-                artworkUri = mediaMetadata.artworkUri?.toString(),
-                isLyricSurface = true,
-                modifier = Modifier.fillMaxSize()
-            )
             Column(
                 modifier = Modifier
                     .fillMaxSize()

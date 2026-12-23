@@ -126,10 +126,6 @@ import kotlinx.coroutines.flow.map
 import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
 import com.rcmiku.music.ui.designsystem.SnowflakeSlider
-import com.rcmiku.music.ui.glass.LocalAppearanceSettings
-import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
-import com.rcmiku.music.ui.glass.LocalEffectiveDarkTheme
-import com.rcmiku.music.ui.glass.PlayerFrostedBackdrop
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.icons.PauseFill
 import com.rcmiku.music.ui.icons.SkipNextFill
@@ -365,14 +361,6 @@ fun Lyric(
         modifier = Modifier.fillMaxHeight(),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            val isDark = LocalEffectiveDarkTheme.current
-            PlayerFrostedBackdrop(
-                settings = LocalAppearanceSettings.current,
-                accentColor = LocalArtworkAccentColor.current,
-                artworkUri = mediaMetadata.artworkUri?.toString(),
-                isLyricSurface = true,
-                modifier = Modifier.fillMaxSize()
-            )
             Column(
                 modifier = Modifier
                     .fillMaxSize()

@@ -110,10 +110,7 @@ import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.music.ui.designsystem.SnowflakeSlider
-import com.rcmiku.music.ui.glass.LocalAppearanceSettings
-import com.rcmiku.music.ui.glass.LocalArtworkAccentColor
 import com.rcmiku.music.ui.glass.LocalEffectiveDarkTheme
-import com.rcmiku.music.ui.glass.PlayerFrostedBackdrop
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.icons.Album
 import com.rcmiku.music.ui.icons.Artist
@@ -294,16 +291,9 @@ fun Player(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             val isDark = LocalEffectiveDarkTheme.current
-            val accent = LocalArtworkAccentColor.current
             val subtleChromeBorder = BorderStroke(
                 width = 1.dp,
                 color = if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.85f)
-            )
-            PlayerFrostedBackdrop(
-                settings = LocalAppearanceSettings.current,
-                accentColor = accent,
-                artworkUri = mediaMetadata.artworkUri?.toString(),
-                modifier = Modifier.fillMaxSize()
             )
             Column(
                 modifier = Modifier

@@ -18,6 +18,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
@@ -65,6 +66,7 @@ val LocalAppearanceSettings = compositionLocalOf { AppearanceSettings() }
 val LocalArtworkAccentColor = compositionLocalOf { Color(AppearanceSettings.DEFAULT_DOMINANT_ARGB) }
 val LocalPreblurredGlassBackdrop = compositionLocalOf<PreblurredGlassBackdrop?> { null }
 val LocalEffectiveDarkTheme = compositionLocalOf { false }
+val LocalDisableRealtimeHaze = staticCompositionLocalOf { false }
 val LocalUiStyleMode = compositionLocalOf { com.rcmiku.music.appearance.UiStyleMode.LIQUID_GLASS }
 
 /**
@@ -166,7 +168,8 @@ fun Modifier.snowflakeGlass(
     val baseSurface = tintColor ?: if (isDark) Color(0xFF101828) else Color(0xFFF6FAFF)
 
     val isLiquid = settings.glassStyle == GlassStyle.LIQUID_GLASS
-    val useRealtimeHaze = settings.glassRenderMode == GlassRenderMode.REALTIME_HAZE &&
+    val useRealtimeHaze = !LocalDisableRealtimeHaze.current &&
+        settings.glassRenderMode == GlassRenderMode.REALTIME_HAZE &&
         hazeState != null &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         effectiveBlur > 0.dp
