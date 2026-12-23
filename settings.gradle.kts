@@ -1,7 +1,6 @@
 @file:Suppress("UnstableApiUsage")
-val isCiBuild = System.getenv("CI")?.equals("true", ignoreCase = true) == true
-
 pluginManagement {
+    val isCiBuild = System.getenv("CI")?.equals("true", ignoreCase = true) == true
     repositories {
         google {
             content {
@@ -19,6 +18,7 @@ pluginManagement {
     }
 }
 dependencyResolutionManagement {
+    val isCiBuild = System.getenv("CI")?.equals("true", ignoreCase = true) == true
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
