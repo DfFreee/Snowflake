@@ -130,6 +130,7 @@ import com.rcmiku.music.ui.icons.LibraryAdd
 import com.rcmiku.music.ui.icons.LibraryAddCheck
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.navigation.LocalBottomContentPadding
+import com.rcmiku.music.utils.LikedPlaylistEntry
 import com.rcmiku.music.utils.TrackFilterAndSort
 import com.rcmiku.music.utils.TrackSortMode
 import com.rcmiku.music.utils.formatPlayCount
@@ -200,11 +201,37 @@ fun PlaylistScreen(
     val biliFavoritesAll by remember { BiliFavoriteStore.observeAll(context) }
         .collectAsState(initial = emptyList())
     val biliFavorites = if (isLikedPlaylist) biliFavoritesAll else emptyList()
+    val trackAddedAtMap = remember(detail) {
+        detail?.trackAddedAtMap().orEmpty()
+    }
+    val allMergedLikedEntries = remember(tracks, trackAddedAtMap, biliFavorites, isLikedPlaylist) {
+        if (isLikedPlaylist) {
+            TrackFilterAndSort.mergeAndSortLikedEntries(
+                songs = tracks,
+                trackAddedAtMap = trackAddedAtMap,
+                biliFavorites = biliFavorites,
+                query = "",
+                sortMode = TrackSortMode.DEFAULT
+            )
+        } else {
+            emptyList()
+        }
+    }
+    val displayedLikedEntries = remember(tracks, trackAddedAtMap, biliFavorites, filterQuery, sortMode, isLikedPlaylist) {
+        if (isLikedPlaylist) {
+            TrackFilterAndSort.mergeAndSortLikedEntries(
+                songs = tracks,
+                trackAddedAtMap = trackAddedAtMap,
+                biliFavorites = biliFavorites,
+                query = filterQuery,
+                sortMode = sortMode
+            )
+        } else {
+            emptyList()
+        }
+    }
     val displayedTracks = remember(tracks, filterQuery, sortMode) {
         TrackFilterAndSort.filterAndSortSongs(tracks, filterQuery, sortMode)
-    }
-    val displayedBiliFavorites = remember(biliFavorites, filterQuery, sortMode) {
-        TrackFilterAndSort.filterAndSortBiliTracks(biliFavorites, filterQuery, sortMode)
     }
     val isOwner = remember(detail, currentUserId, isLikedPlaylist) {
         isLikedPlaylist || (currentUserId > 0L && detail?.creator?.userId == currentUserId)
@@ -219,10 +246,14 @@ fun PlaylistScreen(
         val controller = mediaController
         val d = detail
         if (controller != null && d != null) {
-            if (biliFavorites.isNotEmpty()) {
+            if (isLikedPlaylist && biliFavorites.isNotEmpty()) {
                 IntelligenceModeState.setActive(false)
-                val merged = biliFavorites.toBiliFavoriteMediaItemList() +
-                    tracks.toMediaItemList(sourceId = d.id)
+                val merged = allMergedLikedEntries.map { entry ->
+                    when (entry) {
+                        is LikedPlaylistEntry.Netease -> listOf(entry.song).toMediaItemList(sourceId = d.id).first()
+                        is LikedPlaylistEntry.Bili -> listOf(entry.track).toBiliFavoriteMediaItemList().first()
+                    }
+                }
                 controller.setMediaItems(merged)
                 if (targetMediaId != null) {
                     controller.playMediaAtMediaId(targetMediaId)
@@ -582,108 +613,177 @@ fun PlaylistScreen(
                                 }
                             }
 
-                            if (isLikedPlaylist && displayedBiliFavorites.isNotEmpty()) {
-                                itemsIndexed(displayedBiliFavorites, key = { _, it -> "bili_fav_${it.bvid}" }) { _, biliTrack ->
-                                    val isBiliChecked = biliTrack.bvid in selectedBiliBvids
-                                    val isBiliActive = currentRawMediaId == BiliMediaId.fromBvid(biliTrack.bvid)
-                                    BiliFavoriteRow(
-                                        track = biliTrack,
-                                        isActive = isBiliActive,
-                                        multiSelectActive = multiSelect.isActive,
-                                        checked = isBiliChecked,
-                                        onClick = {
-                                            if (multiSelect.isActive) {
-                                                selectedBiliBvids = if (isBiliChecked) {
-                                                    selectedBiliBvids - biliTrack.bvid
-                                                } else {
-                                                    selectedBiliBvids + biliTrack.bvid
-                                                }
-                                            } else {
-                                                playMergedLikedQueue(BiliMediaId.fromBvid(biliTrack.bvid))
-                                            }
-                                        },
-                                        onLongClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            if (!multiSelect.isActive) {
-                                                multiSelect.enter()
-                                                selectedBiliBvids = setOf(biliTrack.bvid)
-                                            } else {
-                                                selectedBiliBvids = if (isBiliChecked) {
-                                                    selectedBiliBvids - biliTrack.bvid
-                                                } else {
-                                                    selectedBiliBvids + biliTrack.bvid
-                                                }
-                                            }
-                                        },
-                                        onUnlike = {
-                                            coroutineScope.launch {
-                                                BiliFavoriteStore.removeBvids(context, listOf(biliTrack.bvid))
-                                                Toast.makeText(context, "已取消收藏", Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-
-                            itemsIndexed(displayedTracks, key = { idx, song -> "pl_${song.id}_$idx" }) { index, song ->
-                                val isChecked = song.id in multiSelect.selectedKeys
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .animateItem()
-                                        .background(
-                                            if (isChecked) {
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
-                                            } else {
-                                                Color.Transparent
-                                            }
-                                        )
-                                        .combinedClickable(
-                                            onClick = {
-                                                if (multiSelect.isActive) {
-                                                    multiSelect.toggle(song.id)
-                                                } else {
-                                                    playMergedLikedQueue(song.id.toString())
-                                                }
-                                            },
-                                            onLongClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                if (!multiSelect.isActive) {
-                                                    multiSelect.enter(song.id)
-                                                } else {
-                                                    multiSelect.toggle(song.id)
-                                                }
-                                            }
-                                        )
-                                        .padding(start = if (multiSelect.isActive) 8.dp else 0.dp)
-                                ) {
-                                    MultiSelectCheckbox(
-                                        visible = multiSelect.isActive,
-                                        checked = isChecked,
-                                        onToggle = { multiSelect.toggle(song.id) }
-                                    )
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        SongListItem(
-                                            song = song,
-                                            isPlaying = isPlaying,
-                                            showLikedIcon = song.id in songIds,
-                                            isActive = currentMediaId == song.id,
-                                            songIndex = index + 1,
-                                            trailingContent = {
-                                                if (!multiSelect.isActive) {
-                                                    IconButton(onClick = {
-                                                        selectSong = song
-                                                        openBottomSheet = true
-                                                    }) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.MoreVert,
-                                                            contentDescription = stringResource(R.string.more)
-                                                        )
+                            if (isLikedPlaylist) {
+                                itemsIndexed(displayedLikedEntries, key = { _, entry -> entry.stableKey }) { index, entry ->
+                                    when (entry) {
+                                        is LikedPlaylistEntry.Bili -> {
+                                            val biliTrack = entry.track
+                                            val isBiliChecked = biliTrack.bvid in selectedBiliBvids
+                                            val isBiliActive = currentRawMediaId == BiliMediaId.fromBvid(biliTrack.bvid)
+                                            BiliFavoriteRow(
+                                                track = biliTrack,
+                                                isActive = isBiliActive,
+                                                multiSelectActive = multiSelect.isActive,
+                                                checked = isBiliChecked,
+                                                onClick = {
+                                                    if (multiSelect.isActive) {
+                                                        selectedBiliBvids = if (isBiliChecked) {
+                                                            selectedBiliBvids - biliTrack.bvid
+                                                        } else {
+                                                            selectedBiliBvids + biliTrack.bvid
+                                                        }
+                                                    } else {
+                                                        playMergedLikedQueue(BiliMediaId.fromBvid(biliTrack.bvid))
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    if (!multiSelect.isActive) {
+                                                        multiSelect.enter()
+                                                        selectedBiliBvids = setOf(biliTrack.bvid)
+                                                    } else {
+                                                        selectedBiliBvids = if (isBiliChecked) {
+                                                            selectedBiliBvids - biliTrack.bvid
+                                                        } else {
+                                                            selectedBiliBvids + biliTrack.bvid
+                                                        }
+                                                    }
+                                                },
+                                                onUnlike = {
+                                                    coroutineScope.launch {
+                                                        BiliFavoriteStore.removeBvids(context, listOf(biliTrack.bvid))
+                                                        Toast.makeText(context, "已取消收藏", Toast.LENGTH_SHORT).show()
                                                     }
                                                 }
+                                            )
+                                        }
+
+                                        is LikedPlaylistEntry.Netease -> {
+                                            val song = entry.song
+                                            val isChecked = song.id in multiSelect.selectedKeys
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .animateItem()
+                                                    .background(
+                                                        if (isChecked) {
+                                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                                                        } else {
+                                                            Color.Transparent
+                                                        }
+                                                    )
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            if (multiSelect.isActive) {
+                                                                multiSelect.toggle(song.id)
+                                                            } else {
+                                                                playMergedLikedQueue(song.id.toString())
+                                                            }
+                                                        },
+                                                        onLongClick = {
+                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            if (!multiSelect.isActive) {
+                                                                multiSelect.enter(song.id)
+                                                            } else {
+                                                                multiSelect.toggle(song.id)
+                                                            }
+                                                        }
+                                                    )
+                                                    .padding(start = if (multiSelect.isActive) 8.dp else 0.dp)
+                                            ) {
+                                                MultiSelectCheckbox(
+                                                    visible = multiSelect.isActive,
+                                                    checked = isChecked,
+                                                    onToggle = { multiSelect.toggle(song.id) }
+                                                )
+                                                Box(modifier = Modifier.weight(1f)) {
+                                                    SongListItem(
+                                                        song = song,
+                                                        isPlaying = isPlaying,
+                                                        showLikedIcon = song.id in songIds,
+                                                        isActive = currentMediaId == song.id,
+                                                        songIndex = index + 1,
+                                                        trailingContent = {
+                                                            if (!multiSelect.isActive) {
+                                                                IconButton(onClick = {
+                                                                    selectSong = song
+                                                                    openBottomSheet = true
+                                                                }) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Default.MoreVert,
+                                                                        contentDescription = stringResource(R.string.more)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    )
+                                                }
                                             }
+                                        }
+                                    }
+                                }
+                            } else {
+                                itemsIndexed(displayedTracks, key = { idx, song -> "pl_${song.id}_$idx" }) { index, song ->
+                                    val isChecked = song.id in multiSelect.selectedKeys
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .animateItem()
+                                            .background(
+                                                if (isChecked) {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                                                } else {
+                                                    Color.Transparent
+                                                }
+                                            )
+                                            .combinedClickable(
+                                                onClick = {
+                                                    if (multiSelect.isActive) {
+                                                        multiSelect.toggle(song.id)
+                                                    } else {
+                                                        playMergedLikedQueue(song.id.toString())
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    if (!multiSelect.isActive) {
+                                                        multiSelect.enter(song.id)
+                                                    } else {
+                                                        multiSelect.toggle(song.id)
+                                                    }
+                                                }
+                                            )
+                                            .padding(start = if (multiSelect.isActive) 8.dp else 0.dp)
+                                    ) {
+                                        MultiSelectCheckbox(
+                                            visible = multiSelect.isActive,
+                                            checked = isChecked,
+                                            onToggle = { multiSelect.toggle(song.id) }
                                         )
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            SongListItem(
+                                                song = song,
+                                                isPlaying = isPlaying,
+                                                showLikedIcon = song.id in songIds,
+                                                isActive = currentMediaId == song.id,
+                                                songIndex = index + 1,
+                                                trailingContent = {
+                                                    if (!multiSelect.isActive) {
+                                                        IconButton(onClick = {
+                                                            selectSong = song
+                                                            openBottomSheet = true
+                                                        }) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.MoreVert,
+                                                                contentDescription = stringResource(R.string.more)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }

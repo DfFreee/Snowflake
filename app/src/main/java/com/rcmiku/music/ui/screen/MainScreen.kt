@@ -67,6 +67,7 @@ import com.rcmiku.music.constants.EmphasizedDecelerateEasing
 import com.rcmiku.music.constants.MiniPlayerHeight
 import com.rcmiku.music.constants.autoCheckUpdateKey
 import com.rcmiku.music.constants.currentPlayMediaIdKey
+import com.rcmiku.music.constants.lastSeenChangelogVersionCodeKey
 import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.data.DislikeFeedbackBus
@@ -79,9 +80,14 @@ import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.recognize.RecognizeCaptureHub
 import com.rcmiku.music.ui.components.AppUpdateDialog
 import com.rcmiku.music.ui.components.InAppDynamicIsland
+import com.rcmiku.music.ui.components.ReleaseNotesDialog
 import com.rcmiku.music.ui.components.tabs
 import com.rcmiku.music.update.AppUpdateManager
 import com.rcmiku.music.update.AvailableUpdate
+import com.rcmiku.music.update.ReleaseNotesCatalog
+import com.rcmiku.music.utils.dataStore
+import androidx.datastore.preferences.core.edit
+import kotlinx.coroutines.flow.first
 import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.compose.ui.graphics.ImageBitmap
@@ -142,6 +148,34 @@ fun MainScreen() {
     val isOnline by NetworkConnectivityMonitor.isOnline.collectAsState()
     val autoCheckUpdate by rememberPreference(autoCheckUpdateKey, true)
     var pendingUpdate by remember { mutableStateOf<AvailableUpdate?>(null) }
+    var showWhatsNewDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val prefs = context.dataStore.data.first()
+        val lastSeen = prefs[lastSeenChangelogVersionCodeKey] ?: -1
+        val pkgInfo = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }.getOrNull()
+        val firstInstall = pkgInfo?.firstInstallTime ?: 0L
+        val lastUpdate = pkgInfo?.lastUpdateTime ?: 0L
+        val hasExistingData = (prefs[ncmCookieKey]?.isNotEmpty() == true) ||
+            (prefs[currentPlayMediaIdKey] ?: 0L) > 0L ||
+            appearance.hasCustomWallpaper
+        val shouldShow = ReleaseNotesCatalog.shouldShowWhatsNewDialog(
+            currentVersionCode = ReleaseNotesCatalog.CURRENT_VERSION_CODE,
+            lastSeenVersionCode = lastSeen,
+            firstInstallTimeMs = firstInstall,
+            lastUpdateTimeMs = lastUpdate,
+            hasExistingUserData = hasExistingData
+        )
+        if (shouldShow) {
+            showWhatsNewDialog = true
+        } else if (lastSeen < ReleaseNotesCatalog.CURRENT_VERSION_CODE) {
+            context.dataStore.edit {
+                it[lastSeenChangelogVersionCodeKey] = ReleaseNotesCatalog.CURRENT_VERSION_CODE
+            }
+        }
+    }
 
     LaunchedEffect(autoCheckUpdate) {
         if (!autoCheckUpdate) return@LaunchedEffect
@@ -634,6 +668,20 @@ fun MainScreen() {
                     AppUpdateDialog(
                         update = update,
                         onDismiss = { pendingUpdate = null }
+                    )
+                }
+
+                if (showWhatsNewDialog) {
+                    ReleaseNotesDialog(
+                        entry = ReleaseNotesCatalog.currentNotes,
+                        onDismiss = {
+                            showWhatsNewDialog = false
+                            scope.launch {
+                                context.dataStore.edit {
+                                    it[lastSeenChangelogVersionCodeKey] = ReleaseNotesCatalog.CURRENT_VERSION_CODE
+                                }
+                            }
+                        }
                     )
                 }
             }

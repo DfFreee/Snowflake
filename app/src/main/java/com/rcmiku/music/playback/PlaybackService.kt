@@ -1015,7 +1015,35 @@ class PlaybackService : MediaSessionService() {
         }
         scope.launch {
             LyricOffsetStore.observeAll(applicationContext)
-                .collect { offsets -> lyricOffsetsMap = offsets }
+                .collect { offsets ->
+                    lyricOffsetsMap = offsets
+                    mainHandler.post {
+                        mediaSession?.player?.let(::pushCurrentLyricToOverlaysNow)
+                    }
+                }
+        }
+        scope.launch {
+            var lastCurrentBinding: com.rcmiku.music.data.CustomLyricBinding? = null
+            CustomLyricBindingStore.observeAll(applicationContext)
+                .map { bindings ->
+                    val currentId = currentLyricMediaId
+                    currentId to (currentId?.let { bindings[it] })
+                }
+                .distinctUntilChanged()
+                .collect { (currentId, binding) ->
+                    if (currentId != null && binding != lastCurrentBinding) {
+                        lastCurrentBinding = binding
+                        mainHandler.post {
+                            mediaSession?.player?.currentMediaItem?.let { item ->
+                                if (item.mediaId == currentId) {
+                                    loadLyricsForOverlay(item)
+                                }
+                            }
+                        }
+                    } else {
+                        lastCurrentBinding = binding
+                    }
+                }
         }
         scope.launch {
             applicationContext.dataStore.data
@@ -1161,7 +1189,50 @@ class PlaybackService : MediaSessionService() {
                         romalrc = resp.romalrc?.lyric
                     )
                 }
+                mainHandler.post {
+                    mediaSession?.player?.let(::pushCurrentLyricToOverlaysNow)
+                }
             }
+        }
+    }
+
+    private fun pushCurrentLyricToOverlaysNow(player: Player) {
+        val wantFloat = floatingLyricEnabled.get()
+        val wantPush = systemLyricPushEnabled.get()
+        if (!wantFloat && !wantPush) return
+        val mediaId = player.currentMediaItem?.mediaId ?: return
+        if (currentLyricMediaId != mediaId && lyricFetchJob?.isActive != true) {
+            loadLyricsForOverlay(player.currentMediaItem)
+            return
+        }
+        val offsetMs = lyricOffsetsMap[mediaId] ?: 0L
+        val effectiveMs = (player.currentPosition + offsetMs).coerceAtLeast(0L)
+        val (lineText, transText) = when (val parsed = currentParsedLyrics) {
+            is ParsedLyrics.Karaoke -> {
+                val idx = YrcParser.findActiveKaraokeLineIndex(parsed.lines, effectiveMs)
+                val line = parsed.lines.getOrNull(idx)
+                (line?.fullText.orEmpty()) to line?.translation
+            }
+            is ParsedLyrics.PlainLrc -> {
+                val idx = YrcParser.findActivePlainLineIndex(parsed.lines, effectiveMs)
+                val line = parsed.lines.getOrNull(idx)
+                (line?.text.orEmpty()) to line?.translation
+            }
+            ParsedLyrics.Empty -> "" to null
+        }
+        if (wantFloat) {
+            FloatingLyricOverlayController.updateLyricLine(
+                primary = lineText.ifBlank { player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty() },
+                translation = transText
+            )
+        }
+        if (wantPush && player.isPlaying) {
+            SystemLyricBridge.publishLyricLine(
+                context = applicationContext,
+                enabled = true,
+                lyricText = lineText,
+                isPlaying = true
+            )
         }
     }
 
@@ -1169,44 +1240,9 @@ class PlaybackService : MediaSessionService() {
         if (lyricSyncJob?.isActive == true) return
         lyricSyncJob = scope.launch {
             while (isActive) {
-                delay(450L)
+                delay(250L)
                 if (!player.isPlaying) break
-                val wantFloat = floatingLyricEnabled.get()
-                val wantPush = systemLyricPushEnabled.get()
-                if (!wantFloat && !wantPush) continue
-                val mediaId = player.currentMediaItem?.mediaId ?: continue
-                if (currentLyricMediaId != mediaId && lyricFetchJob?.isActive != true) {
-                    loadLyricsForOverlay(player.currentMediaItem)
-                }
-                val offsetMs = lyricOffsetsMap[mediaId] ?: 0L
-                val effectiveMs = (player.currentPosition + offsetMs).coerceAtLeast(0L)
-                val (lineText, transText) = when (val parsed = currentParsedLyrics) {
-                    is ParsedLyrics.Karaoke -> {
-                        val idx = YrcParser.findActiveKaraokeLineIndex(parsed.lines, effectiveMs)
-                        val line = parsed.lines.getOrNull(idx)
-                        (line?.fullText.orEmpty()) to line?.translation
-                    }
-                    is ParsedLyrics.PlainLrc -> {
-                        val idx = YrcParser.findActivePlainLineIndex(parsed.lines, effectiveMs)
-                        val line = parsed.lines.getOrNull(idx)
-                        (line?.text.orEmpty()) to line?.translation
-                    }
-                    ParsedLyrics.Empty -> "" to null
-                }
-                if (wantFloat) {
-                    FloatingLyricOverlayController.updateLyricLine(
-                        primary = lineText.ifBlank { player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty() },
-                        translation = transText
-                    )
-                }
-                if (wantPush) {
-                    SystemLyricBridge.publishLyricLine(
-                        context = applicationContext,
-                        enabled = true,
-                        lyricText = lineText,
-                        isPlaying = true
-                    )
-                }
+                pushCurrentLyricToOverlaysNow(player)
             }
         }
     }

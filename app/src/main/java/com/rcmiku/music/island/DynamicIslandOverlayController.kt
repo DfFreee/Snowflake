@@ -22,6 +22,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -103,6 +104,9 @@ import com.rcmiku.music.constants.floatingLyricEnabledKey
 import com.rcmiku.music.constants.floatingLyricLockedKey
 import com.rcmiku.music.data.BiliFavoriteStore
 import com.rcmiku.music.data.CustomLyricBindingStore
+import com.rcmiku.music.data.CustomLyricFontState
+import com.rcmiku.music.data.CustomLyricFontStore
+import com.rcmiku.music.data.LyricOffsetStore
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.utils.BiliLyricMatcher
@@ -904,6 +908,16 @@ private fun TransientDynamicIslandContent(
     val floatingLyricLocked by remember {
         context.dataStore.data.map { it[floatingLyricLockedKey] ?: false }
     }.collectAsState(initial = false)
+    val customLyricFontState by remember {
+        CustomLyricFontStore.observeFontState(context)
+    }.collectAsState(initial = CustomLyricFontState())
+    val customLyricFontFamily = remember(customLyricFontState) {
+        CustomLyricFontStore.resolveComposeFontFamily(context, customLyricFontState)
+    }
+    val lyricOffsetsMap by remember {
+        LyricOffsetStore.observeAll(context)
+    }.collectAsState(initial = emptyMap())
+    val currentLyricOffsetMs = mediaId?.let { lyricOffsetsMap[it] } ?: 0L
     val isIntelligence by IntelligenceModeState.active.collectAsState()
 
     // Guarantee enter animation runs cleanly after first composed frame, with forced fallback.
@@ -1098,10 +1112,11 @@ private fun TransientDynamicIslandContent(
         parsedLyrics = loaded
     }
 
-    val currentLyricLine = remember(parsedLyrics, positionMs) {
+    val currentLyricLine = remember(parsedLyrics, positionMs, currentLyricOffsetMs) {
+        val effectivePosMs = (positionMs + currentLyricOffsetMs).coerceAtLeast(0L)
         when (val lyrics = parsedLyrics) {
-            is ParsedLyrics.Karaoke -> lyrics.lines.lastOrNull { it.startMs <= positionMs }?.fullText?.trim().orEmpty()
-            is ParsedLyrics.PlainLrc -> lyrics.lines.lastOrNull { it.time <= positionMs }?.text?.trim().orEmpty()
+            is ParsedLyrics.Karaoke -> lyrics.lines.lastOrNull { it.startMs <= effectivePosMs }?.fullText?.trim().orEmpty()
+            is ParsedLyrics.PlainLrc -> lyrics.lines.lastOrNull { it.time <= effectivePosMs }?.text?.trim().orEmpty()
             ParsedLyrics.Empty -> ""
         }
     }
@@ -1374,13 +1389,22 @@ private fun TransientDynamicIslandContent(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 if (currentLyricLine.isNotBlank()) {
-                                    Text(
-                                        text = currentLyricLine,
-                                        color = Color(0xFF7CD4FF),
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    androidx.compose.runtime.key(currentLyricLine) {
+                                        Text(
+                                            text = currentLyricLine,
+                                            color = Color(0xFF7CD4FF),
+                                            fontSize = 11.sp,
+                                            fontFamily = customLyricFontFamily,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .basicMarquee(
+                                                    iterations = Int.MAX_VALUE,
+                                                    initialDelayMillis = 800,
+                                                    velocity = 36.dp
+                                                )
+                                        )
+                                    }
                                 }
                             }
                             if (onlineId != null) {

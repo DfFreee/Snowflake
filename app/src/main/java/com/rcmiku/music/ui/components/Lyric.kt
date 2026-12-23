@@ -1,5 +1,12 @@
 package com.rcmiku.music.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.rcmiku.music.data.CustomLyricFontState
+import com.rcmiku.music.data.CustomLyricFontStore
+
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -163,6 +170,7 @@ fun Lyric(
     val searchCandidates by lyricViewModel.searchCandidates.collectAsState()
     val isSearchingLyric by lyricViewModel.isSearching.collectAsState()
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     var showTranslation by rememberPreference(showLyricTranslationKey, true)
     var showRomaji by rememberPreference(showLyricRomajiKey, false)
     var lyricFontScale by rememberPreference(lyricFontScaleKey, 1.0f)
@@ -175,6 +183,25 @@ fun Lyric(
         context.dataStore.data.map { it[floatingLyricLockedKey] ?: false }
     }.collectAsState(initial = false)
     val lyricOffsetMs = currentMediaId?.let { lyricOffsets[it] } ?: 0L
+    val customFontState by remember { CustomLyricFontStore.observeFontState(context) }
+        .collectAsState(initial = CustomLyricFontState())
+    val customFontFamily = remember(customFontState) {
+        CustomLyricFontStore.resolveComposeFontFamily(context, customFontState)
+    }
+    val importFontLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            CustomLyricFontStore.importFromUri(context, uri)
+                .onSuccess { state ->
+                    Toast.makeText(context, "已导入歌词字体：${state.displayName}", Toast.LENGTH_SHORT).show()
+                }
+                .onFailure { err ->
+                    Toast.makeText(context, err.message ?: "导入字体失败", Toast.LENGTH_SHORT).show()
+                }
+        }
+    }
     var showTunePanel by remember { mutableStateOf(false) }
     var showLyricSearchSheet by remember { mutableStateOf(false) }
     val isBiliTrack = BiliMediaId.isBili(currentMediaId)
@@ -211,6 +238,9 @@ fun Lyric(
 
     var currentIndex by remember { mutableIntStateOf(0) }
     var autoScrollEnabled by remember { mutableStateOf(true) }
+    LaunchedEffect(lyricOffsetMs) {
+        autoScrollEnabled = true
+    }
     var smoothPositionMs by remember(currentMediaId) { mutableLongStateOf(position) }
     val effectiveLyricPositionMs = (smoothPositionMs + lyricOffsetMs).coerceAtLeast(0L)
 
@@ -452,7 +482,7 @@ fun Lyric(
                             )
                             LaunchedEffect(activeIndex, autoScrollEnabled) {
                                 currentIndex = activeIndex
-                                if (autoScrollEnabled && activeIndex > 0) {
+                                if (autoScrollEnabled && activeIndex >= 0) {
                                     val targetIndex = maxOf(activeIndex - 2, 0)
                                     val visibleItem =
                                         listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
@@ -484,6 +514,7 @@ fun Lyric(
                                         isCurrent = index == currentIndex,
                                         positionMs = effectiveLyricPositionMs,
                                         fontScale = lyricFontScale.coerceIn(0.8f, 1.4f),
+                                        fontFamily = customFontFamily,
                                         showTranslation = showTranslation,
                                         showRomaji = showRomaji,
                                         onClick = {
@@ -492,6 +523,24 @@ fun Lyric(
                                             smoothPositionMs = targetPos
                                             currentIndex = index
                                             autoScrollEnabled = true
+                                        },
+                                        onLongClick = {
+                                            val id = currentMediaId ?: return@KaraokeLyricLineItem
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            val playbackPos = mediaController?.currentPosition ?: smoothPositionMs
+                                            val newOffset = LyricOffsetStore.computeAlignLineOffsetMs(
+                                                lineTimeMs = line.startMs,
+                                                playbackPositionMs = playbackPos
+                                            )
+                                            autoScrollEnabled = true
+                                            coroutineScope.launch {
+                                                LyricOffsetStore.setOffset(context, id, newOffset)
+                                                Toast.makeText(
+                                                    context,
+                                                    "已对齐到该句（${String.format("%+.1fs", newOffset / 1000f)}）",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
                                         }
                                     )
                                 }
@@ -505,7 +554,7 @@ fun Lyric(
                             )
                             LaunchedEffect(activeIndex, autoScrollEnabled) {
                                 currentIndex = activeIndex
-                                if (autoScrollEnabled && activeIndex > 0) {
+                                if (autoScrollEnabled && activeIndex >= 0) {
                                     val targetIndex = maxOf(activeIndex - 2, 0)
                                     val visibleItem =
                                         listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
@@ -537,6 +586,7 @@ fun Lyric(
                                         nextLineTime = parsedLyrics.lines.getOrNull(index + 1)?.time,
                                         isCurrent = index == currentIndex,
                                         fontScale = lyricFontScale.coerceIn(0.8f, 1.4f),
+                                        fontFamily = customFontFamily,
                                         showTranslation = showTranslation,
                                         showRomaji = showRomaji,
                                         onClick = {
@@ -545,6 +595,24 @@ fun Lyric(
                                             smoothPositionMs = targetPos
                                             currentIndex = index
                                             autoScrollEnabled = true
+                                        },
+                                        onLongClick = {
+                                            val id = currentMediaId ?: return@PlainLyricLineItem
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            val playbackPos = mediaController?.currentPosition ?: smoothPositionMs
+                                            val newOffset = LyricOffsetStore.computeAlignLineOffsetMs(
+                                                lineTimeMs = line.time,
+                                                playbackPositionMs = playbackPos
+                                            )
+                                            autoScrollEnabled = true
+                                            coroutineScope.launch {
+                                                LyricOffsetStore.setOffset(context, id, newOffset)
+                                                Toast.makeText(
+                                                    context,
+                                                    "已对齐到该句（${String.format("%+.1fs", newOffset / 1000f)}）",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
                                         }
                                     )
                                 }
@@ -658,11 +726,12 @@ fun Lyric(
                                             enabled = !currentMediaId.isNullOrBlank(),
                                             onClick = {
                                                 val id = currentMediaId ?: return@TextButton
+                                                autoScrollEnabled = true
                                                 coroutineScope.launch {
-                                                    LyricOffsetStore.setOffset(
+                                                    LyricOffsetStore.adjustOffset(
                                                         context,
                                                         id,
-                                                        lyricOffsetMs - LyricOffsetStore.STEP_MS
+                                                        -LyricOffsetStore.STEP_MS
                                                     )
                                                 }
                                             }
@@ -671,6 +740,7 @@ fun Lyric(
                                             enabled = !currentMediaId.isNullOrBlank() && lyricOffsetMs != 0L,
                                             onClick = {
                                                 val id = currentMediaId ?: return@TextButton
+                                                autoScrollEnabled = true
                                                 coroutineScope.launch {
                                                     LyricOffsetStore.setOffset(context, id, 0L)
                                                 }
@@ -680,15 +750,55 @@ fun Lyric(
                                             enabled = !currentMediaId.isNullOrBlank(),
                                             onClick = {
                                                 val id = currentMediaId ?: return@TextButton
+                                                autoScrollEnabled = true
                                                 coroutineScope.launch {
-                                                    LyricOffsetStore.setOffset(
+                                                    LyricOffsetStore.adjustOffset(
                                                         context,
                                                         id,
-                                                        lyricOffsetMs + LyricOffsetStore.STEP_MS
+                                                        LyricOffsetStore.STEP_MS
                                                     )
                                                 }
                                             }
                                         ) { Text("+0.5s") }
+                                    }
+                                }
+                                Text(
+                                    text = "小技巧：长按任意歌词行，可一键将该句对齐到当前播放进度",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "歌词字体",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                        Text(
+                                            text = if (customFontState.isCustom) customFontState.displayName else "系统默认字体",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        TextButton(
+                                            onClick = { importFontLauncher.launch(CustomLyricFontStore.SAF_MIME_TYPES) }
+                                        ) { Text("导入") }
+                                        if (customFontState.isCustom) {
+                                            TextButton(
+                                                onClick = {
+                                                    coroutineScope.launch {
+                                                        CustomLyricFontStore.clear(context)
+                                                        Toast.makeText(context, "已恢复系统默认字体", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            ) { Text("恢复") }
+                                        }
                                     }
                                 }
                             }
@@ -890,16 +1000,18 @@ fun Lyric(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun KaraokeLyricLineItem(
     line: YrcLine,
     isCurrent: Boolean,
     positionMs: Long,
     fontScale: Float,
+    fontFamily: androidx.compose.ui.text.font.FontFamily?,
     showTranslation: Boolean,
     showRomaji: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     val scale by animateFloatAsState(
         targetValue = if (isCurrent) 1.04f else 0.96f,
@@ -924,7 +1036,7 @@ private fun KaraokeLyricLineItem(
                 transformOrigin = TransformOrigin(0f, 0.5f)
             }
             .clip(MaterialTheme.shapes.small)
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 6.dp, horizontal = 4.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -932,6 +1044,7 @@ private fun KaraokeLyricLineItem(
             Text(
                 text = line.romaji,
                 fontSize = (13f * fontScale).sp,
+                fontFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default,
                 color = if (isCurrent) activeColor.copy(alpha = 0.85f) else inactiveColor,
                 lineHeight = 1.25.em
             )
@@ -964,6 +1077,7 @@ private fun KaraokeLyricLineItem(
                         style = TextStyle(
                             brush = brush,
                             fontSize = (24f * fontScale).sp,
+                            fontFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default,
                             fontWeight = FontWeight.Bold,
                             lineHeight = 1.28.em
                         )
@@ -975,6 +1089,7 @@ private fun KaraokeLyricLineItem(
                 text = line.fullText,
                 color = inactiveColor,
                 fontWeight = FontWeight.SemiBold,
+                fontFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default,
                 fontSize = (22f * fontScale).sp,
                 lineHeight = 1.25.em
             )
@@ -984,6 +1099,7 @@ private fun KaraokeLyricLineItem(
             Text(
                 text = line.translation,
                 fontSize = (15f * fontScale).sp,
+                fontFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default,
                 color = if (isCurrent) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f) else inactiveColor,
                 lineHeight = 1.25.em
             )
@@ -991,15 +1107,18 @@ private fun KaraokeLyricLineItem(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlainLyricLineItem(
     line: LrcLineEx,
     nextLineTime: Long?,
     isCurrent: Boolean,
     fontScale: Float,
+    fontFamily: androidx.compose.ui.text.font.FontFamily?,
     showTranslation: Boolean,
     showRomaji: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     if (line.text.isEmpty()) {
         Row(modifier = Modifier.padding(horizontal = 12.dp)) {
@@ -1036,7 +1155,7 @@ private fun PlainLyricLineItem(
                 transformOrigin = TransformOrigin(0f, 0.5f)
             }
             .clip(MaterialTheme.shapes.small)
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 6.dp, horizontal = 4.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -1044,6 +1163,7 @@ private fun PlainLyricLineItem(
             Text(
                 text = line.romaji,
                 fontSize = (13f * fontScale).sp,
+                fontFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default,
                 color = if (isCurrent) textColor.copy(alpha = 0.85f) else textColor
             )
         }
@@ -1051,6 +1171,7 @@ private fun PlainLyricLineItem(
             text = line.text,
             color = textColor,
             fontWeight = FontWeight.SemiBold,
+            fontFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default,
             fontSize = (23f * fontScale).sp,
             lineHeight = 1.25.em
         )
@@ -1058,6 +1179,7 @@ private fun PlainLyricLineItem(
             Text(
                 text = line.translation,
                 fontSize = (15f * fontScale).sp,
+                fontFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default,
                 color = if (isCurrent) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f) else textColor
             )
         }

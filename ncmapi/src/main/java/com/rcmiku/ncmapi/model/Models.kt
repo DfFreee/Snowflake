@@ -300,12 +300,19 @@ data class PlaylistDetailResponse(
 )
 
 @Serializable
+data class PlaylistTrackId(
+    val id: Long = 0,
+    val at: Long = 0
+)
+
+@Serializable
 data class PlaylistDetail(
     val id: Long = 0,
     val name: String = "",
     @SerialName("coverImgUrl") val coverImgUrl: String = "",
     val tracks: List<Song> = emptyList(),
     val songs: List<Song> = emptyList(),
+    val trackIds: List<PlaylistTrackId> = emptyList(),
     val creator: PlaylistCreator? = null,
     val description: String = "",
     @SerialName("trackCount") val trackCount: Int = 0,
@@ -314,6 +321,11 @@ data class PlaylistDetail(
     @SerialName("specialType") val specialType: Int = 0
 ) {
     fun getAllTracks(): List<Song> = tracks.ifEmpty { songs }
+
+    fun trackAddedAtMap(): Map<Long, Long> =
+        trackIds.asSequence()
+            .filter { it.id > 0L && it.at > 0L }
+            .associate { it.id to it.at }
 }
 
 @Serializable

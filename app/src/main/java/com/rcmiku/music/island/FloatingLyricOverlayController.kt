@@ -31,6 +31,8 @@ import com.rcmiku.music.constants.floatingLyricFontSizeSpKey
 import com.rcmiku.music.constants.floatingLyricLockedKey
 import com.rcmiku.music.constants.floatingLyricShowTranslationKey
 import com.rcmiku.music.constants.floatingLyricYOffsetPxKey
+import com.rcmiku.music.data.CustomLyricFontState
+import com.rcmiku.music.data.CustomLyricFontStore
 import com.rcmiku.music.utils.dataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+
+/**
+ * Pure JVM-testable marquee reset rule for floating lyric overlay lines.
+ */
+object FloatingLyricMarqueePolicy {
+    fun shouldResetMarquee(previousText: String, nextText: String): Boolean =
+        previousText != nextText
+}
 
 /**
  * Lightweight native WindowManager desktop floating lyric overlay:
@@ -65,6 +75,8 @@ object FloatingLyricOverlayController {
     private var initialized = false
     @Volatile
     private var config = FloatingLyricConfig()
+    @Volatile
+    private var fontState = CustomLyricFontState()
     @Volatile
     private var isPlaying = false
     @Volatile
@@ -112,6 +124,15 @@ object FloatingLyricOverlayController {
                     config = next
                     mainHandler.post { applyStateAndRender() }
                 }
+        }
+        scope.launch {
+            CustomLyricFontStore.observeFontState(ctx).collect { nextFont ->
+                fontState = nextFont
+                mainHandler.post {
+                    applyTypefaces(ctx)
+                    renderTexts()
+                }
+            }
         }
     }
 
@@ -241,17 +262,33 @@ object FloatingLyricOverlayController {
             // Crisp dual-feeling dark halo outline so white text pops on both pure white & black apps
             setShadowLayer(7f, 0f, 1.5f, Color.argb(235, 0, 0, 0))
             gravity = Gravity.CENTER
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.MARQUEE
+            marqueeRepeatLimit = -1
+            isSelected = true
+            isHorizontalFadingEdgeEnabled = true
+            setFadingEdgeLength(dpToPx(ctx, 18f))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
 
         val translationTv = TextView(ctx).apply {
             setTextColor(Color.argb(240, 232, 242, 255))
             setShadowLayer(6f, 0f, 1.5f, Color.argb(225, 0, 0, 0))
             gravity = Gravity.CENTER
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.MARQUEE
+            marqueeRepeatLimit = -1
+            isSelected = true
+            isHorizontalFadingEdgeEnabled = true
+            setFadingEdgeLength(dpToPx(ctx, 18f))
             setPadding(0, dpToPx(ctx, 2f), 0, 0)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
 
         fun makeIconBtn(
@@ -394,6 +431,7 @@ object FloatingLyricOverlayController {
         rootView = container
         primaryTextView = primaryTv
         translationTextView = translationTv
+        applyTypefaces(ctx)
         miniControlsRow = controlsRow
         bgButtonView = bgBtn
         layoutParams = params
@@ -468,16 +506,31 @@ object FloatingLyricOverlayController {
         }
     }
 
+    private fun applyTypefaces(ctx: Context) {
+        val customBold = CustomLyricFontStore.resolveAndroidTypeface(ctx, fontState, bold = true)
+        val customRegular = CustomLyricFontStore.resolveAndroidTypeface(ctx, fontState, bold = false)
+        primaryTextView?.typeface = customBold ?: Typeface.DEFAULT_BOLD
+        translationTextView?.typeface = customRegular ?: Typeface.DEFAULT
+    }
+
     private fun renderTexts() {
         val pTv = primaryTextView ?: return
         val tTv = translationTextView ?: return
         val display = currentPrimaryLine.ifBlank { "♪" }
-        pTv.text = display
+        if (FloatingLyricMarqueePolicy.shouldResetMarquee(pTv.text.toString(), display)) {
+            pTv.isSelected = false
+            pTv.text = display
+            pTv.isSelected = true
+        }
         pTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, config.fontSizeSp)
 
         val trans = currentTranslationLine
         if (config.showTranslation && !trans.isNullOrBlank()) {
-            tTv.text = trans
+            if (FloatingLyricMarqueePolicy.shouldResetMarquee(tTv.text.toString(), trans)) {
+                tTv.isSelected = false
+                tTv.text = trans
+                tTv.isSelected = true
+            }
             tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, (config.fontSizeSp - 3f).coerceAtLeast(10f))
             tTv.visibility = View.VISIBLE
         } else {

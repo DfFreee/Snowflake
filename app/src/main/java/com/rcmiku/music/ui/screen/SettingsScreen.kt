@@ -1,5 +1,10 @@
 package com.rcmiku.music.ui.screen
 
+import com.rcmiku.music.data.CustomLyricFontState
+import com.rcmiku.music.data.CustomLyricFontStore
+import com.rcmiku.music.ui.components.ReleaseNotesDialog
+import com.rcmiku.music.update.ReleaseNotesCatalog
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -207,6 +212,23 @@ fun SettingsScreen(navController: NavHostController) {
     var showCacheDialog by remember { mutableStateOf(false) }
     var showLicenseDialog by remember { mutableStateOf(false) }
     var showCrashLogDialog by remember { mutableStateOf(false) }
+    var showReleaseNotesDialog by remember { mutableStateOf(false) }
+    val customLyricFontState by remember { CustomLyricFontStore.observeFontState(context) }
+        .collectAsState(initial = CustomLyricFontState())
+    val importLyricFontLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            CustomLyricFontStore.importFromUri(context, uri)
+                .onSuccess { state ->
+                    Toast.makeText(context, "已导入歌词字体：${state.displayName}", Toast.LENGTH_SHORT).show()
+                }
+                .onFailure { err ->
+                    Toast.makeText(context, err.message ?: "导入字体失败", Toast.LENGTH_SHORT).show()
+                }
+        }
+    }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AvailableUpdate?>(null) }
     var crashLogSnapshot by remember { mutableStateOf<String?>(null) }
@@ -301,8 +323,8 @@ fun SettingsScreen(navController: NavHostController) {
     // 1. 界面外观
     val appearanceItems = listOf(
         SettingItemData(
-            title = "壁纸、毛玻璃与图标",
-            subtitle = "更换背景图、调节模糊度、切换桌面图标",
+            title = "外观风格、壁纸与小组件",
+            subtitle = "切换 Material 3 / 液态玻璃、壁纸、小组件与图标",
             imageVector = GraphicEq,
             onClick = { navController.navigate(Screen.Appearance.route) }
         ),
@@ -493,6 +515,12 @@ fun SettingsScreen(navController: NavHostController) {
                     isCheckingUpdate = false
                 }
             }
+        ),
+        SettingItemData(
+            title = "本版更新内容（v${ReleaseNotesCatalog.CURRENT_VERSION_NAME}）",
+            subtitle = "点击回看本版本的主要更新亮点",
+            imageVector = Icons.Outlined.Info,
+            onClick = { showReleaseNotesDialog = true }
         ),
         SettingItemData(
             title = "启动时自动检查更新",
@@ -752,6 +780,42 @@ fun SettingsScreen(navController: NavHostController) {
                             }
                             SnowflakeSwitch(checked = systemLyricPush, onCheckedChange = { systemLyricPush = it })
                         }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    importLyricFontLauncher.launch(CustomLyricFontStore.SAF_MIME_TYPES)
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("自定义歌词字体", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = if (customLyricFontState.isCustom) {
+                                        "当前：${customLyricFontState.displayName}（点此更换）"
+                                    } else {
+                                        "当前：系统默认字体（点此导入 .ttf / .otf / .ttc）"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            }
+                            if (customLyricFontState.isCustom) {
+                                TextButton(
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            CustomLyricFontStore.clear(context)
+                                            Toast.makeText(context, "已恢复系统默认字体", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                ) { Text("恢复默认") }
+                            }
+                        }
                     }
                 }
             }
@@ -818,7 +882,7 @@ fun SettingsScreen(navController: NavHostController) {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Snowflake v1.5.1（点此查看开源声明）",
+                        text = "Snowflake v1.5.2（点此查看开源声明）",
                         style = MaterialTheme.typography.labelSmall.let { base ->
                             if (bareStyle != null) base.copy(shadow = bareStyle.shadow) else base
                         },
@@ -844,7 +908,7 @@ fun SettingsScreen(navController: NavHostController) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Snowflake v1.5.1 遵循 GNU General Public License v3.0 (GPLv3)。",
+                        text = "Snowflake v1.5.2 遵循 GNU General Public License v3.0 (GPLv3)。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
@@ -963,6 +1027,13 @@ fun SettingsScreen(navController: NavHostController) {
         AppUpdateDialog(
             update = update,
             onDismiss = { availableUpdate = null }
+        )
+    }
+
+    if (showReleaseNotesDialog) {
+        ReleaseNotesDialog(
+            entry = ReleaseNotesCatalog.currentNotes,
+            onDismiss = { showReleaseNotesDialog = false }
         )
     }
 
