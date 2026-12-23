@@ -30,30 +30,29 @@
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/screenshots/01-home.jpg" alt="主页与实时模糊底栏" width="240" /><br />
-      <sub><b>主页 · 每日推荐与实时模糊底栏</b></sub>
+      <img src="docs/screenshots/01-home.jpg" alt="主页与瞬时灵动岛弹窗" width="240" /><br />
+      <sub><b>主页 · 每日推荐与瞬时灵动岛</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/screenshots/02-player.jpg" alt="全屏播放页" width="240" /><br />
-      <sub><b>播放页 · 柔雾磨砂与实心控制舱</b></sub>
+      <img src="docs/screenshots/02-player.jpg" alt="全屏播放页与换源" width="240" /><br />
+      <sub><b>播放页 · 柔雾磨砂与一键换源</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/screenshots/03-mine.jpg" alt="我的与个人曲库" width="240" /><br />
-      <sub><b>我的 · 个人名片舱与歌单管理</b></sub>
+      <img src="docs/screenshots/03-mine.jpg" alt="我的与听歌统计" width="240" /><br />
+      <sub><b>我的 · 个人曲库、播客与听歌统计</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/screenshots/04-recognize-island.jpg" alt="双源听歌识曲与瞬时灵动岛" width="240" /><br />
-      <sub><b>听歌识曲 · 双源捕获与瞬时灵动岛</b></sub>
+      <img src="docs/screenshots/04-recognize.jpg" alt="双源听歌识曲" width="240" /><br />
+      <sub><b>听歌识曲 · 麦克风与手机内录双源</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/screenshots/05-appearance.jpg" alt="外观与壁纸工作台" width="240" /><br />
-      <sub><b>外观工作台 · 双引擎模糊与 3 套图标</b></sub>
+      <img src="docs/screenshots/05-playlist-bili.jpg" alt="我喜欢的音乐融合B站源" width="240" /><br />
+      <sub><b>我喜欢的音乐 · B站源无缝融合</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/screenshots/06-settings.jpg" alt="设置中心" width="240" /><br />
-      <sub><b>设置 · 一级灵动提醒与玻璃列表</b></sub>
+      <sub>更多功能与外观定制见下方介绍</sub>
     </td>
   </tr>
 </table>
@@ -96,7 +95,7 @@
 - **全屏手势壁纸裁剪**：导入横屏 16:9 / 21:9 或超清原图时，自动进入全屏取景裁剪页，单指拖动挑构图、双指捏合无黑边缩放，并可随时「重新裁剪」。
 - **播放页、歌词页与队列页统一柔雾美学**：外围背景跟随全局壁纸或当前专辑封面呈现柔雾磨砂氛围，底部控制舱与播控胶囊采用干净高质感实心卡片，兼顾氛围感与极致文字清晰度。
 - **自动对比度护盾**：根据自定义壁纸明暗自动增强玻璃凝光雾度与遮罩，并遵循 WCAG ≥ 4.5:1 标准动态校准主题强调色与文字亮度，浅蓝、纯白或极暗壁纸下图标和副标题依然锐利清晰。
-- **3 套应用图标随心切换**：内置「萌袖涂鸦猫娘」、「治愈揪领猫娘」与「简约圆滑雪花」三套桌面图标，在外观页点选即可无缝切换，无需重启应用。
+- **3 套应用图标随心切换**：内置「白描猫娘」、「水彩猫娘」与「极简雪花」三套桌面图标，在外观页点选即可无缝切换，无需重启应用。
 
 ### 前台托管瞬时灵动岛与贴心交互（风味灵动岛）
 - **全机型自适应前台瞬时灵动提醒**：由前台媒体服务 `PlaybackService`（及识曲期间的 `AudioRecognizeForegroundService`）直接托管与监听真实播放内核，告别后台被系统静默回收或切歌漏弹。平时 **100% 隐身**、零遮挡状态栏图标；通过系统官方 `DisplayCutout` 自动适配居中挖孔、偏心挖孔、药丸刘海与无挖孔屏/平板，切歌（4 秒自动收起）或内录识曲时从硬件挖孔丝滑弹出与收起，展开后约 0.2 秒呈现大播控卡片、实时歌词与红心/碎心操作，横屏看视频或打游戏时默认保持静默。
