@@ -38,6 +38,7 @@ import com.rcmiku.music.ui.screen.RecordScreen
 import com.rcmiku.music.ui.screen.SearchScreen
 import com.rcmiku.music.ui.screen.SettingsScreen
 import com.rcmiku.music.ui.screen.UserPlaylistScreen
+import com.rcmiku.music.ui.screen.VideoAudioExtractorScreen
 import com.rcmiku.music.ui.screen.WallpaperCropScreen
 
 val LocalBottomContentPadding = staticCompositionLocalOf { 0.dp }
@@ -132,6 +133,11 @@ fun NavGraph(
             composable(Screen.LocalMusic.route) {
                 CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
                     LocalMusicScreen(navController = navController)
+                }
+            }
+            composable(Screen.VideoAudioExtractor.route) {
+                CompositionLocalProvider(LocalBottomContentPadding provides secondaryBottomPadding) {
+                    VideoAudioExtractorScreen(navController = navController)
                 }
             }
             composable(Screen.PodcastLibrary.route) {

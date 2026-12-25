@@ -80,6 +80,15 @@ class SettingsBackupManagerTest {
                 excludedFolders = setOf("/storage/emulated/0/Podcasts"),
                 autoExcludeRecordingFolders = true,
                 hiddenTrackKeys = setOf("/storage/emulated/0/Music/hidden.flac")
+            ),
+            playlistLastPlayed = mapOf(
+                "playlist:1001" to LastPlayedTrackRecord(
+                    sourceKey = "playlist:1001",
+                    mediaId = "999",
+                    title = "Last Song",
+                    artist = "Artist Z",
+                    updatedAtMs = 1_700_000_000_999L
+                )
             )
         )
 
@@ -108,6 +117,7 @@ class SettingsBackupManagerTest {
         assertEquals(false, restored.pauseOnOtherMediaAudio)
         assertEquals(setOf("/storage/emulated/0/Podcasts"), restored.localMusicFilter.excludedFolders)
         assertEquals(setOf("/storage/emulated/0/Music/hidden.flac"), restored.localMusicFilter.hiddenTrackKeys)
+        assertEquals("999", restored.playlistLastPlayed["playlist:1001"]?.mediaId)
         assertEquals(com.rcmiku.music.appearance.UiStyleMode.MATERIAL_3.name, restored.appearance.uiStyleMode)
         assertEquals(com.rcmiku.music.appearance.WidgetStyle.ARTWORK_GRADIENT.name, restored.appearance.widgetStyle)
         assertEquals(0.72f, restored.appearance.widgetOpacity, 0.001f)

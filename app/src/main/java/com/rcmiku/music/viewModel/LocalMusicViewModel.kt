@@ -1,10 +1,14 @@
 package com.rcmiku.music.viewModel
 
 import android.content.Context
+import android.net.Uri
 import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rcmiku.music.constants.localMinDurationMsKey
+import com.rcmiku.music.data.LocalCoverState
+import com.rcmiku.music.data.LocalTrackCoverMath
+import com.rcmiku.music.data.LocalTrackCoverStore
 import com.rcmiku.music.local.DEFAULT_LOCAL_MIN_DURATION_MS
 import com.rcmiku.music.local.LocalAudioScanner
 import com.rcmiku.music.local.LocalAudioTrack
@@ -43,9 +47,20 @@ class LocalMusicViewModel @Inject constructor(
         LocalMusicFilterStore.observe(context)
             .stateIn(viewModelScope, SharingStarted.Eagerly, LocalMusicFilterState())
 
+    val coverState: StateFlow<LocalCoverState> =
+        LocalTrackCoverStore.observeCovers(context)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, LocalCoverState())
+
     val tracks: StateFlow<List<LocalAudioTrack>> =
-        combine(_rawTracks, filterState) { raw, filter ->
-            LocalFolderFilterPolicy.filterTracks(raw, filter)
+        combine(_rawTracks, filterState, coverState) { raw, filter, _ ->
+            LocalFolderFilterPolicy.filterTracks(raw, filter).map { track ->
+                val customUri = LocalTrackCoverStore.resolveCoverUriString(
+                    context = context,
+                    filePath = track.filePath,
+                    contentUri = track.contentUri
+                )
+                if (customUri != null) track.copy(albumArtUri = customUri) else track
+            }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val allFolders: StateFlow<List<LocalFolderSummary>> =
@@ -78,6 +93,7 @@ class LocalMusicViewModel @Inject constructor(
 
     fun scan(overrideMinDurationMs: Long? = null) {
         viewModelScope.launch {
+            LocalTrackCoverStore.ensureLoaded(context)
             if (!hasLoadedPref) {
                 hasLoadedPref = true
                 val stored = context.dataStore.data.first()[localMinDurationMsKey]
@@ -137,5 +153,39 @@ class LocalMusicViewModel @Inject constructor(
     fun removeDeletedByUris(deletedUris: Set<String>) {
         if (deletedUris.isEmpty()) return
         _rawTracks.value = _rawTracks.value.filterNot { it.contentUri in deletedUris }
+    }
+
+    fun hasCustomCover(track: LocalAudioTrack): Boolean =
+        LocalTrackCoverStore.hasCustomCover(track.filePath, track.contentUri)
+
+    fun setCustomCover(
+        track: LocalAudioTrack,
+        sourceImageUri: Uri,
+        onComplete: (Result<Uri>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val key = LocalTrackCoverMath.normalizeCoverKey(track.filePath, track.contentUri)
+            val result = LocalTrackCoverStore.setCustomCover(context, key, sourceImageUri)
+            onComplete(result)
+        }
+    }
+
+    fun clearCustomCover(
+        track: LocalAudioTrack,
+        onComplete: (String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val key = LocalTrackCoverMath.normalizeCoverKey(track.filePath, track.contentUri)
+            LocalTrackCoverStore.clearCustomCover(context, key)
+            if (track.contentUri.isNotBlank() && track.contentUri != key) {
+                LocalTrackCoverStore.clearCustomCover(context, track.contentUri)
+            }
+            val fallbackArt = if (track.albumId > 0) {
+                "content://media/external/audio/albumart/${track.albumId}"
+            } else {
+                null
+            }
+            onComplete(fallbackArt)
+        }
     }
 }

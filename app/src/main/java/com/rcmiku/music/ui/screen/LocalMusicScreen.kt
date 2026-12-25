@@ -105,6 +105,10 @@ import com.rcmiku.music.R
 import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
 import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 import com.rcmiku.music.data.DislikeFeedbackBus
+import com.rcmiku.music.data.LastPlayedTrackRecord
+import com.rcmiku.music.data.PlaylistLastPlayedPolicy
+import com.rcmiku.music.data.PlaylistLastPlayedStore
+import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.extensions.addLocalToPlaylist
 import com.rcmiku.music.extensions.insertLocalToPlaylist
 import com.rcmiku.music.extensions.insertLocalTracksNext
@@ -112,18 +116,23 @@ import com.rcmiku.music.extensions.playMediaAtMediaId
 import com.rcmiku.music.extensions.setLocalPlaylist
 import com.rcmiku.music.local.LocalAudioTrack
 import com.rcmiku.music.local.LocalMediaId
-import com.rcmiku.music.local.VideoAudioExtractor
-import com.rcmiku.music.local.VideoAudioProbe
 import com.rcmiku.music.ui.components.MultiSelectCheckbox
 import com.rcmiku.music.ui.components.PlayingIndicatorBox
+import com.rcmiku.music.ui.components.ResumeLastPlayedBanner
 import com.rcmiku.music.ui.components.SongMultiSelectActionBar
 import com.rcmiku.music.ui.components.SongMultiSelectTopBar
+import com.rcmiku.music.ui.components.pulseOverlayBackground
 import com.rcmiku.music.ui.components.rememberCrossfadeImageRequest
+import com.rcmiku.music.ui.components.rememberRowPulseAlpha
 import com.rcmiku.music.ui.components.rememberSongMultiSelectState
+import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
 import com.rcmiku.music.ui.designsystem.SnowflakeSwitch
+import com.rcmiku.music.ui.icons.AudioLines
 import com.rcmiku.music.ui.icons.LibraryMusic
 import com.rcmiku.music.ui.navigation.LocalBottomContentPadding
+import com.rcmiku.music.ui.navigation.Screen
 import com.rcmiku.music.utils.LocateTrackIndexResolver
+import com.rcmiku.music.utils.PendingLocateBus
 import com.rcmiku.music.utils.TrackFilterAndSort
 import com.rcmiku.music.utils.TrackSortMode
 import com.rcmiku.music.utils.makeTimeString
@@ -150,8 +159,37 @@ fun LocalMusicScreen(
     val tracks by viewModel.tracks.collectAsState()
     val allFolders by viewModel.allFolders.collectAsState()
     val filterState by viewModel.filterState.collectAsState()
+    val coverState by viewModel.coverState.collectAsState()
     val isScanning by viewModel.isScanning.collectAsState()
     val minDurationMs by viewModel.minDurationMs.collectAsState()
+    val lastPlayedRecord by remember {
+        PlaylistLastPlayedStore.observeRecord(context, PlaylistLastPlayedPolicy.LOCAL_SOURCE_KEY)
+    }.collectAsState(initial = null)
+    var pulseTargetMediaId by remember { mutableStateOf<String?>(null) }
+    var pulseNonce by remember { mutableStateOf(0) }
+    var pendingCoverTrack by remember { mutableStateOf<LocalAudioTrack?>(null) }
+
+    val pickCustomCoverLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val target = pendingCoverTrack
+        pendingCoverTrack = null
+        if (uri == null || target == null) return@rememberLauncherForActivityResult
+        viewModel.setCustomCover(target, uri) { result ->
+            result.onSuccess { newUri ->
+                mediaController?.sendCustomCommand(
+                    MediaSessionConstants.CommandUpdateLocalCover,
+                    android.os.Bundle().apply {
+                        putString(MediaSessionConstants.EXTRA_LOCAL_MEDIA_ID, target.mediaId)
+                        putString(MediaSessionConstants.EXTRA_ARTWORK_URI, newUri.toString())
+                    }
+                )
+                Toast.makeText(context, "已更新封面", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "设置封面失败", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val requiredPermission = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -267,46 +305,39 @@ fun LocalMusicScreen(
         }
     }
 
-    // Video lossless audio extractor states
-    var pendingVideoUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingVideoProbe by remember { mutableStateOf<VideoAudioProbe?>(null) }
-    var outputAudioTitle by remember { mutableStateOf("") }
-    var isProbingVideo by remember { mutableStateOf(false) }
-    var isExtractingVideo by remember { mutableStateOf(false) }
-    var extractProgress by remember { mutableFloatStateOf(0f) }
-
-    val pickVideoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        pendingVideoUri = uri
-        pendingVideoProbe = null
-        isProbingVideo = true
-        extractProgress = 0f
-        scope.launch {
-            VideoAudioExtractor.probeVideo(context, uri)
-                .onSuccess { probe ->
-                    pendingVideoProbe = probe
-                    outputAudioTitle = probe.suggestedTitle
-                }
-                .onFailure { err ->
-                    pendingVideoUri = null
-                    Toast.makeText(context, err.message ?: "无法读取该视频音轨", Toast.LENGTH_LONG).show()
-                }
-            isProbingVideo = false
-        }
-    }
-
     val filteredTracks = remember(tracks, query, sortMode) {
         TrackFilterAndSort.filterAndSortLocalTracks(tracks, query, sortMode)
+    }
+
+    suspend fun scrollAndPulseLocal(idx: Int, mediaId: String) {
+        val currentFirst = allSongsListState.firstVisibleItemIndex
+        if (kotlin.math.abs(idx - currentFirst) > 25) {
+            allSongsListState.scrollToItem((idx - 6).coerceAtLeast(0))
+        }
+        allSongsListState.animateScrollToItem(index = idx, scrollOffset = -locateTopOffsetPx)
+        pulseTargetMediaId = mediaId
+        pulseNonce++
+    }
+
+    LaunchedEffect(filteredTracks.size) {
+        if (filteredTracks.isNotEmpty() && PendingLocateBus.consumeLocalMusicLocate()) {
+            selectedTab = 0
+            selectedGroupKey = null
+            val idx = LocateTrackIndexResolver.findInLocalTracks(filteredTracks, currentMediaId)
+            val id = currentMediaId
+            if (idx >= 0 && id != null) {
+                scrollAndPulseLocal(idx, id)
+            }
+        }
     }
 
     LaunchedEffect(pendingLocateAfterClear, query, filteredTracks) {
         if (!pendingLocateAfterClear || query.isNotEmpty()) return@LaunchedEffect
         pendingLocateAfterClear = false
         val idx = LocateTrackIndexResolver.findInLocalTracks(filteredTracks, currentMediaId)
-        if (idx >= 0) {
-            allSongsListState.animateScrollToItem(index = idx, scrollOffset = -locateTopOffsetPx)
+        val id = currentMediaId
+        if (idx >= 0 && id != null) {
+            scrollAndPulseLocal(idx, id)
         } else {
             Toast.makeText(context, "当前播放歌曲不在当前本地曲库中", Toast.LENGTH_SHORT).show()
         }
@@ -379,12 +410,9 @@ fun LocalMusicScreen(
                                         IconButton(onClick = {
                                             val idx = LocateTrackIndexResolver.findInLocalTracks(filteredTracks, currentMediaId)
                                             when {
-                                                idx >= 0 -> {
+                                                idx >= 0 && currentMediaId != null -> {
                                                     scope.launch {
-                                                        allSongsListState.animateScrollToItem(
-                                                            index = idx,
-                                                            scrollOffset = -locateTopOffsetPx
-                                                        )
+                                                        scrollAndPulseLocal(idx, currentMediaId)
                                                     }
                                                 }
                                                 query.isNotEmpty() -> {
@@ -434,7 +462,7 @@ fun LocalMusicScreen(
                                                 text = { Text("从视频提取音频（无损）") },
                                                 onClick = {
                                                     showSortMenu = false
-                                                    pickVideoLauncher.launch(arrayOf("video/*"))
+                                                    navController.navigate(Screen.VideoAudioExtractor.route)
                                                 }
                                             )
                                             DropdownMenuItem(
@@ -534,7 +562,7 @@ fun LocalMusicScreen(
                         )
                     }
 
-                    // Duration filter row
+                    // Duration filter row + primary Video-to-Audio entry button
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -552,6 +580,16 @@ fun LocalMusicScreen(
                                 onClick = { viewModel.scan(overrideMinDurationMs = threshold) },
                                 label = { Text(label) }
                             )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        SnowflakeSecondaryButton(
+                            onClick = { navController.navigate(Screen.VideoAudioExtractor.route) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Icon(AudioLines, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("提音频", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                     }
 
@@ -616,6 +654,11 @@ fun LocalMusicScreen(
                                     tab == 2 -> filteredTracks.filter { it.album == groupKey }
                                     else -> filteredTracks.filter { it.folderName == groupKey }
                                 }
+                                val showLocalResume = tab == 0 && PlaylistLastPlayedPolicy.shouldShowResumeBanner(
+                                    record = lastPlayedRecord,
+                                    currentPlayingRawMediaId = currentMediaId,
+                                    trackExistsInList = LocateTrackIndexResolver.findInLocalTracks(tracks, lastPlayedRecord?.mediaId) >= 0
+                                )
                                 LazyColumn(
                                     state = if (tab == 0) allSongsListState else rememberLazyListState(),
                                     contentPadding = PaddingValues(
@@ -624,18 +667,65 @@ fun LocalMusicScreen(
                                     ),
                                     modifier = Modifier.fillMaxSize()
                                 ) {
+                                    if (tab == 0) {
+                                        item(key = "local_resume_banner") {
+                                            ResumeLastPlayedBanner(
+                                                visible = showLocalResume,
+                                                record = lastPlayedRecord,
+                                                onResumeClick = {
+                                                    val rec = lastPlayedRecord ?: return@ResumeLastPlayedBanner
+                                                    if (query.isNotEmpty()) {
+                                                        query = ""
+                                                        showSearch = false
+                                                    }
+                                                    val targetIdx = LocateTrackIndexResolver.findInLocalTracks(tracks, rec.mediaId)
+                                                    if (targetIdx >= 0) {
+                                                        scope.launch { scrollAndPulseLocal(targetIdx, rec.mediaId) }
+                                                    }
+                                                    mediaController?.setLocalPlaylist(tracks)
+                                                    mediaController?.playMediaAtMediaId(rec.mediaId)
+                                                },
+                                                onDismissClick = {
+                                                    scope.launch {
+                                                        PlaylistLastPlayedStore.clearRecord(context, PlaylistLastPlayedPolicy.LOCAL_SOURCE_KEY)
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
                                     items(displayTracks, key = { it.mediaId }) { track ->
                                         val isChecked = track.mediaId in multiSelect.selectedKeys
+                                        val hasCustomCover = remember(track.mediaId, coverState.revision) {
+                                            viewModel.hasCustomCover(track)
+                                        }
+                                        val pulseAlpha = rememberRowPulseAlpha(
+                                            isTarget = pulseTargetMediaId == track.mediaId,
+                                            pulseNonce = pulseNonce
+                                        )
                                         LocalTrackRow(
                                             track = track,
                                             isActive = currentMediaId == track.mediaId,
                                             isPlaying = isPlaying,
                                             multiSelectMode = multiSelect.isActive,
                                             checked = isChecked,
+                                            hasCustomCover = hasCustomCover,
+                                            pulseAlpha = pulseAlpha,
                                             onClick = {
                                                 if (multiSelect.isActive) {
                                                     multiSelect.toggle(track.mediaId)
                                                 } else {
+                                                    scope.launch {
+                                                        PlaylistLastPlayedStore.saveRecord(
+                                                            context,
+                                                            LastPlayedTrackRecord(
+                                                                sourceKey = PlaylistLastPlayedPolicy.LOCAL_SOURCE_KEY,
+                                                                mediaId = track.mediaId,
+                                                                title = track.title,
+                                                                artist = track.artist,
+                                                                updatedAtMs = System.currentTimeMillis()
+                                                            )
+                                                        )
+                                                    }
                                                     mediaController?.setLocalPlaylist(displayTracks)
                                                     mediaController?.playMediaAtMediaId(track.mediaId)
                                                 }
@@ -655,6 +745,22 @@ fun LocalMusicScreen(
                                             onAddToQueue = {
                                                 mediaController?.addLocalToPlaylist(track)
                                                 DislikeFeedbackBus.showMessage("已添加到播放队列")
+                                            },
+                                            onCustomizeCover = {
+                                                pendingCoverTrack = track
+                                                pickCustomCoverLauncher.launch(arrayOf("image/*"))
+                                            },
+                                            onClearCover = {
+                                                viewModel.clearCustomCover(track) { fallbackArt ->
+                                                    mediaController?.sendCustomCommand(
+                                                        MediaSessionConstants.CommandUpdateLocalCover,
+                                                        android.os.Bundle().apply {
+                                                            putString(MediaSessionConstants.EXTRA_LOCAL_MEDIA_ID, track.mediaId)
+                                                            putString(MediaSessionConstants.EXTRA_ARTWORK_URI, fallbackArt.orEmpty())
+                                                        }
+                                                    )
+                                                    Toast.makeText(context, "已恢复默认封面", Toast.LENGTH_SHORT).show()
+                                                }
                                             },
                                             onHideTrack = {
                                                 viewModel.hideTracks(listOf(track))
@@ -975,103 +1081,6 @@ fun LocalMusicScreen(
         )
     }
 
-    // Video lossless audio extractor dialog
-    if (isProbingVideo || pendingVideoProbe != null) {
-        val probe = pendingVideoProbe
-        AlertDialog(
-            onDismissRequest = {
-                if (!isExtractingVideo) {
-                    pendingVideoUri = null
-                    pendingVideoProbe = null
-                }
-            },
-            title = { Text("从视频无损提取音频") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (isProbingVideo || probe == null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Text("正在分析视频音轨…", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    } else {
-                        Text(
-                            text = "原文件：${probe.sourceDisplayName}\n输出格式：${probe.spec.displayLabel} · Music/Snowflake",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedTextField(
-                            value = outputAudioTitle,
-                            onValueChange = { outputAudioTitle = it },
-                            singleLine = true,
-                            enabled = !isExtractingVideo,
-                            label = { Text("提取后的音频标题") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (isExtractingVideo) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                LinearProgressIndicator(
-                                    progress = { extractProgress },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Text(
-                                    text = "正在无损剥离音轨… ${(extractProgress * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            dismissButton = {
-                if (!isExtractingVideo) {
-                    TextButton(onClick = {
-                        pendingVideoUri = null
-                        pendingVideoProbe = null
-                    }) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                }
-            },
-            confirmButton = {
-                if (probe != null) {
-                    Button(
-                        enabled = !isExtractingVideo && outputAudioTitle.isNotBlank(),
-                        onClick = {
-                            val targetUri = pendingVideoUri ?: return@Button
-                            isExtractingVideo = true
-                            extractProgress = 0f
-                            scope.launch {
-                                VideoAudioExtractor.extractLosslessly(
-                                    context = context,
-                                    videoUri = targetUri,
-                                    outputTitle = outputAudioTitle,
-                                    onProgress = { pct -> extractProgress = pct }
-                                ).onSuccess { res ->
-                                    Toast.makeText(
-                                        context,
-                                        "已无损提取至本地音乐（${res.relativePathLabel}/${res.displayName}）",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                    pendingVideoUri = null
-                                    pendingVideoProbe = null
-                                    viewModel.scan()
-                                }.onFailure { err ->
-                                    Toast.makeText(context, err.message ?: "提取失败", Toast.LENGTH_LONG).show()
-                                }
-                                isExtractingVideo = false
-                            }
-                        }
-                    ) {
-                        Text(if (isExtractingVideo) "提取中…" else "开始无损提取")
-                    }
-                }
-            }
-        )
-    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1082,10 +1091,14 @@ private fun LocalTrackRow(
     isPlaying: Boolean,
     multiSelectMode: Boolean = false,
     checked: Boolean = false,
+    hasCustomCover: Boolean = false,
+    pulseAlpha: Float = 0f,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
+    onCustomizeCover: () -> Unit,
+    onClearCover: () -> Unit,
     onHideTrack: () -> Unit,
     onDeleteFile: () -> Unit,
     modifier: Modifier = Modifier
@@ -1101,6 +1114,10 @@ private fun LocalTrackRow(
                     isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.20f)
                     else -> Color.Transparent
                 }
+            )
+            .pulseOverlayBackground(
+                color = MaterialTheme.colorScheme.primary,
+                alpha = pulseAlpha
             )
             .combinedClickable(
                 onClick = onClick,
@@ -1210,6 +1227,22 @@ private fun LocalTrackRow(
                         onAddToQueue()
                     }
                 )
+                DropdownMenuItem(
+                    text = { Text("自定义封面") },
+                    onClick = {
+                        menuExpanded = false
+                        onCustomizeCover()
+                    }
+                )
+                if (hasCustomCover) {
+                    DropdownMenuItem(
+                        text = { Text("恢复默认封面") },
+                        onClick = {
+                            menuExpanded = false
+                            onClearCover()
+                        }
+                    )
+                }
                 HorizontalDivider()
                 DropdownMenuItem(
                     text = { Text("仅从曲库隐藏") },

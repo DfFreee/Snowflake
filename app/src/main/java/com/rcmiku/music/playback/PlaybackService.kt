@@ -78,6 +78,9 @@ import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.LibraryRefreshBus
 import com.rcmiku.music.data.LocalListeningStatsStore
 import com.rcmiku.music.data.LyricOffsetStore
+import com.rcmiku.music.data.LastPlayedTrackRecord
+import com.rcmiku.music.data.PlaylistLastPlayedPolicy
+import com.rcmiku.music.data.PlaylistLastPlayedStore
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.removeSongAndAdvance
 import com.rcmiku.music.extensions.resolveSmartPlaybackUri
@@ -733,6 +736,7 @@ class PlaybackService : MediaSessionService() {
                 statsSession = mediaItem?.let { buildListeningSession(it) }
                 syncAudioOffloadForItem(player, mediaItem)
                 cacheTrackMeta(mediaItem)
+                recordLastPlayedForItem(mediaItem)
                 resetScrobble(player)
                 updateCustomLayout()
                 loadLyricsForOverlay(mediaItem)
@@ -751,6 +755,7 @@ class PlaybackService : MediaSessionService() {
                     consecutiveFailures = 0
                     PlaybackSessionStore.clearPendingRestoredProgress()
                     cacheTrackMeta(player.currentMediaItem)
+                    recordLastPlayedForItem(player.currentMediaItem)
                     startScrobbleTicker(player)
                     startStatsTicker(player)
                     startLyricSyncTicker(player)
@@ -1080,6 +1085,34 @@ class PlaybackService : MediaSessionService() {
         player.setPlaybackSpeed(snapshot.playbackSpeed.coerceIn(0.5f, 3.0f))
         player.playWhenReady = false
         PlaybackSessionStore.setPendingRestoredProgress(items[safeIdx].mediaId, snapshot.positionMs)
+    }
+
+    private fun recordLastPlayedForItem(mediaItem: MediaItem?) {
+        val item = mediaItem ?: return
+        val mediaId = item.mediaId
+        val title = item.mediaMetadata.title?.toString().orEmpty()
+        if (mediaId.isBlank() || title.isBlank()) return
+        val artist = item.mediaMetadata.artist?.toString().orEmpty()
+        val extras = item.mediaMetadata.extras
+        val sourceId = extras?.getLong(MediaSessionConstants.EXTRA_SOURCE_ID, 0L) ?: 0L
+        val sourceName = extras?.getString(MediaSessionConstants.EXTRA_SOURCE_NAME)
+        val sourceKey = when {
+            LocalMediaId.isLocal(mediaId) || sourceName == MediaSessionConstants.SOURCE_LOCAL ->
+                PlaylistLastPlayedPolicy.LOCAL_SOURCE_KEY
+            sourceId > 0L && sourceName != MediaSessionConstants.SOURCE_RADIO && sourceName != MediaSessionConstants.SOURCE_INTELLIGENCE ->
+                PlaylistLastPlayedPolicy.playlistSourceKey(sourceId)
+            else -> return
+        }
+        val record = LastPlayedTrackRecord(
+            sourceKey = sourceKey,
+            mediaId = mediaId,
+            title = title,
+            artist = artist,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        scope.launch(Dispatchers.IO) {
+            PlaylistLastPlayedStore.saveRecord(applicationContext, record)
+        }
     }
 
     private fun savePlaybackSessionAsync() {
@@ -1440,6 +1473,7 @@ class PlaybackService : MediaSessionService() {
                         .add(MediaSessionConstants.CommandToggleShuffle)
                         .add(MediaSessionConstants.CommandDislikeTrack)
                         .add(MediaSessionConstants.CommandApplyAudioSource)
+                        .add(MediaSessionConstants.CommandUpdateLocalCover)
                         .build()
                 )
                 .build()
@@ -1544,6 +1578,30 @@ class PlaybackService : MediaSessionService() {
                             currentPlayer.play()
                         }
                     }
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            if (customCommand.customAction == MediaSessionConstants.ACTION_UPDATE_LOCAL_COVER) {
+                val targetMediaId = args.getString(MediaSessionConstants.EXTRA_LOCAL_MEDIA_ID)?.trim().orEmpty()
+                val newArtworkStr = args.getString(MediaSessionConstants.EXTRA_ARTWORK_URI)?.takeIf { it.isNotBlank() }
+                if (targetMediaId.isNotEmpty()) {
+                    val p = session.player
+                    val newUri = newArtworkStr?.let(Uri::parse)
+                    for (i in 0 until p.mediaItemCount) {
+                        val item = p.getMediaItemAt(i)
+                        if (item.mediaId == targetMediaId) {
+                            val updatedMeta = item.mediaMetadata.buildUpon()
+                                .setArtworkUri(newUri)
+                                .build()
+                            val updatedItem = item.buildUpon()
+                                .setMediaMetadata(updatedMeta)
+                                .build()
+                            p.replaceMediaItem(i, updatedItem)
+                        }
+                    }
+                    cacheTrackMeta(p.currentMediaItem)
+                    updateCustomLayout()
+                    pushWidgetUpdate(p)
                 }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }

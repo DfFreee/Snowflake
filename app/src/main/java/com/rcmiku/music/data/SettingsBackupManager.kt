@@ -77,7 +77,8 @@ data class SnowflakeBackupPayload(
     val floatingLyricShowTranslation: Boolean = true,
     val floatingLyricLocked: Boolean = false,
     val pauseOnOtherMediaAudio: Boolean = true,
-    val localMusicFilter: LocalMusicFilterState = LocalMusicFilterState()
+    val localMusicFilter: LocalMusicFilterState = LocalMusicFilterState(),
+    val playlistLastPlayed: Map<String, LastPlayedTrackRecord> = emptyMap()
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1
@@ -119,6 +120,7 @@ object SettingsBackupManager {
         val listeningStats = LocalListeningStatsStore.get(context)
         val lyricBindings = CustomLyricBindingStore.getAll(context)
         val localMusicFilter = LocalMusicFilterStore.get(context)
+        val playlistLastPlayed = PlaylistLastPlayedStore.getAll(context)
 
         val payload = SnowflakeBackupPayload(
             schemaVersion = SnowflakeBackupPayload.CURRENT_SCHEMA_VERSION,
@@ -157,7 +159,8 @@ object SettingsBackupManager {
             floatingLyricShowTranslation = prefs[floatingLyricShowTranslationKey] ?: true,
             floatingLyricLocked = prefs[floatingLyricLockedKey] ?: false,
             pauseOnOtherMediaAudio = prefs[pauseOnOtherMediaAudioKey] ?: true,
-            localMusicFilter = localMusicFilter
+            localMusicFilter = localMusicFilter,
+            playlistLastPlayed = playlistLastPlayed
         )
         return encodePayload(payload)
     }
@@ -217,6 +220,7 @@ object SettingsBackupManager {
         LocalListeningStatsStore.replaceAll(context, payload.localListeningStats)
         CustomLyricBindingStore.replaceAll(context, payload.customLyricBindings)
         LocalMusicFilterStore.replaceAll(context, payload.localMusicFilter)
+        PlaylistLastPlayedStore.replaceAll(context, payload.playlistLastPlayed)
         withContext(Dispatchers.Main) {
             DynamicIslandOverlayController.onSettingsOrPermissionChanged(context)
             FloatingLyricOverlayController.onSettingsOrPermissionChanged(context)

@@ -90,6 +90,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.music.data.LastPlayedTrackRecord
+import com.rcmiku.music.data.PlaylistLastPlayedPolicy
+import com.rcmiku.music.data.PlaylistLastPlayedStore
+import com.rcmiku.music.ui.components.ResumeLastPlayedBanner
+import com.rcmiku.music.ui.components.pulseOverlayBackground
+import com.rcmiku.music.ui.components.rememberRowPulseAlpha
+import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
+import com.rcmiku.music.ui.navigation.Screen
+import com.rcmiku.music.utils.LocateCrossPlaylistResolver
+import com.rcmiku.music.utils.LocateJumpTarget
+import com.rcmiku.music.utils.PendingLocateBus
+import kotlinx.coroutines.delay
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import coil3.compose.AsyncImage
@@ -175,6 +188,15 @@ fun PlaylistScreen(
     val coroutineScope = rememberCoroutineScope()
     var loadingIntelligence by remember { mutableStateOf(false) }
     var pendingLocateAfterClear by remember { mutableStateOf(false) }
+    var pulseTargetMediaId by remember { mutableStateOf<String?>(null) }
+    var pulseNonce by remember { mutableStateOf(0) }
+    var crossJumpTarget by remember { mutableStateOf<LocateJumpTarget>(LocateJumpTarget.None) }
+    LaunchedEffect(crossJumpTarget) {
+        if (crossJumpTarget !is LocateJumpTarget.None) {
+            delay(4_500L)
+            crossJumpTarget = LocateJumpTarget.None
+        }
+    }
     val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
         .collectAsState(emptyList())
     val currentUserId by rememberPreference(userIdKye, 0L)
@@ -194,6 +216,14 @@ fun PlaylistScreen(
 
     val detail = playlistDetailState?.playlist
     val tracks = detail?.tracks.orEmpty()
+    val playlistSourceKey = detail?.id?.let(PlaylistLastPlayedPolicy::playlistSourceKey).orEmpty()
+    val lastPlayedRecord by remember(playlistSourceKey) {
+        if (playlistSourceKey.isNotEmpty()) {
+            PlaylistLastPlayedStore.observeRecord(context, playlistSourceKey)
+        } else {
+            kotlinx.coroutines.flow.flowOf(null)
+        }
+    }.collectAsState(initial = null)
     val playlistTitle = detail?.name.orEmpty()
     val isLikedPlaylist = remember(detail, currentUserId, playlistScreenViewModel.isNoCacheLiked) {
         isLikedMusicPlaylist(
@@ -239,6 +269,38 @@ fun PlaylistScreen(
     val displayedTracks = remember(tracks, filterQuery, sortMode) {
         TrackFilterAndSort.filterAndSortSongs(tracks, filterQuery, sortMode)
     }
+    suspend fun scrollAndPulseRow(targetListIdx: Int, targetMediaId: String) {
+        val lazyIdx = targetListIdx + 1
+        val currentFirst = listState.firstVisibleItemIndex
+        if (kotlin.math.abs(lazyIdx - currentFirst) > 25) {
+            listState.scrollToItem((lazyIdx - 6).coerceAtLeast(0))
+        }
+        listState.animateScrollToItem(index = lazyIdx, scrollOffset = -locateTopOffsetPx)
+        pulseTargetMediaId = targetMediaId
+        pulseNonce++
+    }
+
+    LaunchedEffect(detail?.id, displayedTracks.size, displayedLikedEntries.size) {
+        val d = detail ?: return@LaunchedEffect
+        val listNotEmpty = if (isLikedPlaylist) displayedLikedEntries.isNotEmpty() else displayedTracks.isNotEmpty()
+        if (!listNotEmpty) return@LaunchedEffect
+        if (PendingLocateBus.consumePlaylistLocate(d.id)) {
+            val targetIdx = if (isLikedPlaylist) {
+                LocateTrackIndexResolver.findInLikedEntries(
+                    entries = displayedLikedEntries,
+                    currentOnlineId = currentMediaId,
+                    currentRawMediaId = currentRawMediaId
+                )
+            } else {
+                LocateTrackIndexResolver.findInSongs(displayedTracks, currentMediaId)
+            }
+            val keyId = currentRawMediaId ?: currentMediaId?.toString()
+            if (targetIdx >= 0 && keyId != null) {
+                scrollAndPulseRow(targetIdx, keyId)
+            }
+        }
+    }
+
     LaunchedEffect(pendingLocateAfterClear, filterQuery, displayedTracks, displayedLikedEntries) {
         if (!pendingLocateAfterClear || filterQuery.isNotEmpty()) return@LaunchedEffect
         pendingLocateAfterClear = false
@@ -251,10 +313,22 @@ fun PlaylistScreen(
         } else {
             LocateTrackIndexResolver.findInSongs(displayedTracks, currentMediaId)
         }
-        if (targetIdx >= 0) {
-            listState.animateScrollToItem(index = targetIdx + 1, scrollOffset = -locateTopOffsetPx)
+        val keyId = currentRawMediaId ?: currentMediaId?.toString()
+        if (targetIdx >= 0 && keyId != null) {
+            scrollAndPulseRow(targetIdx, keyId)
         } else {
-            Toast.makeText(context, "当前播放歌曲不在本歌单中", Toast.LENGTH_SHORT).show()
+            val extras = playerState?.currentMediaItem?.mediaMetadata?.extras
+            val jump = LocateCrossPlaylistResolver.resolveTarget(
+                currentRawMediaId = currentRawMediaId,
+                currentPlaylistId = detail?.id ?: 0L,
+                sourceId = extras?.getLong(MediaSessionConstants.EXTRA_SOURCE_ID, 0L) ?: 0L,
+                sourceName = extras?.getString(MediaSessionConstants.EXTRA_SOURCE_NAME)
+            )
+            if (jump !is LocateJumpTarget.None) {
+                crossJumpTarget = jump
+            } else {
+                Toast.makeText(context, "当前播放歌曲不在本歌单中", Toast.LENGTH_SHORT).show()
+            }
         }
     }
     val isOwner = remember(detail, currentUserId, isLikedPlaylist) {
@@ -393,7 +467,7 @@ fun PlaylistScreen(
                                 },
                                 actions = {
                                     if (detail != null) {
-                                        if (currentMediaId != null || BiliMediaId.isBili(currentRawMediaId)) {
+                                        if (currentMediaId != null || BiliMediaId.isBili(currentRawMediaId) || LocalMediaId.isLocal(currentRawMediaId)) {
                                             IconButton(onClick = {
                                                 val targetIdx = if (isLikedPlaylist) {
                                                     LocateTrackIndexResolver.findInLikedEntries(
@@ -404,13 +478,11 @@ fun PlaylistScreen(
                                                 } else {
                                                     LocateTrackIndexResolver.findInSongs(displayedTracks, currentMediaId)
                                                 }
+                                                val keyId = currentRawMediaId ?: currentMediaId?.toString()
                                                 when {
-                                                    targetIdx >= 0 -> {
+                                                    targetIdx >= 0 && keyId != null -> {
                                                         coroutineScope.launch {
-                                                            listState.animateScrollToItem(
-                                                                index = targetIdx + 1,
-                                                                scrollOffset = -locateTopOffsetPx
-                                                            )
+                                                            scrollAndPulseRow(targetIdx, keyId)
                                                         }
                                                     }
                                                     filterQuery.isNotEmpty() -> {
@@ -419,7 +491,18 @@ fun PlaylistScreen(
                                                         pendingLocateAfterClear = true
                                                     }
                                                     else -> {
-                                                        Toast.makeText(context, "当前播放歌曲不在本歌单中", Toast.LENGTH_SHORT).show()
+                                                        val extras = playerState?.currentMediaItem?.mediaMetadata?.extras
+                                                        val jump = LocateCrossPlaylistResolver.resolveTarget(
+                                                            currentRawMediaId = currentRawMediaId,
+                                                            currentPlaylistId = detail.id,
+                                                            sourceId = extras?.getLong(MediaSessionConstants.EXTRA_SOURCE_ID, 0L) ?: 0L,
+                                                            sourceName = extras?.getString(MediaSessionConstants.EXTRA_SOURCE_NAME)
+                                                        )
+                                                        if (jump !is LocateJumpTarget.None) {
+                                                            crossJumpTarget = jump
+                                                        } else {
+                                                            Toast.makeText(context, "当前播放歌曲不在本歌单中", Toast.LENGTH_SHORT).show()
+                                                        }
                                                     }
                                                 }
                                             }) {
@@ -671,6 +754,52 @@ fun PlaylistScreen(
                                         }
                                     }
                                     Spacer(Modifier.height(6.dp))
+                                    val resumeExistsInList = remember(lastPlayedRecord, tracks, biliFavorites, isLikedPlaylist) {
+                                        val rec = lastPlayedRecord ?: return@remember false
+                                        if (isLikedPlaylist) {
+                                            val onlineId = LocalMediaId.parseOnlineSongId(rec.mediaId)
+                                            LocateTrackIndexResolver.findInLikedEntries(allMergedLikedEntries, onlineId, rec.mediaId) >= 0
+                                        } else {
+                                            val onlineId = LocalMediaId.parseOnlineSongId(rec.mediaId)
+                                            LocateTrackIndexResolver.findInSongs(tracks, onlineId) >= 0
+                                        }
+                                    }
+                                    val showResume = PlaylistLastPlayedPolicy.shouldShowResumeBanner(
+                                        record = lastPlayedRecord,
+                                        currentPlayingRawMediaId = currentRawMediaId,
+                                        trackExistsInList = resumeExistsInList
+                                    )
+                                    ResumeLastPlayedBanner(
+                                        visible = showResume,
+                                        record = lastPlayedRecord,
+                                        onResumeClick = {
+                                            val rec = lastPlayedRecord ?: return@ResumeLastPlayedBanner
+                                            if (filterQuery.isNotEmpty()) {
+                                                filterQuery = ""
+                                                showSearchBar = false
+                                            }
+                                            val targetIdx = if (isLikedPlaylist) {
+                                                val onlineId = LocalMediaId.parseOnlineSongId(rec.mediaId)
+                                                LocateTrackIndexResolver.findInLikedEntries(allMergedLikedEntries, onlineId, rec.mediaId)
+                                            } else {
+                                                val onlineId = LocalMediaId.parseOnlineSongId(rec.mediaId)
+                                                LocateTrackIndexResolver.findInSongs(tracks, onlineId)
+                                            }
+                                            if (targetIdx >= 0) {
+                                                coroutineScope.launch {
+                                                    scrollAndPulseRow(targetIdx, rec.mediaId)
+                                                }
+                                            }
+                                            playMergedLikedQueue(rec.mediaId)
+                                        },
+                                        onDismissClick = {
+                                            if (playlistSourceKey.isNotEmpty()) {
+                                                coroutineScope.launch {
+                                                    PlaylistLastPlayedStore.clearRecord(context, playlistSourceKey)
+                                                }
+                                            }
+                                        }
+                                    )
                                 }
                             }
 
@@ -723,6 +852,10 @@ fun PlaylistScreen(
                                             val song = entry.song
                                             val isChecked = song.id in multiSelect.selectedKeys
                                             val isRowActive = currentMediaId == song.id
+                                            val pulseAlpha = rememberRowPulseAlpha(
+                                                isTarget = pulseTargetMediaId == song.id.toString(),
+                                                pulseNonce = pulseNonce
+                                            )
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 modifier = Modifier
@@ -734,6 +867,10 @@ fun PlaylistScreen(
                                                             isRowActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.20f)
                                                             else -> Color.Transparent
                                                         }
+                                                    )
+                                                    .pulseOverlayBackground(
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        alpha = pulseAlpha
                                                     )
                                                     .combinedClickable(
                                                         onClick = {
@@ -789,6 +926,10 @@ fun PlaylistScreen(
                                 itemsIndexed(displayedTracks, key = { idx, song -> "pl_${song.id}_$idx" }) { index, song ->
                                     val isChecked = song.id in multiSelect.selectedKeys
                                     val isRowActive = currentMediaId == song.id
+                                    val pulseAlpha = rememberRowPulseAlpha(
+                                        isTarget = pulseTargetMediaId == song.id.toString(),
+                                        pulseNonce = pulseNonce
+                                    )
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
@@ -800,6 +941,10 @@ fun PlaylistScreen(
                                                     isRowActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.20f)
                                                     else -> Color.Transparent
                                                 }
+                                            )
+                                            .pulseOverlayBackground(
+                                                color = MaterialTheme.colorScheme.primary,
+                                                alpha = pulseAlpha
                                             )
                                             .combinedClickable(
                                                 onClick = {
@@ -850,6 +995,60 @@ fun PlaylistScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = crossJumpTarget !is LocateJumpTarget.None && !multiSelect.isActive,
+                enter = androidx.compose.animation.slideInVertically(tween(200)) { it / 2 } + fadeIn(tween(180)),
+                exit = androidx.compose.animation.slideOutVertically(tween(160)) { it / 2 } + fadeOut(tween(140)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = bottomContentPadding + 10.dp)
+            ) {
+                val target = crossJumpTarget
+                val label = when (target) {
+                    LocateJumpTarget.LocalMusic -> "前往本地音乐 →"
+                    is LocateJumpTarget.Playlist -> "前往所在歌单 →"
+                    LocateJumpTarget.None -> ""
+                }
+                SnowflakeGlassSurface(
+                    shape = RoundedCornerShape(50),
+                    opacityOverride = 0.78f,
+                    borderWidth = 1.dp
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+                    ) {
+                        Text(
+                            text = "当前歌曲不在本歌单",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        TextButton(onClick = {
+                            crossJumpTarget = LocateJumpTarget.None
+                            when (target) {
+                                LocateJumpTarget.LocalMusic -> {
+                                    PendingLocateBus.requestLocalMusicLocate()
+                                    navController.navigate(Screen.LocalMusic.route)
+                                }
+                                is LocateJumpTarget.Playlist -> {
+                                    PendingLocateBus.requestPlaylistLocate(target.playlistId)
+                                    navController.navigate(
+                                        com.rcmiku.music.ui.navigation.PlaylistNav(
+                                            playlistId = target.playlistId
+                                        )
+                                    )
+                                }
+                                LocateJumpTarget.None -> Unit
+                            }
+                        }) {
+                            Text(label, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

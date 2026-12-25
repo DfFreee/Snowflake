@@ -8,7 +8,10 @@ object MediaSessionConstants {
     const val ACTION_TOGGLE_SHUFFLE = "TOGGLE_SHUFFLE"
     const val ACTION_DISLIKE_TRACK = "com.snowflake.music.action.DISLIKE_TRACK"
     const val ACTION_APPLY_AUDIO_SOURCE = "com.snowflake.music.action.APPLY_AUDIO_SOURCE"
+    const val ACTION_UPDATE_LOCAL_COVER = "com.snowflake.music.action.UPDATE_LOCAL_COVER"
     const val EXTRA_SONG_ID = "song_id"
+    const val EXTRA_LOCAL_MEDIA_ID = "local_media_id"
+    const val EXTRA_ARTWORK_URI = "artwork_uri"
     const val EXTRA_BILI_BVID = "bili_bvid"
     const val EXTRA_BILI_TITLE = "bili_title"
     const val EXTRA_BILI_AUTHOR = "bili_author"
@@ -32,4 +35,5 @@ object MediaSessionConstants {
     val CommandToggleShuffle = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
     val CommandDislikeTrack = SessionCommand(ACTION_DISLIKE_TRACK, Bundle.EMPTY)
     val CommandApplyAudioSource = SessionCommand(ACTION_APPLY_AUDIO_SOURCE, Bundle.EMPTY)
+    val CommandUpdateLocalCover = SessionCommand(ACTION_UPDATE_LOCAL_COVER, Bundle.EMPTY)
 }
