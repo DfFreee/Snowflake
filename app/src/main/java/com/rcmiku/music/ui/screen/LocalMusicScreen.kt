@@ -138,6 +138,7 @@ import com.rcmiku.music.utils.TrackSortMode
 import com.rcmiku.music.utils.makeTimeString
 import com.rcmiku.music.viewModel.LocalMusicViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -310,11 +311,18 @@ fun LocalMusicScreen(
     }
 
     suspend fun scrollAndPulseLocal(idx: Int, mediaId: String) {
-        val currentFirst = allSongsListState.firstVisibleItemIndex
-        if (kotlin.math.abs(idx - currentFirst) > 25) {
-            allSongsListState.scrollToItem((idx - 6).coerceAtLeast(0))
+        val visibleItems = listStateVisibleOrAll(allSongsListState)
+        val alreadyVisible = visibleItems.any { it.index == idx && it.offset >= 0 }
+        if (!alreadyVisible) {
+            val currentFirst = allSongsListState.firstVisibleItemIndex
+            if (kotlin.math.abs(idx - currentFirst) <= 18) {
+                allSongsListState.animateScrollToItem(index = idx, scrollOffset = -locateTopOffsetPx)
+            } else {
+                // Single direct jump avoids double-hop full-screen flashing
+                allSongsListState.scrollToItem(index = idx, scrollOffset = -locateTopOffsetPx)
+            }
         }
-        allSongsListState.animateScrollToItem(index = idx, scrollOffset = -locateTopOffsetPx)
+        androidx.compose.runtime.withFrameNanos { }
         pulseTargetMediaId = mediaId
         pulseNonce++
     }
@@ -589,7 +597,7 @@ fun LocalMusicScreen(
                         ) {
                             Icon(AudioLines, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("提音频", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            Text("提取音轨", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                     }
 
@@ -679,11 +687,15 @@ fun LocalMusicScreen(
                                                         showSearch = false
                                                     }
                                                     val targetIdx = LocateTrackIndexResolver.findInLocalTracks(tracks, rec.mediaId)
-                                                    if (targetIdx >= 0) {
-                                                        scope.launch { scrollAndPulseLocal(targetIdx, rec.mediaId) }
+                                                    scope.launch {
+                                                        if (targetIdx >= 0) {
+                                                            scrollAndPulseLocal(targetIdx, rec.mediaId)
+                                                        }
+                                                        // Stagger playback start + banner collapse after row lands to avoid same-frame flash
+                                                        delay(90L)
+                                                        mediaController?.setLocalPlaylist(tracks)
+                                                        mediaController?.playMediaAtMediaId(rec.mediaId)
                                                     }
-                                                    mediaController?.setLocalPlaylist(tracks)
-                                                    mediaController?.playMediaAtMediaId(rec.mediaId)
                                                 },
                                                 onDismissClick = {
                                                     scope.launch {
@@ -1108,6 +1120,8 @@ private fun LocalTrackRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 1.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(
                 when {
                     checked -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
@@ -1267,3 +1281,6 @@ private fun LocalTrackRow(
         }
     }
 }
+
+private fun listStateVisibleOrAll(state: androidx.compose.foundation.lazy.LazyListState) =
+    state.layoutInfo.visibleItemsInfo

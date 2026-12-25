@@ -15,6 +15,7 @@ import com.rcmiku.music.local.LocalAudioTrack
 import com.rcmiku.music.local.LocalFolderFilterPolicy
 import com.rcmiku.music.local.LocalMusicFilterState
 import com.rcmiku.music.local.LocalMusicFilterStore
+import com.rcmiku.music.local.VideoAudioExtractManager
 import com.rcmiku.music.utils.dataStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -23,7 +24,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -90,6 +93,21 @@ class LocalMusicViewModel @Inject constructor(
     val minDurationMs: StateFlow<Long> = _minDurationMs.asStateFlow()
 
     private var hasLoadedPref = false
+    private var lastObservedExtractRevision = VideoAudioExtractManager.state.value.completedRevision
+
+    init {
+        viewModelScope.launch {
+            VideoAudioExtractManager.state
+                .map { it.completedRevision }
+                .distinctUntilChanged()
+                .collect { rev ->
+                    if (rev != lastObservedExtractRevision) {
+                        lastObservedExtractRevision = rev
+                        scan()
+                    }
+                }
+        }
+    }
 
     fun scan(overrideMinDurationMs: Long? = null) {
         viewModelScope.launch {

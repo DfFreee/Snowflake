@@ -271,11 +271,17 @@ fun PlaylistScreen(
     }
     suspend fun scrollAndPulseRow(targetListIdx: Int, targetMediaId: String) {
         val lazyIdx = targetListIdx + 1
-        val currentFirst = listState.firstVisibleItemIndex
-        if (kotlin.math.abs(lazyIdx - currentFirst) > 25) {
-            listState.scrollToItem((lazyIdx - 6).coerceAtLeast(0))
+        val alreadyVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == lazyIdx && it.offset >= 0 }
+        if (!alreadyVisible) {
+            val currentFirst = listState.firstVisibleItemIndex
+            if (kotlin.math.abs(lazyIdx - currentFirst) <= 18) {
+                listState.animateScrollToItem(index = lazyIdx, scrollOffset = -locateTopOffsetPx)
+            } else {
+                // Single direct jump avoids double-hop full-screen flashing
+                listState.scrollToItem(index = lazyIdx, scrollOffset = -locateTopOffsetPx)
+            }
         }
-        listState.animateScrollToItem(index = lazyIdx, scrollOffset = -locateTopOffsetPx)
+        androidx.compose.runtime.withFrameNanos { }
         pulseTargetMediaId = targetMediaId
         pulseNonce++
     }
@@ -788,9 +794,13 @@ fun PlaylistScreen(
                                             if (targetIdx >= 0) {
                                                 coroutineScope.launch {
                                                     scrollAndPulseRow(targetIdx, rec.mediaId)
+                                                    // Stagger playback start + banner collapse after row lands to avoid same-frame flash
+                                                    delay(90L)
+                                                    playMergedLikedQueue(rec.mediaId)
                                                 }
+                                            } else {
+                                                playMergedLikedQueue(rec.mediaId)
                                             }
-                                            playMergedLikedQueue(rec.mediaId)
                                         },
                                         onDismissClick = {
                                             if (playlistSourceKey.isNotEmpty()) {
@@ -861,6 +871,8 @@ fun PlaylistScreen(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .animateItem()
+                                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
                                                     .background(
                                                         when {
                                                             isChecked -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
@@ -935,6 +947,8 @@ fun PlaylistScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .animateItem()
+                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(
                                                 when {
                                                     isChecked -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
