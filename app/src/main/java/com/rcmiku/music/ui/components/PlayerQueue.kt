@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material3.AlertDialog
@@ -51,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -328,9 +330,11 @@ fun PlayerQueue(
                     contentPadding = WindowInsets.navigationBars.asPaddingValues()
                 ) {
                     cacheMediaItems?.let { mediaItemList ->
-                        itemsIndexed(mediaItemList, key = { _, mediaItem ->
-                            mediaItem.mediaId
+                        val uniqueKeys = buildUniqueQueueKeys(mediaItemList.map { it.mediaId })
+                        itemsIndexed(mediaItemList, key = { idx, _ ->
+                            uniqueKeys[idx]
                         }) { index, mediaItem ->
+                            val rowKey = uniqueKeys[index]
                             val dismissState = rememberSwipeToDismissBoxState(
                                 positionalThreshold = { totalDistance ->
                                     totalDistance * LibraryPlaylistRules.QUEUE_SWIPE_THRESHOLD_FRACTION
@@ -342,9 +346,21 @@ fun PlayerQueue(
                                             HapticFeedbackConstantsCompat.CONFIRM
                                         )
                                         cacheMediaItems = cacheMediaItems?.toMutableList()?.apply {
-                                            removeIf { it.mediaId == mediaItem.mediaId }
+                                            if (index in indices && this[index].mediaId == mediaItem.mediaId) {
+                                                removeAt(index)
+                                            } else {
+                                                removeFirstOrNull { it.mediaId == mediaItem.mediaId }
+                                            }
                                         }
-                                        mediaController?.removeSong(mediaItem.mediaId)
+                                        mediaController?.let { controller ->
+                                            if (index in 0 until controller.mediaItemCount &&
+                                                controller.getMediaItemAt(index).mediaId == mediaItem.mediaId
+                                            ) {
+                                                controller.removeMediaItem(index)
+                                            } else {
+                                                controller.removeSong(mediaItem.mediaId)
+                                            }
+                                        }
                                         true
                                     } else {
                                         false
@@ -353,11 +369,20 @@ fun PlayerQueue(
                             )
 
                             ReorderableItem(
-                                reorderableLazyListState,
-                                key = mediaItem.mediaId,
-                                modifier = Modifier.animateItem()
-                            ) { _ ->
+                                state = reorderableLazyListState,
+                                key = rowKey
+                            ) { isDragging ->
+                                val itemMod = if (isDragging) {
+                                    Modifier.graphicsLayer {
+                                        scaleX = 1.02f
+                                        scaleY = 1.02f
+                                        shadowElevation = 12f
+                                    }
+                                } else {
+                                    Modifier.animateItem()
+                                }
                                 SwipeToDismissBox(
+                                    modifier = itemMod,
                                     state = dismissState,
                                     enableDismissFromStartToEnd = false,
                                     backgroundContent = {
@@ -393,26 +418,60 @@ fun PlayerQueue(
                                         isActive = currentMediaId == mediaItem.mediaId,
                                         mediaMetadata = mediaItem.mediaMetadata,
                                         trailingContent = {
-                                            IconButton(
-                                                modifier = Modifier
-                                                    .draggableHandle(
-                                                        onDragStarted = {
-                                                            ViewCompat.performHapticFeedback(
-                                                                view,
-                                                                HapticFeedbackConstantsCompat.GESTURE_START
-                                                            )
-                                                        },
-                                                        onDragStopped = {
-                                                            ViewCompat.performHapticFeedback(
-                                                                view,
-                                                                HapticFeedbackConstantsCompat.GESTURE_END
-                                                            )
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                IconButton(
+                                                    onClick = {
+                                                        ViewCompat.performHapticFeedback(
+                                                            view,
+                                                            HapticFeedbackConstantsCompat.CONTEXT_CLICK
+                                                        )
+                                                        cacheMediaItems = cacheMediaItems?.toMutableList()?.apply {
+                                                            if (index in indices && this[index].mediaId == mediaItem.mediaId) {
+                                                                removeAt(index)
+                                                            } else {
+                                                                removeFirstOrNull { it.mediaId == mediaItem.mediaId }
+                                                            }
                                                         }
+                                                        mediaController?.let { controller ->
+                                                            if (index in 0 until controller.mediaItemCount &&
+                                                                controller.getMediaItemAt(index).mediaId == mediaItem.mediaId
+                                                            ) {
+                                                                controller.removeMediaItem(index)
+                                                            } else {
+                                                                controller.removeSong(mediaItem.mediaId)
+                                                            }
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Close,
+                                                        contentDescription = "从队列移除",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp)
                                                     )
-                                                    .padding(end = 6.dp),
-                                                onClick = {},
-                                            ) {
-                                                Icon(DragHandle, contentDescription = null)
+                                                }
+                                                IconButton(
+                                                    modifier = Modifier
+                                                        .draggableHandle(
+                                                            onDragStarted = {
+                                                                ViewCompat.performHapticFeedback(
+                                                                    view,
+                                                                    HapticFeedbackConstantsCompat.GESTURE_START
+                                                                )
+                                                            },
+                                                            onDragStopped = {
+                                                                ViewCompat.performHapticFeedback(
+                                                                    view,
+                                                                    HapticFeedbackConstantsCompat.GESTURE_END
+                                                                )
+                                                            }
+                                                        )
+                                                        .padding(end = 6.dp),
+                                                    onClick = {},
+                                                ) {
+                                                    Icon(DragHandle, contentDescription = null)
+                                                }
                                             }
                                         },
                                         modifier = Modifier.clickable {
@@ -451,4 +510,22 @@ fun PlayerQueue(
             }
         )
     }
+}
+
+/**
+ * Generates collision-free LazyColumn / Reorderable keys even when the same mediaId
+ * appears multiple times in the playback queue.
+ */
+fun buildUniqueQueueKeys(mediaIds: List<String>): List<String> {
+    val counts = HashMap<String, Int>(mediaIds.size)
+    return mediaIds.map { id ->
+        val seen = counts[id] ?: 0
+        counts[id] = seen + 1
+        if (seen == 0) id else "$id#dup_$seen"
+    }
+}
+
+private inline fun <T> MutableList<T>.removeFirstOrNull(predicate: (T) -> Boolean): T? {
+    val idx = indexOfFirst(predicate)
+    return if (idx >= 0) removeAt(idx) else null
 }

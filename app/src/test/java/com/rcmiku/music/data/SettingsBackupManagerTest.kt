@@ -75,7 +75,12 @@ class SettingsBackupManagerTest {
             floatingLyricBgAlpha = 0.25f,
             floatingLyricShowTranslation = false,
             floatingLyricLocked = true,
-            pauseOnOtherMediaAudio = false
+            pauseOnOtherMediaAudio = false,
+            localMusicFilter = com.rcmiku.music.local.LocalMusicFilterState(
+                excludedFolders = setOf("/storage/emulated/0/Podcasts"),
+                autoExcludeRecordingFolders = true,
+                hiddenTrackKeys = setOf("/storage/emulated/0/Music/hidden.flac")
+            )
         )
 
         val encoded = SettingsBackupManager.encodePayload(original)
@@ -101,6 +106,8 @@ class SettingsBackupManagerTest {
         assertEquals(true, restored.floatingLyricLocked)
         assertEquals(0.25f, restored.floatingLyricBgAlpha, 0.001f)
         assertEquals(false, restored.pauseOnOtherMediaAudio)
+        assertEquals(setOf("/storage/emulated/0/Podcasts"), restored.localMusicFilter.excludedFolders)
+        assertEquals(setOf("/storage/emulated/0/Music/hidden.flac"), restored.localMusicFilter.hiddenTrackKeys)
         assertEquals(com.rcmiku.music.appearance.UiStyleMode.MATERIAL_3.name, restored.appearance.uiStyleMode)
         assertEquals(com.rcmiku.music.appearance.WidgetStyle.ARTWORK_GRADIENT.name, restored.appearance.widgetStyle)
         assertEquals(0.72f, restored.appearance.widgetOpacity, 0.001f)

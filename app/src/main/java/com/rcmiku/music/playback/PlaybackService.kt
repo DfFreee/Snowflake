@@ -118,6 +118,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -230,6 +231,13 @@ class PlaybackService : MediaSessionService() {
             .setSessionCommand(MediaSessionConstants.CommandToggleShuffle)
             .build()
 
+    private val musicAudioAttributes: AudioAttributes by lazy {
+        AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+    }
+
     private val scope = CoroutineScope(Dispatchers.Main) + SupervisorJob()
 
     @OptIn(UnstableApi::class)
@@ -263,13 +271,15 @@ class PlaybackService : MediaSessionService() {
                 )
             }
 
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .build()
+        val initialPauseOnOtherMedia = runBlocking {
+            runCatching {
+                applicationContext.dataStore.data.first()[pauseOnOtherMediaAudioKey] ?: true
+            }.getOrDefault(true)
+        }
+        pauseOnOtherMediaAudio.set(initialPauseOnOtherMedia)
 
         val player = ExoPlayer.Builder(this, audioOnlyRenderersFactory)
-            .setAudioAttributes(audioAttributes, true)
+            .setAudioAttributes(musicAudioAttributes, initialPauseOnOtherMedia)
             .setHandleAudioBecomingNoisy(true)
             .apply {
                 val resolvingDataSourceFactory: ResolvingDataSource.Factory = ResolvingDataSource.Factory(
@@ -1049,7 +1059,12 @@ class PlaybackService : MediaSessionService() {
             applicationContext.dataStore.data
                 .map { it[pauseOnOtherMediaAudioKey] ?: true }
                 .distinctUntilChanged()
-                .collect { enabled -> pauseOnOtherMediaAudio.set(enabled) }
+                .collect { enabled ->
+                    pauseOnOtherMediaAudio.set(enabled)
+                    mainHandler.post {
+                        boundExoPlayer?.setAudioAttributes(musicAudioAttributes, enabled)
+                    }
+                }
         }
     }
 

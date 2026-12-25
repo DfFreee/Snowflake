@@ -8,23 +8,65 @@ import com.rcmiku.music.constants.localMinDurationMsKey
 import com.rcmiku.music.local.DEFAULT_LOCAL_MIN_DURATION_MS
 import com.rcmiku.music.local.LocalAudioScanner
 import com.rcmiku.music.local.LocalAudioTrack
+import com.rcmiku.music.local.LocalFolderFilterPolicy
+import com.rcmiku.music.local.LocalMusicFilterState
+import com.rcmiku.music.local.LocalMusicFilterStore
 import com.rcmiku.music.utils.dataStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+data class LocalFolderSummary(
+    val folderName: String,
+    val folderPath: String,
+    val trackCount: Int,
+    val isRecordingFolder: Boolean,
+    val isExcluded: Boolean
+)
 
 @HiltViewModel
 class LocalMusicViewModel @Inject constructor(
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
-    private val _tracks = MutableStateFlow<List<LocalAudioTrack>>(emptyList())
-    val tracks: StateFlow<List<LocalAudioTrack>> = _tracks.asStateFlow()
+    private val _rawTracks = MutableStateFlow<List<LocalAudioTrack>>(emptyList())
+
+    val filterState: StateFlow<LocalMusicFilterState> =
+        LocalMusicFilterStore.observe(context)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, LocalMusicFilterState())
+
+    val tracks: StateFlow<List<LocalAudioTrack>> =
+        combine(_rawTracks, filterState) { raw, filter ->
+            LocalFolderFilterPolicy.filterTracks(raw, filter)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val allFolders: StateFlow<List<LocalFolderSummary>> =
+        combine(_rawTracks, filterState) { raw, filter ->
+            val excludedNorms = filter.excludedFolders.map(LocalFolderFilterPolicy::normalizePath).toSet()
+            raw.groupBy { it.folderPath.ifBlank { it.folderName } }
+                .entries
+                .map { (pathKey, list) ->
+                    val norm = LocalFolderFilterPolicy.normalizePath(pathKey)
+                    val isRec = LocalFolderFilterPolicy.isLikelyRecordingFolder(pathKey)
+                    val isManuallyExcluded = norm in excludedNorms
+                    LocalFolderSummary(
+                        folderName = list.firstOrNull()?.folderName.orEmpty().ifBlank { "未知文件夹" },
+                        folderPath = pathKey,
+                        trackCount = list.size,
+                        isRecordingFolder = isRec,
+                        isExcluded = isManuallyExcluded || (filter.autoExcludeRecordingFolders && isRec)
+                    )
+                }
+                .sortedWith(compareBy<LocalFolderSummary> { it.isExcluded }.thenBy { it.folderName.lowercase() })
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
@@ -51,12 +93,49 @@ class LocalMusicViewModel @Inject constructor(
 
             _isScanning.value = true
             try {
-                _tracks.value = runCatching {
+                _rawTracks.value = runCatching {
                     LocalAudioScanner.scan(context, minDurationMs = threshold)
                 }.getOrDefault(emptyList())
             } finally {
                 _isScanning.value = false
             }
         }
+    }
+
+    fun setAutoExcludeRecording(enabled: Boolean) {
+        viewModelScope.launch {
+            LocalMusicFilterStore.setAutoExcludeRecording(context, enabled)
+        }
+    }
+
+    fun toggleFolderExcluded(folderPath: String, excluded: Boolean) {
+        viewModelScope.launch {
+            LocalMusicFilterStore.toggleFolderExcluded(context, folderPath, excluded)
+        }
+    }
+
+    fun hideTracks(targets: Collection<LocalAudioTrack>) {
+        if (targets.isEmpty()) return
+        val keys = targets.map { LocalFolderFilterPolicy.trackKey(it.filePath, it.contentUri) }
+        viewModelScope.launch {
+            LocalMusicFilterStore.hideTracks(context, keys)
+        }
+    }
+
+    fun restoreHiddenTrack(key: String) {
+        viewModelScope.launch {
+            LocalMusicFilterStore.restoreTrack(context, key)
+        }
+    }
+
+    fun restoreAllHiddenTracks() {
+        viewModelScope.launch {
+            LocalMusicFilterStore.restoreAllHidden(context)
+        }
+    }
+
+    fun removeDeletedByUris(deletedUris: Set<String>) {
+        if (deletedUris.isEmpty()) return
+        _rawTracks.value = _rawTracks.value.filterNot { it.contentUri in deletedUris }
     }
 }

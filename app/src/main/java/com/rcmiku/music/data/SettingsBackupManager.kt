@@ -22,6 +22,8 @@ import com.rcmiku.music.constants.pauseOnOtherMediaAudioKey
 import com.rcmiku.music.constants.systemLyricPushKey
 import com.rcmiku.music.island.DynamicIslandOverlayController
 import com.rcmiku.music.island.FloatingLyricOverlayController
+import com.rcmiku.music.local.LocalMusicFilterState
+import com.rcmiku.music.local.LocalMusicFilterStore
 import com.rcmiku.music.utils.dataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -74,7 +76,8 @@ data class SnowflakeBackupPayload(
     val floatingLyricBgAlpha: Float = 0.0f,
     val floatingLyricShowTranslation: Boolean = true,
     val floatingLyricLocked: Boolean = false,
-    val pauseOnOtherMediaAudio: Boolean = true
+    val pauseOnOtherMediaAudio: Boolean = true,
+    val localMusicFilter: LocalMusicFilterState = LocalMusicFilterState()
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1
@@ -115,6 +118,7 @@ object SettingsBackupManager {
         val biliFavorites = BiliFavoriteStore.getAll(context)
         val listeningStats = LocalListeningStatsStore.get(context)
         val lyricBindings = CustomLyricBindingStore.getAll(context)
+        val localMusicFilter = LocalMusicFilterStore.get(context)
 
         val payload = SnowflakeBackupPayload(
             schemaVersion = SnowflakeBackupPayload.CURRENT_SCHEMA_VERSION,
@@ -152,7 +156,8 @@ object SettingsBackupManager {
             floatingLyricBgAlpha = (prefs[floatingLyricBgAlphaKey] ?: 0.0f).coerceIn(0.0f, 0.80f),
             floatingLyricShowTranslation = prefs[floatingLyricShowTranslationKey] ?: true,
             floatingLyricLocked = prefs[floatingLyricLockedKey] ?: false,
-            pauseOnOtherMediaAudio = prefs[pauseOnOtherMediaAudioKey] ?: true
+            pauseOnOtherMediaAudio = prefs[pauseOnOtherMediaAudioKey] ?: true,
+            localMusicFilter = localMusicFilter
         )
         return encodePayload(payload)
     }
@@ -211,6 +216,7 @@ object SettingsBackupManager {
         BiliFavoriteStore.replaceAll(context, payload.biliFavorites)
         LocalListeningStatsStore.replaceAll(context, payload.localListeningStats)
         CustomLyricBindingStore.replaceAll(context, payload.customLyricBindings)
+        LocalMusicFilterStore.replaceAll(context, payload.localMusicFilter)
         withContext(Dispatchers.Main) {
             DynamicIslandOverlayController.onSettingsOrPermissionChanged(context)
             FloatingLyricOverlayController.onSettingsOrPermissionChanged(context)

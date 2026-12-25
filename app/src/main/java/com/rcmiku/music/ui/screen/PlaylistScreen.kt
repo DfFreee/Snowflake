@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -81,6 +82,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -130,6 +132,7 @@ import com.rcmiku.music.ui.icons.LibraryAdd
 import com.rcmiku.music.ui.icons.LibraryAddCheck
 import com.rcmiku.music.ui.glass.LocalAppearanceSettings
 import com.rcmiku.music.ui.navigation.LocalBottomContentPadding
+import com.rcmiku.music.utils.LocateTrackIndexResolver
 import com.rcmiku.music.utils.LikedPlaylistEntry
 import com.rcmiku.music.utils.TrackFilterAndSort
 import com.rcmiku.music.utils.TrackSortMode
@@ -166,9 +169,12 @@ fun PlaylistScreen(
     var showDeletePlaylistConfirm by remember { mutableStateOf(false) }
     var showRemoveSelectedConfirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val locateTopOffsetPx = with(density) { 64.dp.roundToPx() }
     val haptics = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     var loadingIntelligence by remember { mutableStateOf(false) }
+    var pendingLocateAfterClear by remember { mutableStateOf(false) }
     val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
         .collectAsState(emptyList())
     val currentUserId by rememberPreference(userIdKye, 0L)
@@ -232,6 +238,24 @@ fun PlaylistScreen(
     }
     val displayedTracks = remember(tracks, filterQuery, sortMode) {
         TrackFilterAndSort.filterAndSortSongs(tracks, filterQuery, sortMode)
+    }
+    LaunchedEffect(pendingLocateAfterClear, filterQuery, displayedTracks, displayedLikedEntries) {
+        if (!pendingLocateAfterClear || filterQuery.isNotEmpty()) return@LaunchedEffect
+        pendingLocateAfterClear = false
+        val targetIdx = if (isLikedPlaylist) {
+            LocateTrackIndexResolver.findInLikedEntries(
+                entries = displayedLikedEntries,
+                currentOnlineId = currentMediaId,
+                currentRawMediaId = currentRawMediaId
+            )
+        } else {
+            LocateTrackIndexResolver.findInSongs(displayedTracks, currentMediaId)
+        }
+        if (targetIdx >= 0) {
+            listState.animateScrollToItem(index = targetIdx + 1, scrollOffset = -locateTopOffsetPx)
+        } else {
+            Toast.makeText(context, "当前播放歌曲不在本歌单中", Toast.LENGTH_SHORT).show()
+        }
     }
     val isOwner = remember(detail, currentUserId, isLikedPlaylist) {
         isLikedPlaylist || (currentUserId > 0L && detail?.creator?.userId == currentUserId)
@@ -369,6 +393,43 @@ fun PlaylistScreen(
                                 },
                                 actions = {
                                     if (detail != null) {
+                                        if (currentMediaId != null || BiliMediaId.isBili(currentRawMediaId)) {
+                                            IconButton(onClick = {
+                                                val targetIdx = if (isLikedPlaylist) {
+                                                    LocateTrackIndexResolver.findInLikedEntries(
+                                                        entries = displayedLikedEntries,
+                                                        currentOnlineId = currentMediaId,
+                                                        currentRawMediaId = currentRawMediaId
+                                                    )
+                                                } else {
+                                                    LocateTrackIndexResolver.findInSongs(displayedTracks, currentMediaId)
+                                                }
+                                                when {
+                                                    targetIdx >= 0 -> {
+                                                        coroutineScope.launch {
+                                                            listState.animateScrollToItem(
+                                                                index = targetIdx + 1,
+                                                                scrollOffset = -locateTopOffsetPx
+                                                            )
+                                                        }
+                                                    }
+                                                    filterQuery.isNotEmpty() -> {
+                                                        filterQuery = ""
+                                                        showSearchBar = false
+                                                        pendingLocateAfterClear = true
+                                                    }
+                                                    else -> {
+                                                        Toast.makeText(context, "当前播放歌曲不在本歌单中", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            }) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Place,
+                                                    contentDescription = "定位当前歌曲",
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
                                         IconButton(onClick = {
                                             showSearchBar = !showSearchBar
                                             if (!showSearchBar) filterQuery = ""
@@ -661,16 +722,17 @@ fun PlaylistScreen(
                                         is LikedPlaylistEntry.Netease -> {
                                             val song = entry.song
                                             val isChecked = song.id in multiSelect.selectedKeys
+                                            val isRowActive = currentMediaId == song.id
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .animateItem()
                                                     .background(
-                                                        if (isChecked) {
-                                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
-                                                        } else {
-                                                            Color.Transparent
+                                                        when {
+                                                            isChecked -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                                                            isRowActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.20f)
+                                                            else -> Color.Transparent
                                                         }
                                                     )
                                                     .combinedClickable(
@@ -726,16 +788,17 @@ fun PlaylistScreen(
                             } else {
                                 itemsIndexed(displayedTracks, key = { idx, song -> "pl_${song.id}_$idx" }) { index, song ->
                                     val isChecked = song.id in multiSelect.selectedKeys
+                                    val isRowActive = currentMediaId == song.id
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .animateItem()
                                             .background(
-                                                if (isChecked) {
-                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
-                                                } else {
-                                                    Color.Transparent
+                                                when {
+                                                    isChecked -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                                                    isRowActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.20f)
+                                                    else -> Color.Transparent
                                                 }
                                             )
                                             .combinedClickable(

@@ -16,19 +16,19 @@ enum class LyricFontSlot(
         storageKey = "general",
         filePrefix = "slot_general_",
         label = "中文 / 通用默认",
-        hint = "用于中文歌词与翻译，也作为其他语种未设置时的默认字体"
+        hint = "中文歌词/翻译与默认兜底"
     ),
     LATIN_EN(
         storageKey = "latin",
         filePrefix = "slot_latin_",
         label = "英文 / 罗马音",
-        hint = "可选：单独美化英文歌词、数字与罗马音"
+        hint = "单独美化英文歌词、数字与罗马音"
     ),
     JP_KR(
         storageKey = "jpkr",
         filePrefix = "slot_jpkr_",
         label = "日文 / 韩文",
-        hint = "可选：专门渲染日语假名/日文句与韩文，避免画风割裂"
+        hint = "渲染日语假名/日文句与韩文"
     )
 }
 

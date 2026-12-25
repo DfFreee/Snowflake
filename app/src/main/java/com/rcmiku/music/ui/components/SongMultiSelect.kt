@@ -187,8 +187,11 @@ fun SongMultiSelectActionBar(
     showAddToPlaylist: Boolean = true,
     showRemoveFromPlaylist: Boolean = false,
     removeFromPlaylistLabel: String = "移出歌单",
+    showSecondaryAction: Boolean = false,
+    secondaryActionLabel: String = "仅隐藏",
     onAddToPlaylist: () -> Unit = {},
     onPlayNext: () -> Unit = {},
+    onSecondaryAction: () -> Unit = {},
     onRemoveFromPlaylist: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -231,6 +234,16 @@ fun SongMultiSelectActionBar(
                     onClick = onPlayNext,
                     modifier = Modifier.weight(1f)
                 )
+                if (showSecondaryAction) {
+                    MultiSelectBarAction(
+                        icon = androidx.compose.material.icons.Icons.Default.Close,
+                        label = secondaryActionLabel,
+                        enabled = enabled,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        onClick = onSecondaryAction,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 if (showRemoveFromPlaylist) {
                     MultiSelectBarAction(
                         icon = Icons.Outlined.Delete,

@@ -17,7 +17,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -534,8 +536,13 @@ fun PlayerFrostedBackdrop(
 
     val veilBase = if (isDark) Color(0xFF0A101C) else Color(0xFFF3F7FD)
     val tintAccent = accentColor.copy(alpha = if (isDark) 0.14f else 0.10f)
+    var lastLoadedArtworkUri by remember { mutableStateOf<String?>(null) }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         when (spec.source) {
             PlayerBackdropPolicy.BackdropSource.SOLID_M3 -> {
                 Box(
@@ -605,20 +612,40 @@ fun PlayerFrostedBackdrop(
             }
 
             PlayerBackdropPolicy.BackdropSource.ARTWORK_BLURRED -> {
+                val blurMod = Modifier
+                    .fillMaxSize()
+                    .blur(spec.extraBlurDp.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                    .graphicsLayer {
+                        scaleX = 1.12f
+                        scaleY = 1.12f
+                    }
+                // Always keep an opaque gradient floor beneath AsyncImage so track changes
+                // can NEVER briefly turn transparent and reveal the screen below.
+                AlbumFlowBackdrop(accentColor = accentColor, isDark = isDark)
+                val previousUri = lastLoadedArtworkUri
+                if (!previousUri.isNullOrBlank() && previousUri != artworkUri) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(previousUri)
+                            .crossfade(false)
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = blurMod
+                    )
+                }
                 AsyncImage(
                     model = ImageRequest.Builder(context)
                         .data(artworkUri)
+                        .placeholderMemoryCacheKey(previousUri)
                         .crossfade(280)
                         .build(),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .blur(spec.extraBlurDp.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
-                        .graphicsLayer {
-                            scaleX = 1.12f
-                            scaleY = 1.12f
-                        }
+                    onSuccess = {
+                        lastLoadedArtworkUri = artworkUri
+                    },
+                    modifier = blurMod
                 )
                 FrostAtmosphereVeil(
                     veilBase = veilBase,

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -305,7 +306,17 @@ fun LibraryScreen(
                     .fillMaxSize()
                     .padding(top = padding.calculateTopPadding())
             ) {
+                val listState = rememberLazyListState()
+                var hasSnappedToTopOnLoad by rememberSaveable { mutableStateOf(false) }
+                val hasTopCabin = userInfoBatchState != null || favoritePlaylist != null
+                LaunchedEffect(hasTopCabin) {
+                    if (hasTopCabin && !hasSnappedToTopOnLoad && !listState.isScrollInProgress) {
+                        hasSnappedToTopOnLoad = true
+                        listState.scrollToItem(0)
+                    }
+                }
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 14.dp,
@@ -315,6 +326,9 @@ fun LibraryScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    item(key = "library_top_anchor") {
+                        Spacer(Modifier.height(0.dp))
+                    }
                     userInfoBatchState?.let { userInfo ->
                         item(key = "profile_cabin") {
                             ProfileGlassCabin(

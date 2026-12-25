@@ -837,7 +837,7 @@ fun SettingsScreen(navController: NavHostController) {
                                             text = if (slotState.isCustom) slotState.displayName else "系统默认 · ${slot.hint}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                         )
                                     }
