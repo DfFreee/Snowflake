@@ -57,6 +57,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,10 +85,14 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.navigation.NavHostController
 import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
 import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.music.data.LocalTrackCoverMath
 import com.rcmiku.music.data.LocalTrackCoverStore
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.local.LocalMediaId
@@ -200,11 +205,13 @@ fun VideoAudioExtractorScreen(
         }
     }
 
-    LaunchedEffect(state.phase, state.errorMessage) {
+    LaunchedEffect(state.phase, state.errorMessage, state.coverBindWarning) {
         if (state.phase == VideoExtractPhase.ERROR && !state.errorMessage.isNullOrBlank()) {
             Toast.makeText(context, state.errorMessage, Toast.LENGTH_LONG).show()
         } else if (state.phase == VideoExtractPhase.CANCELLED) {
             Toast.makeText(context, "已取消提取并清理临时文件", Toast.LENGTH_SHORT).show()
+        } else if (state.phase == VideoExtractPhase.SUCCESS && !state.coverBindWarning.isNullOrBlank()) {
+            Toast.makeText(context, state.coverBindWarning, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -220,7 +227,16 @@ fun VideoAudioExtractorScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            VideoAudioExtractManager.setCustomCover(uri)
+            isCapturingCover = true
+            scope.launch {
+                val res = LocalTrackCoverStore.saveDraftUriAsCover(context, uri)
+                isCapturingCover = false
+                res.onSuccess { draftUri ->
+                    VideoAudioExtractManager.setCustomCover(draftUri)
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "无法解码所选图片", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
@@ -717,12 +733,23 @@ fun VideoAudioExtractorScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (state.customCoverUri != null) {
-                                        AsyncImage(
-                                            model = state.customCoverUri,
-                                            contentDescription = "自定义封面预览",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
+                                        val coverUri = state.customCoverUri
+                                        key(coverUri) {
+                                            val previewReq = remember(coverUri) {
+                                                ImageRequest.Builder(context)
+                                                    .data(coverUri)
+                                                    .memoryCachePolicy(CachePolicy.DISABLED)
+                                                    .diskCachePolicy(CachePolicy.DISABLED)
+                                                    .crossfade(false)
+                                                    .build()
+                                            }
+                                            AsyncImage(
+                                                model = previewReq,
+                                                contentDescription = "自定义封面预览",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
                                     } else {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Icon(
@@ -770,32 +797,54 @@ fun VideoAudioExtractorScreen(
                                     onClick = {
                                         val currentUri = state.videoUri ?: return@SnowflakeSecondaryButton
                                         val targetPosMs = previewPosMs
-                                        val texBmp = runCatching { previewTextureView?.bitmap }.getOrNull()
                                         isCapturingCover = true
                                         scope.launch {
-                                            val result = withContext(Dispatchers.IO) {
-                                                val bmp = texBmp ?: run {
-                                                    val retriever = MediaMetadataRetriever()
-                                                    try {
+                                            // Primary: MediaMetadataRetriever on IO (never short-circuited by blank TextureView)
+                                            val retrieverBmp = withContext(Dispatchers.IO) {
+                                                val retriever = MediaMetadataRetriever()
+                                                try {
+                                                    val sourceReady = try {
                                                         retriever.setDataSource(context, currentUri)
-                                                        retriever.getFrameAtTime(
-                                                            targetPosMs * 1000L,
-                                                            MediaMetadataRetriever.OPTION_CLOSEST
-                                                        )
+                                                        true
                                                     } catch (_: Throwable) {
+                                                        runCatching {
+                                                            context.contentResolver.openFileDescriptor(currentUri, "r")?.use { pfd ->
+                                                                retriever.setDataSource(pfd.fileDescriptor)
+                                                                true
+                                                            } ?: false
+                                                        }.getOrDefault(false)
+                                                    }
+                                                    if (!sourceReady) {
                                                         null
-                                                    } finally {
-                                                        runCatching { retriever.release() }
+                                                    } else {
+                                                        val posUs = targetPosMs * 1000L
+                                                        retriever.getFrameAtTime(posUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                                                            ?: retriever.getFrameAtTime(posUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                                            ?: retriever.getFrameAtTime(-1L)
                                                     }
+                                                } catch (_: Throwable) {
+                                                    null
+                                                } finally {
+                                                    runCatching { retriever.release() }
                                                 }
-                                                if (bmp == null) {
-                                                    Result.failure(IllegalStateException("未能抓取当前视频画面"))
-                                                } else {
-                                                    try {
-                                                        LocalTrackCoverStore.saveDraftBitmapAsCover(context, bmp)
-                                                    } finally {
-                                                        if (!bmp.isRecycled) bmp.recycle()
+                                            }
+                                            // Fallback: TextureView bitmap strictly on Main thread if retriever failed
+                                            val finalSourceBmp = retrieverBmp ?: runCatching {
+                                                previewTextureView
+                                                    ?.takeIf { it.isAvailable && it.width > 0 && it.height > 0 }
+                                                    ?.bitmap
+                                                    ?.takeIf { bmp ->
+                                                        !bmp.isRecycled && bmp.width > 0 && bmp.height > 0 && hasNonBlankSampledPixels(bmp)
                                                     }
+                                            }.getOrNull()
+
+                                            val result = if (finalSourceBmp == null) {
+                                                Result.failure(IllegalStateException("未能抓取当前视频画面"))
+                                            } else {
+                                                try {
+                                                    LocalTrackCoverStore.saveDraftBitmapAsCover(context, finalSourceBmp)
+                                                } finally {
+                                                    if (!finalSourceBmp.isRecycled) finalSourceBmp.recycle()
                                                 }
                                             }
                                             isCapturingCover = false
@@ -817,7 +866,7 @@ fun VideoAudioExtractorScreen(
                                     )
                                 }
                                 SnowflakeSecondaryButton(
-                                    enabled = !isExtracting,
+                                    enabled = !isExtracting && !isCapturingCover,
                                     onClick = { pickCoverLauncher.launch(arrayOf("image/*")) },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
                                     modifier = Modifier.weight(1f)
@@ -971,6 +1020,15 @@ fun VideoAudioExtractorScreen(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    if (!state.coverBindWarning.isNullOrBlank()) {
+                                        Text(
+                                            text = state.coverBindWarning!!,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                             Row(
@@ -1229,4 +1287,20 @@ private fun VisualRangeTrimTimeline(
             drawCircle(color = handleStroke, radius = thumbR * 0.36f, center = Offset(endX, centerY), style = Stroke(strokeW * 0.7f))
         }
     }
+}
+
+private fun hasNonBlankSampledPixels(bitmap: android.graphics.Bitmap): Boolean {
+    val stepX = (bitmap.width / 8).coerceAtLeast(1)
+    val stepY = (bitmap.height / 8).coerceAtLeast(1)
+    val samples = ArrayList<Int>(81)
+    var y = stepY / 2
+    while (y < bitmap.height) {
+        var x = stepX / 2
+        while (x < bitmap.width) {
+            samples += bitmap.getPixel(x, y)
+            x += stepX
+        }
+        y += stepY
+    }
+    return LocalTrackCoverMath.hasVisiblePixelsSampled(samples.toIntArray())
 }

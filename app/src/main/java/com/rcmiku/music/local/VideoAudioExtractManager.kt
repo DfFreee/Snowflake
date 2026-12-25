@@ -2,7 +2,6 @@ package com.rcmiku.music.local
 
 import android.content.Context
 import android.net.Uri
-import com.rcmiku.music.data.LocalTrackCoverMath
 import com.rcmiku.music.data.LocalTrackCoverStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +39,7 @@ data class VideoExtractManagerState(
     val outputPathDisplay: String = "",
     val results: List<ExtractedAudioResult> = emptyList(),
     val errorMessage: String? = null,
+    val coverBindWarning: String? = null,
     val completedRevision: Long = 0L
 )
 
@@ -71,7 +71,8 @@ object VideoAudioExtractManager {
                 stageLabel = "正在解析视频音轨…",
                 results = emptyList(),
                 boundCoverUris = emptyMap(),
-                errorMessage = null
+                errorMessage = null,
+                coverBindWarning = null
             )
         }
         probeJob = scope.launch {
@@ -184,7 +185,8 @@ object VideoAudioExtractManager {
                 stageLabel = "正在准备高速抽取…",
                 results = emptyList(),
                 boundCoverUris = emptyMap(),
-                errorMessage = null
+                errorMessage = null,
+                coverBindWarning = null
             )
         }
 
@@ -206,24 +208,27 @@ object VideoAudioExtractManager {
                 )
                 res.onSuccess { list ->
                     val boundMap = mutableMapOf<String, Uri>()
+                    val coverErrors = mutableListOf<String>()
                     val coverToBind = snapshot.customCoverUri
                     if (coverToBind != null) {
                         for (item in list) {
-                            val coverKey = LocalTrackCoverMath.normalizeCoverKey(
+                            val bindResult = LocalTrackCoverStore.setCustomCoverForTrack(
+                                context = appCtx,
                                 filePath = item.filePath,
-                                contentUri = item.uri?.toString()
+                                contentUri = item.uri?.toString(),
+                                sourceImageUri = coverToBind
                             )
-                            if (coverKey.isNotEmpty()) {
-                                val boundUri = LocalTrackCoverStore.setCustomCover(
-                                    context = appCtx,
-                                    trackKey = coverKey,
-                                    sourceImageUri = coverToBind
-                                ).getOrNull()
-                                if (boundUri != null) {
-                                    boundMap[item.displayName] = boundUri
-                                }
+                            bindResult.onSuccess { boundUri ->
+                                boundMap[item.displayName] = boundUri
+                            }.onFailure { err ->
+                                coverErrors += "${item.displayName}: ${err.message ?: "封面绑定失败"}"
                             }
                         }
+                    }
+                    val warning = if (coverErrors.isNotEmpty()) {
+                        "音频已提取完成，但封面绑定失败（${coverErrors.first()}）"
+                    } else {
+                        null
                     }
                     _state.update {
                         it.copy(
@@ -232,6 +237,7 @@ object VideoAudioExtractManager {
                             stageLabel = "提取完成",
                             results = list,
                             boundCoverUris = boundMap,
+                            coverBindWarning = warning,
                             completedRevision = it.completedRevision + 1L
                         )
                     }

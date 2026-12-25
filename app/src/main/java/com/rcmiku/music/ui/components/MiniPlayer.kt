@@ -14,6 +14,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -141,6 +142,12 @@ fun MiniPlayer(
                             rawDragX += dragAmount
                         }
                     )
+                }
+                .pointerInput(Unit) {
+                    // Block vertical drag bleed-through to underlying lists without interfering with tap or horizontal skip
+                    detectVerticalDragGestures { change, _ ->
+                        change.consume()
+                    }
                 }
                 .clickable { onClick() }
         ) {

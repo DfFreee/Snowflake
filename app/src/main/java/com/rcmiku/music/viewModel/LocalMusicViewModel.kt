@@ -7,7 +7,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rcmiku.music.constants.localMinDurationMsKey
 import com.rcmiku.music.data.LocalCoverState
-import com.rcmiku.music.data.LocalTrackCoverMath
 import com.rcmiku.music.data.LocalTrackCoverStore
 import com.rcmiku.music.local.DEFAULT_LOCAL_MIN_DURATION_MS
 import com.rcmiku.music.local.LocalAudioScanner
@@ -186,8 +185,12 @@ class LocalMusicViewModel @Inject constructor(
         onComplete: (Result<Uri>) -> Unit
     ) {
         viewModelScope.launch {
-            val key = LocalTrackCoverMath.normalizeCoverKey(track.filePath, track.contentUri)
-            val result = LocalTrackCoverStore.setCustomCover(context, key, sourceImageUri)
+            val result = LocalTrackCoverStore.setCustomCoverForTrack(
+                context = context,
+                filePath = track.filePath,
+                contentUri = track.contentUri,
+                sourceImageUri = sourceImageUri
+            )
             onComplete(result)
         }
     }
@@ -197,11 +200,11 @@ class LocalMusicViewModel @Inject constructor(
         onComplete: (String?) -> Unit
     ) {
         viewModelScope.launch {
-            val key = LocalTrackCoverMath.normalizeCoverKey(track.filePath, track.contentUri)
-            LocalTrackCoverStore.clearCustomCover(context, key)
-            if (track.contentUri.isNotBlank() && track.contentUri != key) {
-                LocalTrackCoverStore.clearCustomCover(context, track.contentUri)
-            }
+            LocalTrackCoverStore.clearCustomCoverForTrack(
+                context = context,
+                filePath = track.filePath,
+                contentUri = track.contentUri
+            )
             val fallbackArt = if (track.albumId > 0) {
                 "content://media/external/audio/albumart/${track.albumId}"
             } else {

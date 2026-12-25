@@ -41,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -499,42 +501,58 @@ fun MainScreen() {
                                         zone = WallpaperZone.BOTTOM,
                                         glassOpacityOverride = 0.36f
                                     )
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(horizontal = 12.dp),
-                                        horizontalArrangement = Arrangement.SpaceEvenly,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        tabs.forEach { item ->
-                                            val selected = currentDestination?.hierarchy?.any {
-                                                it.route == item.route
-                                            } == true
-                                            IconButton(
-                                                onClick = {
-                                                    navController.navigate(item.route) {
-                                                        popUpTo(navController.graph.findStartDestination().id) {
-                                                            saveState = true
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        // Consume taps & drags on capsule blank/edge space so they never bleed through
+                                        Box(
+                                            modifier = Modifier
+                                                .matchParentSize()
+                                                .pointerInput(Unit) {
+                                                    awaitPointerEventScope {
+                                                        while (true) {
+                                                            awaitPointerEvent(PointerEventPass.Main)
+                                                                .changes
+                                                                .forEach { it.consume() }
                                                         }
-                                                        launchSingleTop = true
-                                                        restoreState = true
                                                     }
                                                 }
-                                            ) {
-                                                Icon(
-                                                    imageVector = item.icon,
-                                                    contentDescription = stringResource(id = item.titleRes),
-                                                    tint = if (selected) {
-                                                        if (navColors.isLightOnDark) {
-                                                            Color(0xFF9CD8FF)
-                                                        } else {
-                                                            MaterialTheme.colorScheme.primary
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(horizontal = 12.dp),
+                                            horizontalArrangement = Arrangement.SpaceEvenly,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            tabs.forEach { item ->
+                                                val selected = currentDestination?.hierarchy?.any {
+                                                    it.route == item.route
+                                                } == true
+                                                IconButton(
+                                                    onClick = {
+                                                        navController.navigate(item.route) {
+                                                            popUpTo(navController.graph.findStartDestination().id) {
+                                                                saveState = true
+                                                            }
+                                                            launchSingleTop = true
+                                                            restoreState = true
                                                         }
-                                                    } else {
-                                                        navColors.secondaryContent
-                                                    },
-                                                    modifier = Modifier.size(if (selected) 28.dp else 25.dp)
-                                                )
+                                                    }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = item.icon,
+                                                        contentDescription = stringResource(id = item.titleRes),
+                                                        tint = if (selected) {
+                                                            if (navColors.isLightOnDark) {
+                                                                Color(0xFF9CD8FF)
+                                                            } else {
+                                                                MaterialTheme.colorScheme.primary
+                                                            }
+                                                        } else {
+                                                            navColors.secondaryContent
+                                                        },
+                                                        modifier = Modifier.size(if (selected) 28.dp else 25.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
