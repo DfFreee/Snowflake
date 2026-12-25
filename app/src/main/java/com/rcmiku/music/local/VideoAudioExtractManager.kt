@@ -161,7 +161,10 @@ object VideoAudioExtractManager {
         _state.update { it.copy(segments = emptyList()) }
     }
 
-    fun startExtraction(context: Context) {
+    fun startExtraction(
+        context: Context,
+        overrideSingleSegment: VideoExtractSegment? = null
+    ) {
         val snapshot = _state.value
         val videoUri = snapshot.videoUri ?: return
         if (snapshot.probe == null || snapshot.selectedTrackIndex < 0) return
@@ -169,6 +172,11 @@ object VideoAudioExtractManager {
         val appCtx = context.applicationContext
 
         val safeTitle = snapshot.outputTitle.ifBlank { snapshot.probe.suggestedTitle }
+        val effectiveSegments = if (snapshot.segments.isEmpty() && overrideSingleSegment != null) {
+            listOf(overrideSingleSegment)
+        } else {
+            snapshot.segments
+        }
         _state.update {
             it.copy(
                 phase = VideoExtractPhase.EXTRACTING,
@@ -187,7 +195,7 @@ object VideoAudioExtractManager {
                     videoUri = videoUri,
                     outputTitle = safeTitle,
                     selectedTrackIndex = snapshot.selectedTrackIndex,
-                    segments = snapshot.segments,
+                    segments = effectiveSegments,
                     exportMode = snapshot.exportMode,
                     onStageChanged = { label ->
                         _state.update { it.copy(stageLabel = label) }

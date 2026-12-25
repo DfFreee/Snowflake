@@ -178,6 +178,38 @@ object LocalTrackCoverStore {
         }
     }
 
+    suspend fun saveDraftBitmapAsCover(
+        context: Context,
+        sourceBitmap: Bitmap
+    ): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val rect = LocalTrackCoverMath.computeCenterCropSquare(sourceBitmap.width, sourceBitmap.height)
+            val cropped = Bitmap.createBitmap(sourceBitmap, rect.left, rect.top, rect.size, rect.size)
+            val target = LocalTrackCoverMath.TARGET_SIZE_PX
+            val finalBmp = if (cropped.width != target || cropped.height != target) {
+                val scaled = Bitmap.createScaledBitmap(cropped, target, target, true)
+                if (scaled !== cropped) cropped.recycle()
+                scaled
+            } else {
+                cropped
+            }
+            val dir = coverDir(context)
+            val file = File(dir, "draft_video_frame_${System.currentTimeMillis()}.jpg")
+            // Clean up older draft frame files to keep storage spotless
+            dir.listFiles { f -> f.name.startsWith("draft_video_frame_") && f.name != file.name }
+                ?.forEach { runCatching { it.delete() } }
+            try {
+                FileOutputStream(file).use { out ->
+                    finalBmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                    out.flush()
+                }
+            } finally {
+                finalBmp.recycle()
+            }
+            toFileProviderUri(context, file) ?: Uri.fromFile(file)
+        }
+    }
+
     suspend fun clearCustomCover(context: Context, trackKey: String) = withContext(Dispatchers.IO) {
         ensureLoaded(context)
         val normKey = trackKey.replace('\\', '/').trim()

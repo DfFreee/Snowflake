@@ -136,6 +136,8 @@ import com.rcmiku.music.utils.PendingLocateBus
 import com.rcmiku.music.utils.TrackFilterAndSort
 import com.rcmiku.music.utils.TrackSortMode
 import com.rcmiku.music.utils.makeTimeString
+import com.rcmiku.music.viewModel.LocalEmptyUiState
+import com.rcmiku.music.viewModel.LocalEmptyUiStatePolicy
 import com.rcmiku.music.viewModel.LocalMusicViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -162,6 +164,7 @@ fun LocalMusicScreen(
     val filterState by viewModel.filterState.collectAsState()
     val coverState by viewModel.coverState.collectAsState()
     val isScanning by viewModel.isScanning.collectAsState()
+    val hasCompletedInitialScan by viewModel.hasCompletedInitialScan.collectAsState()
     val minDurationMs by viewModel.minDurationMs.collectAsState()
     val lastPlayedRecord by remember {
         PlaylistLastPlayedStore.observeRecord(context, PlaylistLastPlayedPolicy.LOCAL_SOURCE_KEY)
@@ -309,6 +312,24 @@ fun LocalMusicScreen(
     val filteredTracks = remember(tracks, query, sortMode) {
         TrackFilterAndSort.filterAndSortLocalTracks(tracks, query, sortMode)
     }
+
+    var emptyLoadingElapsedMs by remember { mutableStateOf(0L) }
+    val showSpinnerEligible = hasPermission && filteredTracks.isEmpty() && (!hasCompletedInitialScan || isScanning)
+    LaunchedEffect(showSpinnerEligible) {
+        if (showSpinnerEligible) {
+            emptyLoadingElapsedMs = 0L
+            delay(LocalEmptyUiStatePolicy.BLANK_WINDOW_MS)
+            emptyLoadingElapsedMs = LocalEmptyUiStatePolicy.BLANK_WINDOW_MS
+        } else {
+            emptyLoadingElapsedMs = 0L
+        }
+    }
+    val emptyUiState = LocalEmptyUiStatePolicy.resolve(
+        hasCompletedInitialScan = hasCompletedInitialScan,
+        isScanning = isScanning,
+        elapsedMs = emptyLoadingElapsedMs,
+        hasTracks = filteredTracks.isNotEmpty()
+    )
 
     suspend fun scrollAndPulseLocal(idx: Int, mediaId: String) {
         val visibleItems = listStateVisibleOrAll(allSongsListState)
@@ -467,7 +488,7 @@ fun LocalMusicScreen(
                                             onDismissRequest = { showSortMenu = false }
                                         ) {
                                             DropdownMenuItem(
-                                                text = { Text("从视频提取音频（无损）") },
+                                                text = { Text("从视频提取音轨（无损）") },
                                                 onClick = {
                                                     showSortMenu = false
                                                     navController.navigate(Screen.VideoAudioExtractor.route)
@@ -618,15 +639,17 @@ fun LocalMusicScreen(
                     }
 
                     AnimatedContent(
-                        targetState = Triple(selectedTab, selectedGroupKey, isScanning to filteredTracks.isEmpty()),
+                        targetState = Triple(selectedTab, selectedGroupKey, emptyUiState),
                         transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(130)) },
                         modifier = Modifier.weight(1f),
                         label = "localTabContent"
-                    ) { (tab, groupKey, scanEmpty) ->
-                        val scanningNow = scanEmpty.first
-                        val isEmptyNow = scanEmpty.second
+                    ) { (tab, groupKey, uiState) ->
                         when {
-                            scanningNow -> {
+                            uiState == LocalEmptyUiState.BLANK_LOADING -> {
+                                Box(modifier = Modifier.fillMaxSize())
+                            }
+
+                            uiState == LocalEmptyUiState.LOADING_SPINNER -> {
                                 Box(
                                     modifier = Modifier.fillMaxSize(),
                                     contentAlignment = Alignment.Center
@@ -635,7 +658,7 @@ fun LocalMusicScreen(
                                 }
                             }
 
-                            isEmptyNow -> {
+                            uiState == LocalEmptyUiState.EMPTY -> {
                                 Box(
                                     modifier = Modifier.fillMaxSize(),
                                     contentAlignment = Alignment.Center

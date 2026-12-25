@@ -256,11 +256,44 @@ object VideoAudioExtractor {
 
             val spec = targetTrack.spec
                 ?: error("当前视频音轨格式（${targetTrack.mime}）暂不支持无损直提")
+            val safeBaseTitle = sanitizeFileName(outputTitle)
+
+            // Nuclear 0-Binder-IPC fast path: pure Kotlin in-process MP4/MOV/M4V AAC remuxer.
+            val isMp4aCandidate = targetTrack.mime.equals("audio/mp4a-latm", ignoreCase = true) ||
+                targetTrack.mime.equals("audio/aac", ignoreCase = true)
+            if (isMp4aCandidate) {
+                val mp4aOrdinal = audioTracks
+                    .filter {
+                        it.mime.equals("audio/mp4a-latm", ignoreCase = true) ||
+                            it.mime.equals("audio/aac", ignoreCase = true)
+                    }
+                    .indexOfFirst { it.trackIndex == targetTrack.trackIndex }
+                    .coerceAtLeast(0)
+                when (
+                    val fastOutcome = InProcessMp4AudioRemuxer.tryRemuxFromUri(
+                        context = context,
+                        videoUri = videoUri,
+                        outputTitle = safeBaseTitle,
+                        audioTrackOrdinal = mp4aOrdinal,
+                        segments = segments,
+                        exportMode = exportMode,
+                        onStageChanged = onStageChanged,
+                        onProgress = { reportThrottled(it) }
+                    )
+                ) {
+                    is FastRemuxOutcome.Success -> {
+                        reportThrottled(1f, force = true)
+                        return@withContext Result.success(fastOutcome.results)
+                    }
+                    is FastRemuxOutcome.FallbackRequired -> {
+                        // Transparently fall through to MediaExtractor + BufferedPfdMediaDataSource.
+                    }
+                }
+            }
+
             val format = extractor.getTrackFormat(targetTrack.trackIndex)
             val durationUs = targetTrack.durationUs.coerceAtLeast(0L)
             extractor.selectTrack(targetTrack.trackIndex)
-
-            val safeBaseTitle = sanitizeFileName(outputTitle)
 
             val results = if (segments.isEmpty()) {
                 val fullSeg = listOf(

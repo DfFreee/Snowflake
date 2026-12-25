@@ -89,6 +89,9 @@ class LocalMusicViewModel @Inject constructor(
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
 
+    private val _hasCompletedInitialScan = MutableStateFlow(false)
+    val hasCompletedInitialScan: StateFlow<Boolean> = _hasCompletedInitialScan.asStateFlow()
+
     private val _minDurationMs = MutableStateFlow(DEFAULT_LOCAL_MIN_DURATION_MS)
     val minDurationMs: StateFlow<Long> = _minDurationMs.asStateFlow()
 
@@ -132,6 +135,7 @@ class LocalMusicViewModel @Inject constructor(
                 }.getOrDefault(emptyList())
             } finally {
                 _isScanning.value = false
+                _hasCompletedInitialScan.value = true
             }
         }
     }

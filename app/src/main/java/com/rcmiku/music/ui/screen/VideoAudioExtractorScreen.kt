@@ -1,6 +1,6 @@
 package com.rcmiku.music.ui.screen
 
-import android.net.Uri
+import android.media.MediaMetadataRetriever
 import android.view.TextureView
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -11,8 +11,11 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,11 +60,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -78,23 +88,28 @@ import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
 import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
 import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.music.data.LocalTrackCoverStore
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.local.MultiSegmentExportMode
 import com.rcmiku.music.local.VideoAudioExtractManager
 import com.rcmiku.music.local.VideoExtractPhase
+import com.rcmiku.music.local.VideoExtractSegment
 import com.rcmiku.music.local.VideoMultiSegmentPolicy
 import com.rcmiku.music.ui.designsystem.SnowflakeActionButton
 import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
 import com.rcmiku.music.ui.designsystem.SnowflakeSegmentedRow
-import com.rcmiku.music.ui.designsystem.SnowflakeSlider
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.icons.AudioLines
 import com.rcmiku.music.ui.icons.LibraryMusic
 import com.rcmiku.music.ui.icons.PauseFill
 import com.rcmiku.music.ui.navigation.LocalBottomContentPadding
 import com.rcmiku.music.utils.makeTimeString
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,6 +117,7 @@ fun VideoAudioExtractorScreen(
     navController: NavHostController
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val mediaController = LocalPlayerController.current.controller
     val bottomPadding = LocalBottomContentPadding.current
     val state by VideoAudioExtractManager.state.collectAsState()
@@ -114,10 +130,13 @@ fun VideoAudioExtractorScreen(
     val previewPlayer = remember(context) {
         ExoPlayer.Builder(context.applicationContext).build()
     }
+    var previewTextureView by remember { mutableStateOf<TextureView?>(null) }
+    var isCapturingCover by remember { mutableStateOf(false) }
     var previewPlaying by remember { mutableStateOf(false) }
     var previewPosMs by remember { mutableLongStateOf(0L) }
     var previewDurationMs by remember { mutableLongStateOf(0L) }
     var isScrubbingPreview by remember { mutableStateOf(false) }
+    var previewStopAtUs by remember { mutableStateOf<Long?>(null) }
     var draftStartUs by remember(state.videoUri) { mutableLongStateOf(0L) }
     var draftEndUs by remember(state.videoUri, activeProbe?.durationUs) {
         mutableLongStateOf(activeProbe?.durationUs ?: 0L)
@@ -125,6 +144,7 @@ fun VideoAudioExtractorScreen(
 
     LaunchedEffect(state.videoUri) {
         val uri = state.videoUri
+        previewStopAtUs = null
         if (uri != null) {
             previewPlayer.setMediaItem(MediaItem.fromUri(uri))
             previewPlayer.prepare()
@@ -157,18 +177,26 @@ fun VideoAudioExtractorScreen(
         }
         previewPlayer.addListener(listener)
         onDispose {
+            previewTextureView = null
             previewPlayer.removeListener(listener)
             previewPlayer.release()
         }
     }
 
-    LaunchedEffect(previewPlaying, isScrubbingPreview) {
+    LaunchedEffect(previewPlaying, isScrubbingPreview, previewStopAtUs) {
         while (previewPlaying && !isScrubbingPreview) {
-            previewPosMs = previewPlayer.currentPosition.coerceAtLeast(0L)
+            val posMs = previewPlayer.currentPosition.coerceAtLeast(0L)
+            previewPosMs = posMs
             if (previewPlayer.duration > 0L) {
                 previewDurationMs = previewPlayer.duration
             }
-            delay(180L)
+            val stopAt = previewStopAtUs
+            if (stopAt != null && posMs * 1000L >= stopAt) {
+                previewPlayer.pause()
+                previewStopAtUs = null
+                break
+            }
+            delay(if (stopAt != null) 60L else 140L)
         }
     }
 
@@ -266,7 +294,7 @@ fun VideoAudioExtractorScreen(
                                 Text(
                                     text = if (activeProbe != null) {
                                         val durText = if (activeProbe.durationUs > 0L) makeTimeString(activeProbe.durationUs / 1000L) else "未知时长"
-                                        "$durText · ${activeProbe.tracks.size} 条音轨 · 4MB 内存缓冲极速剥离"
+                                        "$durText · ${activeProbe.tracks.size} 条音轨 · 进程内 MP4 极速直剥"
                                     } else {
                                         "纯本地无损提取常见的 AAC / Opus 等音轨，支持多段合并"
                                     },
@@ -329,10 +357,12 @@ fun VideoAudioExtractorScreen(
                                 AndroidView(
                                     factory = { ctx ->
                                         TextureView(ctx).also { tv ->
+                                            previewTextureView = tv
                                             previewPlayer.setVideoTextureView(tv)
                                         }
                                     },
                                     update = { tv ->
+                                        previewTextureView = tv
                                         previewPlayer.setVideoTextureView(tv)
                                     },
                                     modifier = Modifier.fillMaxSize()
@@ -355,8 +385,15 @@ fun VideoAudioExtractorScreen(
                                 }
                             }
 
-                            val safeDurMs = (if (previewDurationMs > 0L) previewDurationMs else activeProbe.durationUs / 1000L)
-                                .coerceAtLeast(1L)
+                            val safeDurUs = maxOf(
+                                previewDurationMs * 1000L,
+                                activeProbe.durationUs,
+                                1_000_000L
+                            )
+                            val clampedStartUs = draftStartUs.coerceIn(0L, safeDurUs)
+                            val clampedEndUs = draftEndUs.coerceIn(clampedStartUs, safeDurUs)
+                            val selectionSpanUs = (clampedEndUs - clampedStartUs).coerceAtLeast(0L)
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -365,6 +402,7 @@ fun VideoAudioExtractorScreen(
                                 IconButton(
                                     onClick = {
                                         if (previewPlayer.isPlaying) {
+                                            previewStopAtUs = null
                                             previewPlayer.pause()
                                         } else {
                                             mediaController?.pause()
@@ -380,37 +418,74 @@ fun VideoAudioExtractorScreen(
                                     )
                                 }
                                 Text(
-                                    text = VideoMultiSegmentPolicy.formatUsMmSs(previewPosMs * 1000L),
+                                    text = "当前 ${VideoMultiSegmentPolicy.formatUsMmSs(previewPosMs * 1000L)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                SnowflakeSlider(
-                                    value = previewPosMs.toFloat().coerceIn(0f, safeDurMs.toFloat()),
-                                    valueRange = 0f..safeDurMs.toFloat(),
-                                    onValueChange = { next ->
-                                        isScrubbingPreview = true
-                                        previewPosMs = next.toLong()
-                                    },
-                                    onValueChangeFinished = {
-                                        previewPlayer.seekTo(previewPosMs)
-                                        isScrubbingPreview = false
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Spacer(Modifier.weight(1f))
                                 Text(
-                                    text = VideoMultiSegmentPolicy.formatUsMmSs(safeDurMs * 1000L),
+                                    text = "总长 ${VideoMultiSegmentPolicy.formatUsMmSs(safeDurUs)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
 
-                            Text(
-                                text = "当前卡点：起点 ${VideoMultiSegmentPolicy.formatUsMmSs(draftStartUs)} ~ 终点 ${VideoMultiSegmentPolicy.formatUsMmSs(draftEndUs)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 4.dp)
+                            // Intuitive visual dual-thumb range trim timeline with saved segment highlights
+                            VisualRangeTrimTimeline(
+                                durationUs = safeDurUs,
+                                startUs = clampedStartUs,
+                                endUs = clampedEndUs,
+                                playheadUs = (previewPosMs * 1000L).coerceIn(0L, safeDurUs),
+                                savedSegments = state.segments,
+                                enabled = !isExtracting,
+                                onDragStart = {
+                                    previewStopAtUs = null
+                                    isScrubbingPreview = true
+                                },
+                                onStartChanged = { newStartUs ->
+                                    draftStartUs = newStartUs
+                                    val seekMs = (newStartUs / 1000L).coerceAtLeast(0L)
+                                    previewPosMs = seekMs
+                                    previewPlayer.seekTo(seekMs)
+                                },
+                                onEndChanged = { newEndUs ->
+                                    draftEndUs = newEndUs
+                                    val seekMs = (newEndUs / 1000L).coerceAtLeast(0L)
+                                    previewPosMs = seekMs
+                                    previewPlayer.seekTo(seekMs)
+                                },
+                                onSeekPlayhead = { newPosUs ->
+                                    val seekMs = (newPosUs / 1000L).coerceAtLeast(0L)
+                                    previewPosMs = seekMs
+                                    previewPlayer.seekTo(seekMs)
+                                },
+                                onDragEnd = {
+                                    isScrubbingPreview = false
+                                }
                             )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "选区：${VideoMultiSegmentPolicy.formatUsMmSs(clampedStartUs)} ~ ${VideoMultiSegmentPolicy.formatUsMmSs(clampedEndUs)} · 共 ${VideoMultiSegmentPolicy.formatUsMmSs(selectionSpanUs)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (state.segments.isNotEmpty()) {
+                                    Text(
+                                        text = "已标 ${state.segments.size} 段",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -419,49 +494,56 @@ fun VideoAudioExtractorScreen(
                                 SnowflakeSecondaryButton(
                                     enabled = !isExtracting,
                                     onClick = {
-                                        val curUs = previewPosMs * 1000L
+                                        val curUs = (previewPosMs * 1000L).coerceIn(0L, safeDurUs)
                                         draftStartUs = curUs
                                         if (draftEndUs <= curUs) {
-                                            draftEndUs = activeProbe.durationUs.coerceAtLeast(curUs + 1_000_000L)
+                                            draftEndUs = safeDurUs
                                         }
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("设为起点", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    Text("起点=当前", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                 }
                                 SnowflakeSecondaryButton(
                                     enabled = !isExtracting,
                                     onClick = {
-                                        val curUs = previewPosMs * 1000L
+                                        val curUs = (previewPosMs * 1000L).coerceIn(0L, safeDurUs)
                                         draftEndUs = curUs
                                         if (curUs <= draftStartUs) {
                                             draftStartUs = 0L
                                         }
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("设为终点", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    Text("终点=当前", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                 }
                                 SnowflakeActionButton(
                                     enabled = !isExtracting,
                                     onClick = {
-                                        val ok = VideoAudioExtractManager.addSegment(draftStartUs, draftEndUs)
+                                        val addedStart = clampedStartUs
+                                        val addedEnd = clampedEndUs
+                                        val ok = VideoAudioExtractManager.addSegment(addedStart, addedEnd)
                                         if (ok) {
                                             Toast.makeText(
                                                 context,
-                                                "已添加片段：${VideoMultiSegmentPolicy.formatUsMmSs(draftStartUs)} - ${VideoMultiSegmentPolicy.formatUsMmSs(draftEndUs)}",
+                                                "已保留：${VideoMultiSegmentPolicy.formatUsMmSs(addedStart)} - ${VideoMultiSegmentPolicy.formatUsMmSs(addedEnd)}",
                                                 Toast.LENGTH_SHORT
                                             ).show()
+                                            // Auto-advance selection to make multi-segment tagging effortless
+                                            if (addedEnd + 500_000L < safeDurUs) {
+                                                draftStartUs = addedEnd
+                                                draftEndUs = safeDurUs
+                                            }
                                         } else {
-                                            Toast.makeText(context, "终点需大于起点至少 0.2 秒", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "选区长度需至少 0.2 秒", Toast.LENGTH_SHORT).show()
                                         }
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("+ 添加分段", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    Text("+ 保留此段", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                 }
                             }
                         }
@@ -510,7 +592,7 @@ fun VideoAudioExtractorScreen(
                                                 .fillMaxWidth()
                                                 .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Text(
                                                 text = "片段 ${idx + 1}：${VideoMultiSegmentPolicy.formatUsMmSs(seg.startUs)} - ${VideoMultiSegmentPolicy.formatUsMmSs(seg.endUs)}",
@@ -518,6 +600,21 @@ fun VideoAudioExtractorScreen(
                                                 fontWeight = FontWeight.Medium,
                                                 modifier = Modifier.weight(1f)
                                             )
+                                            TextButton(
+                                                enabled = !isExtracting,
+                                                onClick = {
+                                                    val startMs = (seg.startUs / 1000L).coerceAtLeast(0L)
+                                                    previewStopAtUs = seg.endUs
+                                                    previewPosMs = startMs
+                                                    mediaController?.pause()
+                                                    previewPlayer.seekTo(startMs)
+                                                    previewPlayer.play()
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                modifier = Modifier.height(30.dp)
+                                            ) {
+                                                Text("试听", style = MaterialTheme.typography.labelSmall)
+                                            }
                                             IconButton(
                                                 enabled = !isExtracting,
                                                 onClick = { VideoAudioExtractManager.removeSegment(seg.id) },
@@ -664,6 +761,74 @@ fun VideoAudioExtractorScreen(
                                     }
                                 }
                             }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SnowflakeSecondaryButton(
+                                    enabled = !isExtracting && !isCapturingCover,
+                                    onClick = {
+                                        val currentUri = state.videoUri ?: return@SnowflakeSecondaryButton
+                                        val targetPosMs = previewPosMs
+                                        val texBmp = runCatching { previewTextureView?.bitmap }.getOrNull()
+                                        isCapturingCover = true
+                                        scope.launch {
+                                            val result = withContext(Dispatchers.IO) {
+                                                val bmp = texBmp ?: run {
+                                                    val retriever = MediaMetadataRetriever()
+                                                    try {
+                                                        retriever.setDataSource(context, currentUri)
+                                                        retriever.getFrameAtTime(
+                                                            targetPosMs * 1000L,
+                                                            MediaMetadataRetriever.OPTION_CLOSEST
+                                                        )
+                                                    } catch (_: Throwable) {
+                                                        null
+                                                    } finally {
+                                                        runCatching { retriever.release() }
+                                                    }
+                                                }
+                                                if (bmp == null) {
+                                                    Result.failure(IllegalStateException("未能抓取当前视频画面"))
+                                                } else {
+                                                    try {
+                                                        LocalTrackCoverStore.saveDraftBitmapAsCover(context, bmp)
+                                                    } finally {
+                                                        if (!bmp.isRecycled) bmp.recycle()
+                                                    }
+                                                }
+                                            }
+                                            isCapturingCover = false
+                                            result.onSuccess { uri ->
+                                                VideoAudioExtractManager.setCustomCover(uri)
+                                                Toast.makeText(context, "已截取当前画面作封面", Toast.LENGTH_SHORT).show()
+                                            }.onFailure { err ->
+                                                Toast.makeText(context, err.message ?: "截帧失败", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = if (isCapturingCover) "正在截帧…" else "截当前画面作封面",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1
+                                    )
+                                }
+                                SnowflakeSecondaryButton(
+                                    enabled = !isExtracting,
+                                    onClick = { pickCoverLauncher.launch(arrayOf("image/*")) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = "从相册选封面",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                             if (state.outputPathDisplay.isNotBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
@@ -737,18 +902,32 @@ fun VideoAudioExtractorScreen(
                                     Text("取消提取", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                                 }
                             } else {
+                                val safeProbeDurUs = maxOf(previewDurationMs * 1000L, activeProbe.durationUs, 0L)
+                                val hasSingleDraftRange = state.segments.isEmpty() &&
+                                    safeProbeDurUs > 0L &&
+                                    draftEndUs > draftStartUs + 200_000L &&
+                                    (draftStartUs > 50_000L || draftEndUs < safeProbeDurUs - 50_000L)
                                 val actionText = when {
-                                    state.segments.isEmpty() -> "提取完整音轨（无损）"
-                                    state.segments.size == 1 -> "无损提取已选片段"
-                                    state.exportMode == MultiSegmentExportMode.MERGE_SINGLE -> "无损合并提取 ${state.segments.size} 段"
-                                    else -> "分别无损导出 ${state.segments.size} 首"
+                                    hasSingleDraftRange ->
+                                        "提取当前选区（${VideoMultiSegmentPolicy.formatUsMmSs(draftStartUs)} - ${VideoMultiSegmentPolicy.formatUsMmSs(draftEndUs)}）"
+                                    state.segments.isEmpty() -> "开始提取整段音轨"
+                                    state.segments.size == 1 -> "提取已保留的 1 段"
+                                    state.exportMode == MultiSegmentExportMode.MERGE_SINGLE -> "合并提取已保留的 ${state.segments.size} 段"
+                                    else -> "分别导出 ${state.segments.size} 首"
                                 }
                                 SnowflakeActionButton(
                                     enabled = state.outputTitle.isNotBlank() && state.selectedTrackIndex >= 0,
-                                    onClick = { VideoAudioExtractManager.startExtraction(context) },
+                                    onClick = {
+                                        val singleRange = if (hasSingleDraftRange) {
+                                            VideoExtractSegment(id = 0L, startUs = draftStartUs, endUs = draftEndUs)
+                                        } else {
+                                            null
+                                        }
+                                        VideoAudioExtractManager.startExtraction(context, overrideSingleSegment = singleRange)
+                                    },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(actionText)
+                                    Text(actionText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -856,6 +1035,198 @@ fun VideoAudioExtractorScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+private enum class TrimDragTarget {
+    NONE,
+    START,
+    END,
+    PLAYHEAD
+}
+
+/**
+ * Custom Compose Canvas dual-thumb visual range trim timeline (zero bare system Slider/RangeSlider).
+ * Displays saved segments as highlighted blocks, active draggable dual-thumb selection,
+ * and live vertical playhead indicator.
+ */
+@Composable
+private fun VisualRangeTrimTimeline(
+    durationUs: Long,
+    startUs: Long,
+    endUs: Long,
+    playheadUs: Long,
+    savedSegments: List<VideoExtractSegment>,
+    enabled: Boolean,
+    onDragStart: () -> Unit,
+    onStartChanged: (Long) -> Unit,
+    onEndChanged: (Long) -> Unit,
+    onSeekPlayhead: (Long) -> Unit,
+    onDragEnd: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val railColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+    val savedColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+    val savedBorderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f)
+    val activeColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
+    val activeBorderColor = MaterialTheme.colorScheme.primary
+    val handleFill = MaterialTheme.colorScheme.primary
+    val handleStroke = MaterialTheme.colorScheme.surface
+    val playheadColor = MaterialTheme.colorScheme.onSurface
+
+    val safeDur = durationUs.coerceAtLeast(1L)
+    val minGapUs = minOf(200_000L, safeDur)
+
+    val latestStart by rememberUpdatedState(startUs)
+    val latestEnd by rememberUpdatedState(endUs)
+    val latestDuration by rememberUpdatedState(safeDur)
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnStartChanged by rememberUpdatedState(onStartChanged)
+    val latestOnEndChanged by rememberUpdatedState(onEndChanged)
+    val latestOnSeekPlayhead by rememberUpdatedState(onSeekPlayhead)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    if (!latestEnabled) return@awaitEachGesture
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val horizontalPadPx = 14.dp.toPx()
+                    val trackWidth = (size.width - horizontalPadPx * 2f).coerceAtLeast(1f)
+                    val hitSlopPx = 28.dp.toPx()
+
+                    fun xToUs(x: Float): Long {
+                        val frac = ((x - horizontalPadPx) / trackWidth).coerceIn(0f, 1f)
+                        return (frac * latestDuration).toLong()
+                    }
+
+                    val startX = horizontalPadPx + (latestStart.toFloat() / latestDuration.toFloat()).coerceIn(0f, 1f) * trackWidth
+                    val endX = horizontalPadPx + (latestEnd.toFloat() / latestDuration.toFloat()).coerceIn(0f, 1f) * trackWidth
+                    val distStart = abs(down.position.x - startX)
+                    val distEnd = abs(down.position.x - endX)
+
+                    val target = when {
+                        distStart <= hitSlopPx && distStart <= distEnd -> TrimDragTarget.START
+                        distEnd <= hitSlopPx -> TrimDragTarget.END
+                        else -> TrimDragTarget.PLAYHEAD
+                    }
+
+                    latestOnDragStart()
+                    fun applyAt(x: Float) {
+                        val us = xToUs(x)
+                        val gapUs = minOf(200_000L, latestDuration)
+                        when (target) {
+                            TrimDragTarget.START -> {
+                                val maxStart = (latestEnd - gapUs).coerceAtLeast(0L)
+                                latestOnStartChanged(us.coerceIn(0L, maxStart))
+                            }
+                            TrimDragTarget.END -> {
+                                val minEnd = (latestStart + gapUs).coerceAtMost(latestDuration)
+                                latestOnEndChanged(us.coerceIn(minEnd, latestDuration))
+                            }
+                            TrimDragTarget.PLAYHEAD -> latestOnSeekPlayhead(us)
+                            TrimDragTarget.NONE -> Unit
+                        }
+                    }
+
+                    down.consume()
+                    applyAt(down.position.x)
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        change.consume()
+                        applyAt(change.position.x)
+                    }
+                    latestOnDragEnd()
+                }
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val hPad = 14.dp.toPx()
+            val trackW = (size.width - hPad * 2f).coerceAtLeast(1f)
+            val centerY = size.height / 2f
+            val railH = 14.dp.toPx()
+            val railTop = centerY - railH / 2f
+            val railRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx())
+
+            // Base rail
+            drawRoundRect(
+                color = railColor,
+                topLeft = Offset(hPad, railTop),
+                size = Size(trackW, railH),
+                cornerRadius = railRadius
+            )
+
+            // Saved multi-segments highlight blocks
+            savedSegments.forEach { seg ->
+                val sx = hPad + (seg.startUs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) * trackW
+                val ex = hPad + (seg.endUs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) * trackW
+                val w = (ex - sx).coerceAtLeast(4.dp.toPx())
+                drawRoundRect(
+                    color = savedColor,
+                    topLeft = Offset(sx, railTop),
+                    size = Size(w, railH),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                )
+                drawRoundRect(
+                    color = savedBorderColor,
+                    topLeft = Offset(sx, railTop),
+                    size = Size(w, railH),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
+
+            // Active draft range highlight
+            val startX = hPad + (startUs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) * trackW
+            val endX = hPad + (endUs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) * trackW
+            val activeW = (endX - startX).coerceAtLeast(2.dp.toPx())
+            drawRoundRect(
+                color = activeColor,
+                topLeft = Offset(startX, railTop - 2.dp.toPx()),
+                size = Size(activeW, railH + 4.dp.toPx()),
+                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+            )
+            drawRoundRect(
+                color = activeBorderColor,
+                topLeft = Offset(startX, railTop - 2.dp.toPx()),
+                size = Size(activeW, railH + 4.dp.toPx()),
+                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                style = Stroke(width = 2.dp.toPx())
+            )
+
+            // Playhead vertical line
+            val playX = hPad + (playheadUs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) * trackW
+            drawLine(
+                color = handleStroke.copy(alpha = 0.7f),
+                start = Offset(playX, 4.dp.toPx()),
+                end = Offset(playX, size.height - 4.dp.toPx()),
+                strokeWidth = 4.dp.toPx()
+            )
+            drawLine(
+                color = playheadColor,
+                start = Offset(playX, 4.dp.toPx()),
+                end = Offset(playX, size.height - 4.dp.toPx()),
+                strokeWidth = 2.dp.toPx()
+            )
+
+            // Left & right circular drag thumbs
+            val thumbR = 10.dp.toPx()
+            val strokeW = 2.5.dp.toPx()
+            drawCircle(color = handleStroke, radius = thumbR + 1.5.dp.toPx(), center = Offset(startX, centerY))
+            drawCircle(color = handleFill, radius = thumbR, center = Offset(startX, centerY))
+            drawCircle(color = handleStroke, radius = thumbR * 0.36f, center = Offset(startX, centerY), style = Stroke(strokeW * 0.7f))
+
+            drawCircle(color = handleStroke, radius = thumbR + 1.5.dp.toPx(), center = Offset(endX, centerY))
+            drawCircle(color = handleFill, radius = thumbR, center = Offset(endX, centerY))
+            drawCircle(color = handleStroke, radius = thumbR * 0.36f, center = Offset(endX, centerY), style = Stroke(strokeW * 0.7f))
         }
     }
 }
