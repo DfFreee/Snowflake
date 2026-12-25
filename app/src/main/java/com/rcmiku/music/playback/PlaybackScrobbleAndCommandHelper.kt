@@ -3,10 +3,12 @@ package com.rcmiku.music.playback
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import androidx.annotation.OptIn as AndroidxOptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.util.UnstableApi
 import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.data.BiliFavoriteStore
 import com.rcmiku.music.data.BiliFavoriteTrack
@@ -264,6 +266,7 @@ internal class PlaybackScrobbleAndCommandHelper(
         }
     }
 
+    @AndroidxOptIn(UnstableApi::class)
     fun syncAudioOffload(player: Player, mediaItem: MediaItem?) {
         val onlineId = LocalMediaId.parseOnlineSongId(mediaItem?.mediaId)
         val disable = PlaybackMediaSourceResolver.shouldDisableAudioOffload(

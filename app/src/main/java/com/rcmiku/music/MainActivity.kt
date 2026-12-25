@@ -23,7 +23,7 @@ import com.rcmiku.music.playback.PlayerController
 import com.rcmiku.music.playback.PlayerState
 import com.rcmiku.music.playback.state
 import com.rcmiku.music.ui.screen.MainScreen
-import com.rcmiku.music.ui.theme.JetMeloTheme
+import com.rcmiku.music.ui.theme.SnowflakeTheme
 import dagger.hilt.android.AndroidEntryPoint
 
 @UnstableApi
@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
                     playerState = state(applicationContext)
                 }
             }
-            JetMeloTheme {
+            SnowflakeTheme {
                 CompositionLocalProvider(
                     LocalPlayerController provides playerController,
                     LocalPlayerState provides playerState

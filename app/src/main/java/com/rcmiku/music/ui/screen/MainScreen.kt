@@ -117,7 +117,7 @@ import com.rcmiku.music.ui.glass.SnowflakeBackdropLayer
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.navigation.NavGraph
 import com.rcmiku.music.ui.navigation.Screen
-import com.rcmiku.music.ui.theme.JetMeloTheme
+import com.rcmiku.music.ui.theme.SnowflakeTheme
 import com.rcmiku.music.utils.rememberPreference
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.utils.CookieProvider
@@ -438,7 +438,7 @@ fun MainScreen() {
         appearance.glassRenderMode == GlassRenderMode.REALTIME_HAZE &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-    JetMeloTheme(
+    SnowflakeTheme(
         darkThemeOverride = effectiveDarkTheme,
         customAccentSeed = dynamicAccentSeed
     ) {

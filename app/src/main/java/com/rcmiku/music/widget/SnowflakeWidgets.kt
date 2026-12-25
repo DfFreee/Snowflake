@@ -99,7 +99,7 @@ object WidgetStyling {
     }
 
     /**
-     * Matches MainScreen + JetMeloTheme accent precedence verbatim so widgets always
+     * Matches MainScreen + SnowflakeTheme accent precedence verbatim so widgets always
      * mirror the app's true theme color instead of using any hardcoded blue.
      */
     fun resolveAppThemeAccentArgb(

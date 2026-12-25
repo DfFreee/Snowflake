@@ -8,7 +8,7 @@
 > Snowflake 仅供个人学习 Kotlin、Jetpack Compose、Media3 与 Android 16 原生开发技术交流使用，**严禁用于任何商业用途**。
 > 请尊重音乐创作者版权，支持正版音乐。
 
-**Snowflake** 是一款轻量化（~6 MB）、零社交臃肿的 Android 原生音乐播放器（基于 [Mooic](https://github.com/kid-depress/Mooic) 与 [JetMelo](https://github.com/rcmiku/JetMelo) · GNU GPLv3 二开演进），提供 **纯净 Material 3 / 完整液态玻璃** 双纯粹 UI，直连网易云接口（无需自建 Node.js 服务），深度适配 Android 16 与 120Hz 高刷体验。
+**Snowflake** 是一款轻量化（~6 MB）、零社交臃肿的 Android 原生音乐播放器（基于 [Mooic](https://github.com/kid-depress/Mooic) 与 [JetMelo](https://github.com/rcmiku/JetMelo) · GNU GPLv3 二开演进），提供 **纯净 Material 3 / 完整液态玻璃** 双纯粹 UI，直连网易云接口（无需自建 Node.js 服务），目标适配 Android 16（`targetSdk 36`），主力在 120Hz 高刷真机自测维护。
 
 当前版本：**v1.5.3** · [![Android CI](https://github.com/DfFreee/Snowflake/actions/workflows/android-ci.yml/badge.svg)](https://github.com/DfFreee/Snowflake/actions/workflows/android-ci.yml)
 

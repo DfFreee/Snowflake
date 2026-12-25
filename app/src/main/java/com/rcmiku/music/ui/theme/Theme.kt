@@ -24,7 +24,7 @@ import com.rcmiku.music.utils.rememberPreference
 import com.rcmiku.music.utils.rememberEnumPreference
 
 @Composable
-fun JetMeloTheme(
+fun SnowflakeTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     darkThemeOverride: Boolean? = null,
     customAccentSeed: Color? = null,
