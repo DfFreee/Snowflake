@@ -1050,7 +1050,8 @@ fun SettingsScreen(navController: NavHostController) {
             title = "自定义解灰接口（高级）",
             currentUrl = unblockBaseUrl,
             defaultUrl = "",
-            placeholder = "懂折腾可填自建解灰地址，默认留空不用管",
+            placeholder = "懂折腾可填 https:// 自建解灰地址，默认留空",
+            requireHttps = true,
             onDismiss = { showUnblockUrlDialog = false },
             onConfirm = { unblockBaseUrl = it }
         )
@@ -1062,6 +1063,7 @@ fun SettingsScreen(navController: NavHostController) {
             currentUrl = githubMirrorPrefix,
             defaultUrl = "",
             placeholder = "例如 https://your-mirror.example/，留空则直连",
+            requireHttps = true,
             onDismiss = { showMirrorPrefixDialog = false },
             onConfirm = { githubMirrorPrefix = it.trim() }
         )

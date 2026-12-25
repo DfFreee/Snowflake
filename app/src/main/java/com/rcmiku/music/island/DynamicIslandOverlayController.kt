@@ -899,9 +899,9 @@ private fun TransientDynamicIslandContent(
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val favoriteIds by context.favoriteSongIdsDatastore.data
-        .map { it.songIdsList }
-        .collectAsState(initial = emptyList())
+    val favoriteIds by remember(context) {
+        context.favoriteSongIdsDatastore.data.map { it.songIdsList }
+    }.collectAsState(initial = emptyList())
     val biliFavBvids by remember { BiliFavoriteStore.observeBvids(context) }
         .collectAsState(initial = emptySet())
     val floatingLyricEnabled by remember {

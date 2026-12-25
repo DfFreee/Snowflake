@@ -1,6 +1,7 @@
 package com.rcmiku.music
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
@@ -17,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.media3.common.util.UnstableApi
 import com.rcmiku.music.extensions.init
+import com.rcmiku.music.island.FloatingLyricOverlayController
 import com.rcmiku.music.playback.PlayerController
 import com.rcmiku.music.playback.PlayerState
 import com.rcmiku.music.playback.state
@@ -30,6 +32,10 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 1001
+        const val ACTION_TOGGLE_FLOATING_LYRIC = "com.snowflake.music.action.TOGGLE_FLOATING_LYRIC"
+
+        fun isToggleFloatingLyricShortcutAction(action: String?): Boolean =
+            action == ACTION_TOGGLE_FLOATING_LYRIC
     }
 
     private lateinit var playerController: PlayerController
@@ -37,6 +43,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (handleShortcutIntentIfNeeded(intent, coldStart = true)) {
+            return
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -63,6 +72,26 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShortcutIntentIfNeeded(intent, coldStart = false)
+    }
+
+    private fun handleShortcutIntentIfNeeded(incomingIntent: Intent?, coldStart: Boolean): Boolean {
+        if (!isToggleFloatingLyricShortcutAction(incomingIntent?.action)) return false
+        incomingIntent?.action = null
+        FloatingLyricOverlayController.toggleFromUser(this)
+        if (coldStart) {
+            finish()
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        } else {
+            moveTaskToBack(true)
+        }
+        return true
     }
 
     private fun requestNotificationPermissionIfNeeded() {

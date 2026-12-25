@@ -137,8 +137,9 @@ fun HomeScreen(
     val context = LocalContext.current
     val state = rememberPullToRefreshState()
     var isRefreshing by remember { mutableStateOf(false) }
-    val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
-        .collectAsState(emptyList())
+    val songIds by remember(context) {
+        context.favoriteSongIdsDatastore.data.map { it.songIdsList }
+    }.collectAsState(emptyList())
     val coroutineScope = rememberCoroutineScope()
 
     val onRefresh: () -> Unit = {

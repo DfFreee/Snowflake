@@ -100,6 +100,7 @@ import com.rcmiku.music.utils.reportLikeFailure
 import com.rcmiku.music.widget.SnowflakeWidgetUpdater
 import com.rcmiku.music.widget.WidgetActions
 import com.rcmiku.ncmapi.api.UNBLOCK_BASE_URL
+import com.rcmiku.ncmapi.utils.SafeHttpsUrl
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.api.player.PlayerApi
 import com.rcmiku.ncmapi.api.player.SongLevel
@@ -307,9 +308,11 @@ class PlaybackService : MediaSessionService() {
                     if (dataSpec.uri.scheme.equals(BiliMediaId.URI_SCHEME, ignoreCase = true)) {
                         val bvid = dataSpec.uri.host?.takeIf { it.isNotBlank() }
                             ?: dataSpec.uri.path?.trimStart('/').orEmpty()
-                        val biliUrl = runBlocking {
-                            BiliAudioFallbackClient.resolveAudioUrlByBvid(bvid)
-                        }.getOrNull() ?: throw PlaybackException(
+                        val biliUrl = SafeHttpsUrl.upgradeKnownMediaUrl(
+                            runBlocking {
+                                BiliAudioFallbackClient.resolveAudioUrlByBvid(bvid)
+                            }.getOrNull()
+                        ) ?: throw PlaybackException(
                             "B 站音频解析失败",
                             null,
                             PlaybackException.ERROR_CODE_REMOTE_ERROR
@@ -351,9 +354,11 @@ class PlaybackService : MediaSessionService() {
                         null,
                         PlaybackException.ERROR_CODE_REMOTE_ERROR
                     )
-                    val resolvedStr = resolvedUri.toString()
-                    if (hasManualBiliOverride || PlaybackQualityFallbackPolicy.isBilibiliCdnUrl(resolvedStr)) {
-                        dataSpec.withUri(resolvedUri).withRequestHeaders(
+                    val safeResolvedStr = SafeHttpsUrl.upgradeKnownMediaUrl(resolvedUri.toString())
+                        ?: resolvedUri.toString()
+                    val safeResolvedUri = Uri.parse(safeResolvedStr)
+                    if (hasManualBiliOverride || PlaybackQualityFallbackPolicy.isBilibiliCdnUrl(safeResolvedStr)) {
+                        dataSpec.withUri(safeResolvedUri).withRequestHeaders(
                             mapOf(
                                 "Referer" to BiliAudioFallbackClient.REFERER,
                                 "Origin" to BiliAudioFallbackClient.ORIGIN,
@@ -361,7 +366,7 @@ class PlaybackService : MediaSessionService() {
                             )
                         )
                     } else {
-                        dataSpec.withUri(resolvedUri)
+                        dataSpec.withUri(safeResolvedUri)
                     }
                 }
                 val cacheDataSourceFactory = CacheDataSource.Factory()

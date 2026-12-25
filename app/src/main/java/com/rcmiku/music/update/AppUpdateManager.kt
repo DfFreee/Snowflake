@@ -2,6 +2,8 @@ package com.rcmiku.music.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -18,9 +20,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 data class AvailableUpdate(
     val tagName: String,
@@ -29,12 +33,14 @@ data class AvailableUpdate(
     val htmlUrl: String,
     val apkName: String?,
     val apkSizeBytes: Long,
-    val rawDownloadUrl: String?
+    val rawDownloadUrl: String?,
+    val expectedSha256: String? = null
 )
 
 /**
  * Lightweight GitHub Releases updater using JDK HttpURLConnection (zero extra deps)
- * with optional user-supplied mirror prefix (strictly empty by default).
+ * with HTTPS-only mirror enforcement, SHA-256 integrity verification, and signing
+ * certificate consistency verification before allowing installation.
  */
 object AppUpdateManager {
 
@@ -57,8 +63,15 @@ object AppUpdateManager {
     }
 
     fun currentVersionName(context: Context): String = runCatching {
-        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
-    }.getOrDefault("1.5.2")
+        val pm = context.packageManager
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(context.packageName, 0)
+        }
+        info.versionName.orEmpty()
+    }.getOrDefault("")
 
     private fun checkViaLatestRedirect(current: String, ignoredTag: String, silent: Boolean): AvailableUpdate? {
         val conn = (URL(RELEASES_LATEST_WEB).openConnection() as HttpURLConnection).apply {
@@ -87,7 +100,8 @@ object AppUpdateManager {
             htmlUrl = "$RELEASES_PAGE_URL/tag/$tag",
             apkName = apkName,
             apkSizeBytes = 0L,
-            rawDownloadUrl = "$RELEASES_DOWNLOAD_BASE/$tag/$apkName"
+            rawDownloadUrl = "$RELEASES_DOWNLOAD_BASE/$tag/$apkName",
+            expectedSha256 = null
         )
     }
 
@@ -140,6 +154,11 @@ object AppUpdateManager {
                 return@runCatching null
             }
             val apkAsset = SemVerComparator.pickApkAsset(release.assets)
+            val expectedSha = SemVerComparator.extractSha256FromRelease(
+                assetDigest = apkAsset?.digest,
+                releaseBody = release.body,
+                apkName = apkAsset?.name
+            )
             AvailableUpdate(
                 tagName = release.tagName,
                 title = release.name.ifBlank { release.tagName },
@@ -147,7 +166,8 @@ object AppUpdateManager {
                 htmlUrl = release.htmlUrl.ifBlank { RELEASES_PAGE_URL },
                 apkName = apkAsset?.name,
                 apkSizeBytes = apkAsset?.size ?: 0L,
-                rawDownloadUrl = apkAsset?.browserDownloadUrl
+                rawDownloadUrl = apkAsset?.browserDownloadUrl,
+                expectedSha256 = expectedSha
             )
         }
     }
@@ -173,54 +193,150 @@ object AppUpdateManager {
             val tempFile = File(updatesDir, "$safeName.part")
             if (tempFile.exists()) tempFile.delete()
 
-            val conn = (URL(finalUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 12_000
-                readTimeout = 25_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Snowflake-Android")
-            }
             try {
-                val code = conn.responseCode
-                check(code in 200..299) { "下载失败 (HTTP $code)" }
-                val contentLength = conn.contentLengthLong
-                val totalBytes = if (contentLength > 0L) contentLength else update.apkSizeBytes
-                val buffer = ByteArray(16 * 1024)
-                var downloaded = 0L
-                var lastReported = -1f
-                conn.inputStream.use { input ->
-                    FileOutputStream(tempFile).use { output ->
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            if (totalBytes > 0L) {
-                                val fraction = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                                if (fraction - lastReported >= 0.01f || fraction >= 1f) {
-                                    lastReported = fraction
-                                    withContext(Dispatchers.Main) {
-                                        onProgress(fraction)
+                val conn = (URL(finalUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 12_000
+                    readTimeout = 25_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Snowflake-Android")
+                }
+                try {
+                    val code = conn.responseCode
+                    check(code in 200..299) { "下载失败 (HTTP $code)" }
+                    val contentLength = conn.contentLengthLong
+                    val totalBytes = if (contentLength > 0L) contentLength else update.apkSizeBytes
+                    val buffer = ByteArray(16 * 1024)
+                    var downloaded = 0L
+                    var lastReported = -1f
+                    conn.inputStream.use { input ->
+                        FileOutputStream(tempFile).use { output ->
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                output.write(buffer, 0, read)
+                                downloaded += read
+                                if (totalBytes > 0L) {
+                                    val fraction = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                    if (fraction - lastReported >= 0.01f || fraction >= 1f) {
+                                        lastReported = fraction
+                                        withContext(Dispatchers.Main) {
+                                            onProgress(fraction)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                } finally {
+                    conn.disconnect()
                 }
-            } finally {
-                conn.disconnect()
-            }
 
-            check(tempFile.isFile && tempFile.length() > 100_000L) { "下载的安装包不完整" }
-            if (targetFile.exists()) targetFile.delete()
-            check(tempFile.renameTo(targetFile)) { "保存安装包失败" }
-            withContext(Dispatchers.Main) {
-                onProgress(1f)
+                check(tempFile.isFile && tempFile.length() > 100_000L) { "下载的安装包不完整" }
+
+                // 1) SHA-256 integrity verification (when release provides digest/checksum)
+                if (!update.expectedSha256.isNullOrBlank()) {
+                    val actualSha = computeFileSha256Hex(tempFile)
+                    check(SemVerComparator.matchesExpectedSha256(actualSha, update.expectedSha256)) {
+                        "安装包 SHA-256 校验未通过，已自动删除以防被篡改"
+                    }
+                }
+
+                // 2) Package name & signing certificate SHA-256 consistency verification
+                verifyDownloadedApkSignature(context, tempFile)
+
+                if (targetFile.exists()) targetFile.delete()
+                check(tempFile.renameTo(targetFile)) { "保存安装包失败" }
+                withContext(Dispatchers.Main) {
+                    onProgress(1f)
+                }
+                targetFile
+            } catch (t: Throwable) {
+                runCatching { if (tempFile.exists()) tempFile.delete() }
+                runCatching { if (targetFile.exists()) targetFile.delete() }
+                throw t
             }
-            targetFile
         }
     }
+
+    private fun verifyDownloadedApkSignature(context: Context, apkFile: File) {
+        val pm = context.packageManager
+        val installedCerts = readPackageCertSha256Set(pm, context.packageName)
+        check(installedCerts.isNotEmpty()) { "无法读取当前应用签名信息，已取消自动安装" }
+
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val archiveInfo: PackageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+        } ?: error("下载的安装包无法解析或已损坏，已自动删除")
+
+        check(archiveInfo.packageName == context.packageName) {
+            "下载的安装包包名不匹配（${archiveInfo.packageName}），已自动删除"
+        }
+
+        val downloadedCerts = extractCertSha256Set(archiveInfo)
+        check(SemVerComparator.isSigningCertSetTrusted(downloadedCerts, installedCerts)) {
+            "安装包签名证书与当前应用不一致，已自动删除以保护账号安全"
+        }
+    }
+
+    private fun readPackageCertSha256Set(pm: PackageManager, packageName: String): Set<String> {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val info = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, flags)
+            }
+        }.getOrNull() ?: return emptySet()
+        return extractCertSha256Set(info)
+    }
+
+    private fun extractCertSha256Set(info: PackageInfo): Set<String> {
+        val sigBytesList = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo ?: return emptySet()
+            val signers = if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+            signers?.map { it.toByteArray() }.orEmpty()
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures?.map { it.toByteArray() }.orEmpty()
+        }
+        return sigBytesList.mapTo(LinkedHashSet()) { bytes -> sha256Hex(bytes) }
+    }
+
+    private fun computeFileSha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(32 * 1024)
+        FileInputStream(file).use { fis ->
+            while (true) {
+                val n = fis.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     fun canRequestPackageInstalls(context: Context): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

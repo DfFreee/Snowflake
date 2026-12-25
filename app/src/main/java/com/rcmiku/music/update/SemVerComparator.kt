@@ -7,7 +7,8 @@ import kotlinx.serialization.Serializable
 data class GitHubReleaseAsset(
     val name: String = "",
     val size: Long = 0L,
-    @SerialName("browser_download_url") val browserDownloadUrl: String = ""
+    @SerialName("browser_download_url") val browserDownloadUrl: String = "",
+    val digest: String? = null
 )
 
 @Serializable
@@ -20,11 +21,12 @@ data class GitHubReleaseInfo(
 )
 
 /**
- * Pure Kotlin semantic version comparator & release asset selector.
+ * Pure Kotlin semantic version comparator, release asset selector, and integrity validator.
  */
 object SemVerComparator {
 
     private val numberRegex = Regex("\\d+")
+    private val sha256HexRegex = Regex("\\b([0-9a-fA-F]{64})\\b")
 
     fun parseNumericParts(rawVersion: String?): List<Int>? {
         val trimmed = rawVersion?.trim()?.removePrefix("v")?.removePrefix("V").orEmpty()
@@ -72,10 +74,65 @@ object SemVerComparator {
             ?: apkAssets.firstOrNull()
     }
 
+    /**
+     * Enforces HTTPS on both the release download URL and any optional user-supplied mirror prefix.
+     */
     fun buildDownloadUrl(rawUrl: String, mirrorPrefix: String?): String {
+        val safeRaw = rawUrl.trim()
+        require(safeRaw.startsWith("https://", ignoreCase = true)) {
+            "下载地址必须使用 HTTPS"
+        }
         val prefix = mirrorPrefix?.trim().orEmpty()
-        if (prefix.isEmpty()) return rawUrl
+        if (prefix.isEmpty()) return safeRaw
+        require(prefix.startsWith("https://", ignoreCase = true)) {
+            "加速镜像地址必须使用 HTTPS"
+        }
         val normalized = if (prefix.endsWith("/")) prefix else "$prefix/"
-        return "$normalized$rawUrl"
+        return "$normalized$safeRaw"
+    }
+
+    /**
+     * Extracts a 64-char SHA-256 hex digest from GitHub asset.digest ("sha256:<hex>")
+     * or falls back to scanning the release body (preferring a line matching [apkName]).
+     */
+    fun extractSha256FromRelease(
+        assetDigest: String?,
+        releaseBody: String?,
+        apkName: String?
+    ): String? {
+        if (!assetDigest.isNullOrBlank()) {
+            val cleaned = assetDigest.trim().removePrefix("sha256:").removePrefix("SHA256:").trim()
+            if (cleaned.length == 64 && cleaned.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                return cleaned.lowercase()
+            }
+        }
+        if (releaseBody.isNullOrBlank()) return null
+        val lines = releaseBody.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        if (!apkName.isNullOrBlank()) {
+            lines.firstOrNull { it.contains(apkName, ignoreCase = true) }?.let { line ->
+                sha256HexRegex.find(line)?.groupValues?.getOrNull(1)?.let { return it.lowercase() }
+            }
+        }
+        lines.firstOrNull {
+            it.contains("sha256", ignoreCase = true) || it.contains("sha-256", ignoreCase = true)
+        }?.let { line ->
+            sha256HexRegex.find(line)?.groupValues?.getOrNull(1)?.let { return it.lowercase() }
+        }
+        return null
+    }
+
+    fun matchesExpectedSha256(actualSha256: String, expectedSha256: String?): Boolean {
+        if (expectedSha256.isNullOrBlank()) return true
+        return actualSha256.trim().equals(expectedSha256.trim(), ignoreCase = true)
+    }
+
+    fun isSigningCertSetTrusted(
+        downloadedCerts: Set<String>,
+        installedCerts: Set<String>
+    ): Boolean {
+        val normDown = downloadedCerts.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val normInst = installedCerts.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        if (normDown.isEmpty() || normInst.isEmpty()) return false
+        return normDown == normInst
     }
 }

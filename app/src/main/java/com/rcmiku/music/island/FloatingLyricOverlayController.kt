@@ -1,6 +1,8 @@
 package com.rcmiku.music.island
 
 import android.annotation.SuppressLint
+import androidx.annotation.OptIn as AndroidxOptIn
+import androidx.media3.common.util.UnstableApi
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -268,6 +270,7 @@ object FloatingLyricOverlayController {
         }
     }
 
+    @AndroidxOptIn(UnstableApi::class)
     @SuppressLint("ClickableViewAccessibility")
     private fun ensureView(ctx: Context) {
         if (rootView != null) return

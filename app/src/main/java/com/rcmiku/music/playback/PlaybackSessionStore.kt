@@ -3,7 +3,9 @@ package com.rcmiku.music.playback
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import androidx.annotation.OptIn as AndroidxOptIn
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import com.rcmiku.music.constants.MediaSessionConstants
@@ -182,6 +184,7 @@ object PlaybackSessionStore {
         )
     }
 
+    @AndroidxOptIn(UnstableApi::class)
     fun SavedQueueItem.toMediaItem(): MediaItem {
         val extras = Bundle().apply {
             if (sourceId > 0L) putLong(MediaSessionConstants.EXTRA_SOURCE_ID, sourceId)

@@ -34,5 +34,16 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Run unit tests and build Debug APK
-        run: ./gradlew :ncmapi:testDebugUnitTest :app:testDebugUnitTest assembleDebug --no-daemon
+      - name: Run unit tests, Lint, and Release build
+        run: ./gradlew :ncmapi:testDebugUnitTest :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --no-daemon
+
+      - name: Upload test and lint reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-diagnostic-reports
+          if-no-files-found: ignore
+          path: |
+            app/build/reports/lint-results-debug.*
+            app/build/reports/tests/
+            ncmapi/build/reports/tests/

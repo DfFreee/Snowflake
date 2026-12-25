@@ -197,8 +197,9 @@ fun PlaylistScreen(
             crossJumpTarget = LocateJumpTarget.None
         }
     }
-    val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
-        .collectAsState(emptyList())
+    val songIds by remember(context) {
+        context.favoriteSongIdsDatastore.data.map { it.songIdsList }
+    }.collectAsState(emptyList())
     val currentUserId by rememberPreference(userIdKye, 0L)
     val bottomContentPadding = LocalBottomContentPadding.current
     val multiSelect = rememberSongMultiSelectState<Long>()

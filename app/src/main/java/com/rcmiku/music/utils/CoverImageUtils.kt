@@ -1,6 +1,7 @@
 package com.rcmiku.music.utils
 
 import androidx.core.net.toUri
+import com.rcmiku.ncmapi.utils.SafeHttpsUrl
 
 enum class CoverImageSize(val pixels: Int) {
     LIST(128),
@@ -18,9 +19,10 @@ fun Any?.toCoverImageUrl(size: CoverImageSize): Any? =
 fun String?.toCoverImageUrl(size: CoverImageSize): String? {
     if (this.isNullOrBlank()) return this
 
-    val uri = this.toUri()
+    val upgraded = SafeHttpsUrl.upgradeKnownMediaUrl(this) ?: return this
+    val uri = upgraded.toUri()
     val host = uri.host.orEmpty()
-    if (!host.contains("music.126.net")) return this
+    if (!host.contains("music.126.net")) return upgraded
 
     val builder = uri.buildUpon().clearQuery()
     uri.queryParameterNames

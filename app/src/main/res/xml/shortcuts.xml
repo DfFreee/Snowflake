@@ -7,8 +7,8 @@
         android:shortcutLongLabel="@string/shortcut_toggle_floating_lyric_long"
         android:shortcutShortLabel="@string/shortcut_toggle_floating_lyric_short">
         <intent
-            android:action="android.intent.action.VIEW"
-            android:targetClass="com.rcmiku.music.island.ToggleFloatingLyricActivity"
+            android:action="com.snowflake.music.action.TOGGLE_FLOATING_LYRIC"
+            android:targetClass="com.rcmiku.music.MainActivity"
             android:targetPackage="com.snowflake.music" />
     </shortcut>
 </shortcuts>

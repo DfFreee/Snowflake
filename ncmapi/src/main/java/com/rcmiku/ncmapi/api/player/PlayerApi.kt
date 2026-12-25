@@ -7,6 +7,7 @@ import com.rcmiku.ncmapi.model.LyricResponse
 import com.rcmiku.ncmapi.model.SongUrl
 import com.rcmiku.ncmapi.model.SongUrlResponse
 import com.rcmiku.ncmapi.utils.DebugLog
+import com.rcmiku.ncmapi.utils.SafeHttpsUrl
 import io.ktor.client.request.parameter
 import io.ktor.client.request.request
 import io.ktor.client.statement.bodyAsText
@@ -46,7 +47,7 @@ object PlayerApi {
         val officialResult = apiGet<SongUrlResponse>(
             "/song/url/v1",
             mapOf("id" to realId, "level" to songLevel.value)
-        )
+        ).map { upgradeResponseUrls(it) }
         return if (officialResult.hasPlayableUrl()) officialResult else tryUnblockUrl(realId)
     }
 
@@ -55,8 +56,15 @@ object PlayerApi {
         return apiGet<SongUrlResponse>(
             "/song/url/v1",
             mapOf("id" to realId, "level" to songLevel.value)
-        )
+        ).map { upgradeResponseUrls(it) }
     }
+
+    private fun upgradeResponseUrls(response: SongUrlResponse): SongUrlResponse =
+        response.copy(
+            data = response.data.map { item ->
+                item.copy(url = SafeHttpsUrl.upgradeKnownMediaUrl(item.url))
+            }
+        )
 
     suspend fun songPlayUrlUnblockOnly(songId: String): Result<SongUrlResponse> {
         val realId = parseSongId(songId).id
@@ -131,7 +139,7 @@ object PlayerApi {
                         data = listOf(
                             SongUrl(
                                 id = songId.toLongOrNull() ?: 0L,
-                                url = data.url,
+                                url = SafeHttpsUrl.upgradeKnownMediaUrl(data.url),
                                 br = data.br
                             )
                         )

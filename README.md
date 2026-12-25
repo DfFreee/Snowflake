@@ -8,7 +8,7 @@
 > Snowflake 仅供个人学习 Kotlin、Jetpack Compose、Media3 与 Android 16 原生开发技术交流使用，**严禁用于任何商业用途**。
 > 请尊重音乐创作者版权，支持正版音乐。
 
-**Snowflake** 是一款轻量化（~6 MB）、零社交臃肿的 Android 原生音乐播放器，提供 **纯净 Material 3 / 完整液态玻璃** 双纯粹 UI，直连网易云接口（无需自建 Node.js 服务），深度适配 Android 16 与 120Hz 高刷体验。
+**Snowflake** 是一款轻量化（~6 MB）、零社交臃肿的 Android 原生音乐播放器（基于 [Mooic](https://github.com/kid-depress/Mooic) 与 [JetMelo](https://github.com/rcmiku/JetMelo) · GNU GPLv3 二开演进），提供 **纯净 Material 3 / 完整液态玻璃** 双纯粹 UI，直连网易云接口（无需自建 Node.js 服务），深度适配 Android 16 与 120Hz 高刷体验。
 
 当前版本：**v1.5.3** · [![Android CI](https://github.com/DfFreee/Snowflake/actions/workflows/android-ci.yml/badge.svg)](https://github.com/DfFreee/Snowflake/actions/workflows/android-ci.yml)
 
@@ -147,6 +147,37 @@ cp local.properties.example local.properties
 
 ---
 
+## 当前状态与已知限制
+
+- 本项目由个人兴趣驱动维护，核心功能已在 Android 16 真机验证通过，但并非商业级全机型覆盖产品。
+- 在线播放、歌词、识曲与 B 站兜底依赖第三方非官方公开接口，若上游接口策略或风控变化，部分功能可能需要随版本更新适配。
+- vivo 原子岛、OPPO 流体云等厂商系统岛受包名白名单限制，未 Root 机型请使用内置的「顶部灵动岛」或「桌面悬浮歌词」替代。
+- 已全局禁用明文 HTTP 流量（已知网易云/B 站媒体与封面地址会自动升级为 HTTPS），自建解灰接口与更新代理均要求使用 `https://`。
+
+## 隐私说明
+
+- **零统计、零埋点、零广告**：不接入任何第三方数据分析、崩溃上报或广告 SDK。
+- **登录态仅存本机**：网易云 Cookie（如 `MUSIC_U`）仅保存在应用私有 DataStore 中，已关闭系统自动云备份（`allowBackup=false`），应用内 JSON 备份亦不包含 Cookie 与敏感接口地址。
+- **权限按需申请**：仅在进入对应功能时申请读取本地音频、麦克风、悬浮窗或单次媒体投影权限，绝不上传本地音频或录屏内容。
+
+## 验证下载的 APK
+
+官方正式 Release 包使用固定签名证书构建，下载后可通过 Android SDK `apksigner` 核验签名指纹：
+
+```bash
+apksigner verify --print-certs Snowflake-v1.5.3-release.apk
+```
+
+预期签名证书 SHA-256 指纹：
+
+```text
+cc62de96847a42cbba63fcdb966c15d97073d3a5bd87a523a93d795564054fbd
+```
+
+应用内更新亦会在安装前自动校验下载文件的 SHA-256（若 Release 提供）以及与当前安装版本完全一致的包名与签名证书，任一不符立即自动删除。
+
+---
+
 ## 开源许可与致谢
 
 本项目源代码遵循 **[GNU General Public License v3.0 (GPLv3)](./LICENSE)** 开源协议。
@@ -165,5 +196,5 @@ cp local.properties.example local.properties
 
 ## 美术与看板娘 OC 声明
 
-- 本仓库源代码遵循 **GPLv3** 许可证。
-- 项目内包含的原创「雪花猫娘」OC 应用图标素材为 **AI 辅助原创设计**，仅供 Snowflake 本项目展示与随应用分发使用，如需单独二创或再分发请注明来源。
+- 本仓库源代码遵循 **[GNU General Public License v3.0 (GPLv3)](./LICENSE)** 开源协议，你可以自由学习、修改与基于 GPLv3 再分发代码。
+- 项目内包含的「雪花猫娘」OC 角色插画与应用图标素材为作者原创形象（AI 辅助绘制）。为避免混淆原版形象，**二次分发或发布修改衍生版时，请替换掉相关猫娘 OC 图标素材并保留原作者署名**，谢谢理解与支持。

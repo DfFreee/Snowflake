@@ -647,8 +647,9 @@ object SnowflakeWidgetUpdater {
         targetPx: Int,
         cornerPx: Float
     ): Pair<Bitmap, Int>? = runCatching {
-        val rawBytes = if (uriStr.startsWith("http://") || uriStr.startsWith("https://")) {
-            val conn = (URL(uriStr).openConnection() as HttpURLConnection).apply {
+        val safeUriStr = com.rcmiku.ncmapi.utils.SafeHttpsUrl.upgradeKnownMediaUrl(uriStr) ?: uriStr
+        val rawBytes = if (safeUriStr.startsWith("http://") || safeUriStr.startsWith("https://")) {
+            val conn = (URL(safeUriStr).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 5_000
                 readTimeout = 6_000
                 instanceFollowRedirects = true

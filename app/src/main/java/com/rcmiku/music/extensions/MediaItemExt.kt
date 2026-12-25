@@ -4,7 +4,9 @@ import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import androidx.core.net.toUri
+import androidx.annotation.OptIn as AndroidxOptIn
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.MediaMetadata
 import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.constants.biliAudioFallbackKey
@@ -21,6 +23,7 @@ import com.rcmiku.music.utils.CoverImageSize
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.music.utils.toCoverImageUrl
 import com.rcmiku.ncmapi.api.UNBLOCK_BASE_URL
+import com.rcmiku.ncmapi.utils.SafeHttpsUrl
 import com.rcmiku.ncmapi.api.player.PlayerApi
 import com.rcmiku.ncmapi.api.player.SongLevel
 import kotlinx.coroutines.flow.first
@@ -103,6 +106,7 @@ fun LocalAudioTrack.toMediaItem(
 fun List<LocalAudioTrack>.toLocalMediaItemList() =
     this.map { it.toMediaItem() }
 
+@AndroidxOptIn(UnstableApi::class)
 fun BiliCandidate.toMediaItem(
     sourceName: String = MediaSessionConstants.SOURCE_BILIBILI
 ): MediaItem = MediaItem.Builder()
@@ -127,6 +131,7 @@ fun BiliCandidate.toMediaItem(
     )
     .build()
 
+@AndroidxOptIn(UnstableApi::class)
 fun BiliFavoriteTrack.toMediaItem(
     sourceName: String = MediaSessionConstants.SOURCE_BILIBILI
 ): MediaItem = MediaItem.Builder()
@@ -202,8 +207,10 @@ fun List<Radio>.toRadioMediaItemList() =
 
 suspend fun updateMediaItemUri(path: String, query: String?, songLevel: SongLevel): Uri? {
     val songId = if (query != null) "$path?$query" else path
-    return PlayerApi.songPlayUrlV1(songId, songLevel = songLevel)
-        .getOrNull()?.data?.firstOrNull()?.url?.toUri()
+    return SafeHttpsUrl.upgradeKnownMediaUrl(
+        PlayerApi.songPlayUrlV1(songId, songLevel = songLevel)
+            .getOrNull()?.data?.firstOrNull()?.url
+    )?.toUri()
 }
 
 /**
@@ -235,7 +242,9 @@ suspend fun resolveSmartPlaybackUri(
             CustomAudioSourceStore.getOverride(context, numericId)
         }
         if (override != null) {
-            val overriddenUrl = BiliAudioFallbackClient.resolveAudioUrlByBvid(override.bvid).getOrNull()
+            val overriddenUrl = SafeHttpsUrl.upgradeKnownMediaUrl(
+                BiliAudioFallbackClient.resolveAudioUrlByBvid(override.bvid).getOrNull()
+            )
             if (!overriddenUrl.isNullOrBlank()) {
                 return overriddenUrl.toUri()
             }
@@ -246,7 +255,9 @@ suspend fun resolveSmartPlaybackUri(
     for (level in PlaybackQualityFallbackPolicy.qualityLadder(preferredLevel)) {
         val resp = PlayerApi.songPlayUrlOfficialOnly(songIdRaw, songLevel = level).getOrNull()
         if (PlayerApi.isPlayableFullResponse(resp)) {
-            val url = resp?.data?.firstOrNull { !it.url.isNullOrBlank() }?.url
+            val url = SafeHttpsUrl.upgradeKnownMediaUrl(
+                resp?.data?.firstOrNull { !it.url.isNullOrBlank() }?.url
+            )
             if (!url.isNullOrBlank()) return url.toUri()
         }
     }
@@ -254,18 +265,22 @@ suspend fun resolveSmartPlaybackUri(
     // 3) User-configured unblock server (strictly skipped when blank)
     if (UNBLOCK_BASE_URL.isNotBlank()) {
         val unblocked = PlayerApi.songPlayUrlUnblockOnly(songIdRaw).getOrNull()
-        val url = unblocked?.data?.firstOrNull { !it.url.isNullOrBlank() }?.url
+        val url = SafeHttpsUrl.upgradeKnownMediaUrl(
+            unblocked?.data?.firstOrNull { !it.url.isNullOrBlank() }?.url
+        )
         if (!url.isNullOrBlank()) return url.toUri()
     }
 
     // 4) Optional public Bilibili DASH audio-only fallback
     val biliEnabled = context.dataStore.data.first()[biliAudioFallbackKey] ?: false
     if (biliEnabled && songTitle.isNotBlank()) {
-        val biliUrl = BiliAudioFallbackClient.resolveBestAudio(
-            songTitle = songTitle,
-            artistName = artistName,
-            targetDurationSec = (durationMs / 1000L).toInt().coerceAtLeast(0)
-        ).getOrNull()?.second
+        val biliUrl = SafeHttpsUrl.upgradeKnownMediaUrl(
+            BiliAudioFallbackClient.resolveBestAudio(
+                songTitle = songTitle,
+                artistName = artistName,
+                targetDurationSec = (durationMs / 1000L).toInt().coerceAtLeast(0)
+            ).getOrNull()?.second
+        )
         if (!biliUrl.isNullOrBlank()) {
             onUsedBiliFallback()
             return biliUrl.toUri()

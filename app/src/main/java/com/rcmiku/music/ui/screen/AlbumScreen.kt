@@ -128,8 +128,9 @@ fun AlbumScreen(
     var openBatchAddSheet by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
-    val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
-        .collectAsState(emptyList())
+    val songIds by remember(context) {
+        context.favoriteSongIdsDatastore.data.map { it.songIdsList }
+    }.collectAsState(emptyList())
     val bottomContentPadding = LocalBottomContentPadding.current
     val multiSelect = rememberSongMultiSelectState<Long>()
 

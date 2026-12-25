@@ -129,8 +129,9 @@ fun RecognizeScreen(
     val uiState by RecognizeCaptureHub.state.collectAsState()
     val history by remember { RecognizeHistoryRepository.observe(context) }
         .collectAsState(initial = emptyList())
-    val favoriteIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
-        .collectAsState(emptyList())
+    val favoriteIds by remember(context) {
+        context.favoriteSongIdsDatastore.data.map { it.songIdsList }
+    }.collectAsState(emptyList())
     val userId by rememberPreference(userIdKye, 0L)
 
     var selectedMode by remember { mutableStateOf(RecognizeSourceMode.MIC) }

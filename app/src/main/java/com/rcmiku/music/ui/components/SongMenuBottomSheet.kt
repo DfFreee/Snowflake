@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -86,8 +87,9 @@ fun SongMenuBottomSheet(
     val context = LocalContext.current
     val userId by rememberPreference(userIdKye, 0L)
     val mediaController = LocalPlayerController.current.controller
-    val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
-        .collectAsState(emptyList())
+    val songIds by remember(context) {
+        context.favoriteSongIdsDatastore.data.map { it.songIdsList }
+    }.collectAsState(emptyList())
     val scope = rememberCoroutineScope()
 
     val hideThen: (() -> Unit) -> Unit = { action ->

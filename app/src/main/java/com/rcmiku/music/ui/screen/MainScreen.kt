@@ -90,6 +90,7 @@ import com.rcmiku.music.update.ReleaseNotesCatalog
 import com.rcmiku.music.utils.dataStore
 import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.flow.first
+import android.annotation.SuppressLint
 import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.compose.ui.graphics.ImageBitmap
@@ -129,6 +130,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
 @Composable
 fun MainScreen() {
     val navController = rememberNavController()

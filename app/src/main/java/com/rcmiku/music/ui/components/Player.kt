@@ -199,8 +199,9 @@ fun Player(
     val activeBiliOverride = onlineSongId?.let { customSources[it] }
     val coroutineScope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
-    val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
-        .collectAsState(emptyList())
+    val songIds by remember(context) {
+        context.favoriteSongIdsDatastore.data.map { it.songIdsList }
+    }.collectAsState(emptyList())
     val isLiked = when {
         biliBvid != null -> biliBvid.lowercase() in biliFavBvids
         onlineSongId != null -> songIds.contains(onlineSongId)

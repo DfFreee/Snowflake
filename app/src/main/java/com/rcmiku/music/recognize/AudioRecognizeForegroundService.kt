@@ -1,6 +1,8 @@
 package com.rcmiku.music.recognize
 
 import android.annotation.SuppressLint
+import androidx.annotation.OptIn as AndroidxOptIn
+import androidx.media3.common.util.UnstableApi
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -598,6 +600,7 @@ class AudioRecognizeForegroundService : Service() {
         }
     }
 
+    @AndroidxOptIn(UnstableApi::class)
     private fun buildNotification(mode: RecognizeSourceMode): Notification {
         val launchIntent = PendingIntent.getActivity(
             this,

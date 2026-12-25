@@ -29,10 +29,12 @@ fun UrlEditDialog(
     currentUrl: String,
     defaultUrl: String,
     placeholder: String? = null,
+    requireHttps: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
     var editedUrl by rememberSaveable { mutableStateOf(currentUrl) }
+    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     Dialog(onDismissRequest = onDismiss) {
         Card(shape = MaterialTheme.shapes.extraLarge) {
@@ -44,15 +46,23 @@ fun UrlEditDialog(
                 Spacer(Modifier.height(16.dp))
                 OutlinedTextField(
                     value = editedUrl,
-                    onValueChange = { editedUrl = it },
+                    onValueChange = {
+                        editedUrl = it
+                        errorMessage = null
+                    },
                     label = { Text(stringResource(R.string.server_url)) },
                     placeholder = placeholder?.let { hint -> { Text(hint) } },
+                    isError = errorMessage != null,
+                    supportingText = errorMessage?.let { msg -> { Text(msg) } },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(16.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    TextButton(onClick = { editedUrl = defaultUrl }) {
+                    TextButton(onClick = {
+                        editedUrl = defaultUrl
+                        errorMessage = null
+                    }) {
                         Text(stringResource(R.string.reset_default))
                     }
                     Spacer(Modifier.weight(1f))
@@ -61,8 +71,13 @@ fun UrlEditDialog(
                     }
                     Spacer(Modifier.width(8.dp))
                     TextButton(onClick = {
-                        onConfirm(editedUrl.trim())
-                        onDismiss()
+                        val trimmed = editedUrl.trim()
+                        if (requireHttps && trimmed.isNotEmpty() && !trimmed.startsWith("https://", ignoreCase = true)) {
+                            errorMessage = "出于安全考虑，请使用 https:// 开头的加密地址"
+                        } else {
+                            onConfirm(trimmed)
+                            onDismiss()
+                        }
                     }) {
                         Text(stringResource(R.string.confirm))
                     }
