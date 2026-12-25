@@ -402,7 +402,7 @@ fun SettingsScreen(navController: NavHostController) {
         ),
         SettingItemData(
             title = "其他软件播放视频/音频时自动暂停",
-            subtitle = "刷 B 站、Telegram 等软件出声时自动暂停音乐，不互相叠音",
+            subtitle = "刷 B 站、Telegram 等软件出声时自动暂停，播完后自动恢复，不互相叠音",
             imageVector = PlayPause,
             trailingContent = {
                 SnowflakeSwitch(checked = pauseOnOtherMediaAudio, onCheckedChange = { pauseOnOtherMediaAudio = it })

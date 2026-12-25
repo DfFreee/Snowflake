@@ -155,6 +155,7 @@ class PlaybackService : MediaSessionService() {
     private val systemLyricPushEnabled = AtomicBoolean(false)
     private val floatingLyricEnabled = AtomicBoolean(false)
     private val pauseOnOtherMediaAudio = AtomicBoolean(true)
+    private val suppressNextUserPauseClear = AtomicBoolean(false)
     private var sessionSaveTickCounter = 0
     private var audioManager: AudioManager? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -174,6 +175,8 @@ class PlaybackService : MediaSessionService() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 mainHandler.post {
+                    suppressNextUserPauseClear.set(false)
+                    ExternalMediaAudioGuard.clearPendingResume()
                     mediaSession?.player?.pause()
                 }
             }
@@ -194,6 +197,8 @@ class PlaybackService : MediaSessionService() {
                     isPlaying = player.isPlaying
                 )
             ) {
+                suppressNextUserPauseClear.set(false)
+                ExternalMediaAudioGuard.clearPendingResume()
                 player.pause()
             }
         }
@@ -466,7 +471,27 @@ class PlaybackService : MediaSessionService() {
             isPlaying = { mediaSession?.player?.isPlaying == true },
             onPauseRequested = {
                 mainHandler.post {
-                    mediaSession?.player?.pause()
+                    val p = mediaSession?.player ?: return@post
+                    if (p.playWhenReady) {
+                        suppressNextUserPauseClear.set(true)
+                        p.pause()
+                    }
+                }
+            },
+            onResumeRequested = {
+                mainHandler.post {
+                    val p = mediaSession?.player ?: return@post
+                    if (pauseOnOtherMediaAudio.get() &&
+                        p.mediaItemCount > 0 &&
+                        !p.playWhenReady &&
+                        !p.isPlaying &&
+                        p.playbackState != Player.STATE_ENDED
+                    ) {
+                        if (p.playbackState == Player.STATE_IDLE) {
+                            p.prepare()
+                        }
+                        p.play()
+                    }
                 }
             }
         )
@@ -745,6 +770,31 @@ class PlaybackService : MediaSessionService() {
                     startScrobbleTicker(player)
                     startStatsTicker(player)
                     startLyricSyncTicker(player)
+                }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                when (
+                    ExternalMediaAudioGuard.resolvePlayWhenReadyGuardAction(
+                        playWhenReady = playWhenReady,
+                        reason = reason,
+                        suppressNextUserPauseClear = suppressNextUserPauseClear.get()
+                    )
+                ) {
+                    PlayWhenReadyGuardAction.CONSUME_SUPPRESSED_SELF_PAUSE -> {
+                        suppressNextUserPauseClear.set(false)
+                    }
+                    PlayWhenReadyGuardAction.MARK_AUDIO_FOCUS_LOSS -> {
+                        suppressNextUserPauseClear.set(false)
+                        if (pauseOnOtherMediaAudio.get()) {
+                            ExternalMediaAudioGuard.markPausedByAudioFocusLoss()
+                        }
+                    }
+                    PlayWhenReadyGuardAction.CLEAR_PENDING_RESUME -> {
+                        suppressNextUserPauseClear.set(false)
+                        ExternalMediaAudioGuard.clearPendingResume()
+                    }
+                    PlayWhenReadyGuardAction.NONE -> Unit
                 }
             }
 
@@ -1066,6 +1116,10 @@ class PlaybackService : MediaSessionService() {
                 .distinctUntilChanged()
                 .collect { enabled ->
                     pauseOnOtherMediaAudio.set(enabled)
+                    if (!enabled) {
+                        suppressNextUserPauseClear.set(false)
+                        ExternalMediaAudioGuard.clearPendingResume()
+                    }
                     mainHandler.post {
                         boundExoPlayer?.setAudioAttributes(musicAudioAttributes, enabled)
                     }
