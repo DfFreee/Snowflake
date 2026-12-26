@@ -3,43 +3,58 @@ package com.rcmiku.music.ui.screen
 import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SearchBar
-import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -57,6 +72,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
@@ -67,6 +85,7 @@ import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -75,6 +94,7 @@ import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
+import com.rcmiku.music.appearance.UiStyleMode
 import com.rcmiku.music.data.BiliFavoriteStore
 import com.rcmiku.music.data.BiliFavoriteTrack
 import com.rcmiku.music.extensions.addSong
@@ -95,6 +115,9 @@ import com.rcmiku.music.ui.components.SongMultiSelectActionBar
 import com.rcmiku.music.ui.components.SongMultiSelectTopBar
 import com.rcmiku.music.ui.components.VoiceListItem
 import com.rcmiku.music.ui.components.rememberSongMultiSelectState
+import com.rcmiku.music.ui.glass.LocalEffectiveDarkTheme
+import com.rcmiku.music.ui.glass.LocalUiStyleMode
+import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.icons.ArrowInsert
 import com.rcmiku.music.ui.icons.Favorite
 import com.rcmiku.music.ui.icons.FavoriteFill
@@ -166,46 +189,22 @@ fun SearchScreen(
     }
 
     val bottomContentPadding = com.rcmiku.music.ui.navigation.LocalBottomContentPadding.current
+    val dampedEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val collapseSearch: () -> Unit = {
+        expanded = false
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+    val submitSearch: (String) -> Unit = { rawQuery ->
+        searchValue = rawQuery
+        expanded = false
+        searchViewModel.updateSearchValue(rawQuery)
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
 
-    val searchInputField: @Composable () -> Unit = {
-        SearchBarDefaults.InputField(
-            query = searchValue,
-            onQueryChange = {
-                searchValue = it
-                if (it.isNotEmpty())
-                    searchViewModel.fetchSearchKeyword(it)
-            },
-            onSearch = {
-                expanded = false
-                searchViewModel.updateSearchValue(it)
-                focusManager.clearFocus()
-                keyboardController?.hide()
-            },
-            expanded = expanded,
-            onExpandedChange = { expanded = it },
-            placeholder = { Text(stringResource(R.string.search)) },
-            leadingIcon = {
-                IconButton(onClick = {
-                    if (!expanded)
-                        navController.navigateUp()
-                    else
-                        expanded = false
-                }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = null
-                    )
-                }
-            },
-            trailingIcon = {
-                IconButton(onClick = { navController.navigate(Screen.Recognize.route) }) {
-                    Icon(
-                        imageVector = GraphicEq,
-                        contentDescription = stringResource(R.string.song_recognize)
-                    )
-                }
-            }
-        )
+    BackHandler(enabled = expanded) {
+        collapseSearch()
     }
 
     Box(
@@ -213,87 +212,189 @@ fun SearchScreen(
             .fillMaxSize()
             .semantics { isTraversalGroup = true }
     ) {
-        if (!expanded) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                AnimatedContent(
-                    targetState = multiSelect.isActive && searchType == SearchType.Song,
-                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
-                    label = "searchTopBar"
-                ) { selecting ->
-                    if (selecting) {
-                        SongMultiSelectTopBar(
-                            selectedCount = multiSelect.selectedKeys.size,
-                            allSelected = songResults.isNotEmpty() && multiSelect.selectedKeys.size == songResults.size,
-                            onClose = { multiSelect.exit() },
-                            onToggleSelectAll = { multiSelect.toggleSelectAll(songResults.map { it.id }) }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            Spacer(Modifier.height(8.dp))
+
+            AnimatedContent(
+                targetState = multiSelect.isActive && searchType == SearchType.Song && !expanded,
+                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                label = "searchTopBar"
+            ) { selecting ->
+                if (selecting) {
+                    SongMultiSelectTopBar(
+                        selectedCount = multiSelect.selectedKeys.size,
+                        allSelected = songResults.isNotEmpty() && multiSelect.selectedKeys.size == songResults.size,
+                        onClose = { multiSelect.exit() },
+                        onToggleSelectAll = { multiSelect.toggleSelectAll(songResults.map { it.id }) }
+                    )
+                } else {
+                    InPlaceSearchPill(
+                        query = searchValue,
+                        expanded = expanded,
+                        placeholder = if (searchSource == SearchSource.BILIBILI) {
+                            "输入关键词或粘贴 BV 号"
+                        } else {
+                            stringResource(R.string.search)
+                        },
+                        onQueryChange = {
+                            searchValue = it
+                            if (it.isNotEmpty()) searchViewModel.fetchSearchKeyword(it)
+                        },
+                        onFocusActivated = { expanded = true },
+                        onSearch = { submitSearch(searchValue) },
+                        onClear = { searchValue = "" },
+                        onBack = {
+                            if (expanded) collapseSearch() else navController.navigateUp()
+                        },
+                        onOpenRecognize = { navController.navigate(Screen.Recognize.route) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .semantics { traversalIndex = 0f }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            SearchSourceSelectorRow(
+                selected = searchSource,
+                onSelect = { source ->
+                    if (source == SearchSource.BILIBILI && multiSelect.isActive) {
+                        multiSelect.exit()
+                    }
+                    searchViewModel.updateSearchSource(source)
+                },
+                modifier = Modifier.padding(horizontal = 14.dp)
+            )
+
+            AnimatedVisibility(
+                visible = !expanded && searchSource == SearchSource.NETEASE,
+                enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+            ) {
+                SecondaryTabRow(
+                    selectedTabIndex = state,
+                    containerColor = Color.Transparent,
+                    indicator = {
+                        FancyIndicator(
+                            MaterialTheme.colorScheme.primary,
+                            Modifier.tabIndicatorOffset(state)
                         )
+                    }
+                ) {
+                    tab.forEachIndexed { index, item ->
+                        Tab(
+                            modifier = Modifier.clip(MaterialTheme.shapes.small),
+                            selected = state == index,
+                            onClick = {
+                                state = index
+                                if (item.first != SearchType.Song && multiSelect.isActive) {
+                                    multiSelect.exit()
+                                }
+                                searchViewModel.updateSearchType(item.first)
+                            },
+                            text = { Text(item.second) }
+                        )
+                    }
+                }
+            }
+
+            AnimatedContent(
+                targetState = expanded,
+                transitionSpec = {
+                    if (targetState) {
+                        (fadeIn(tween(240)) +
+                            slideInVertically(tween(240, easing = dampedEase)) { it / 16 }) togetherWith
+                            fadeOut(tween(150))
                     } else {
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.TopCenter
-                        ) {
-                            SearchBar(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp)
-                                    .semantics { traversalIndex = 0f },
-                                inputField = searchInputField,
-                                expanded = false,
-                                onExpandedChange = { expanded = it },
-                                content = {}
-                            )
-                        }
+                        (fadeIn(tween(220)) +
+                            slideInVertically(tween(220, easing = dampedEase)) { -it / 20 }) togetherWith
+                            fadeOut(tween(140))
                     }
-                }
-
-                Spacer(Modifier.height(6.dp))
-
-                SearchSourceSelectorRow(
-                    selected = searchSource,
-                    onSelect = { source ->
-                        if (source == SearchSource.BILIBILI && multiSelect.isActive) {
-                            multiSelect.exit()
-                        }
-                        searchViewModel.updateSearchSource(source)
-                    },
-                    modifier = Modifier.padding(horizontal = 14.dp)
-                )
-
-                if (searchSource == SearchSource.NETEASE) {
-                    SecondaryTabRow(
-                        selectedTabIndex = state,
-                        containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                        indicator = {
-                            FancyIndicator(
-                                MaterialTheme.colorScheme.primary,
-                                Modifier.tabIndicatorOffset(state)
-                            )
-                        }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                label = "searchModeContent"
+            ) { isInputMode ->
+                if (isInputMode) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            top = 4.dp,
+                            bottom = bottomContentPadding
+                        )
                     ) {
-                        tab.forEachIndexed { index, item ->
-                            Tab(
-                                modifier = Modifier.clip(MaterialTheme.shapes.small),
-                                selected = state == index,
-                                onClick = {
-                                    state = index
-                                    if (item.first != SearchType.Song && multiSelect.isActive) {
-                                        multiSelect.exit()
+                        suggestKeywordResponseState?.data?.suggests?.let { list ->
+                            items(list) { item ->
+                                SuggestItem(
+                                    history = false,
+                                    query = item.keyword,
+                                    onInsert = {
+                                        searchValue = item.keyword
+                                        focusManager.clearFocus()
+                                    },
+                                    onClick = { submitSearch(item.keyword) },
+                                    onDelete = {}
+                                )
+                            }
+                        }
+
+                        if (searchHistoryState.isNotEmpty()) {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "搜索记录",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            searchViewModel.clearSearchHistory()
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Remove,
+                                            contentDescription = null
+                                        )
+                                        Text(text = "清空")
                                     }
-                                    searchViewModel.updateSearchType(item.first)
+                                }
+                            }
+                        }
+
+                        items(searchHistoryState) { query ->
+                            SuggestItem(
+                                history = true,
+                                query = query,
+                                onInsert = {
+                                    searchValue = query
+                                    focusManager.clearFocus()
                                 },
-                                text = { Text(item.second) }
+                                onClick = { submitSearch(query) },
+                                onDelete = {
+                                    searchViewModel.deleteSearchQuery(query)
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
                             )
                         }
                     }
-                }
-
-                if (searchSource == SearchSource.BILIBILI) {
+                } else if (searchSource == SearchSource.BILIBILI) {
                     when {
                         biliLoading -> {
                             Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
+                                modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(
@@ -313,8 +414,7 @@ fun SearchScreen(
                         biliError != null -> {
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
+                                    .fillMaxSize()
                                     .padding(24.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -336,9 +436,7 @@ fun SearchScreen(
 
                         biliResults.isEmpty() -> {
                             Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
+                                modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -351,9 +449,7 @@ fun SearchScreen(
 
                         else -> {
                             LazyColumn(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
+                                modifier = Modifier.fillMaxSize(),
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
                                     start = 12.dp,
                                     end = 12.dp,
@@ -447,7 +543,7 @@ fun SearchScreen(
                 } else AnimatedContent(
                     targetState = searchType,
                     transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(130)) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                     label = "searchTabResults"
                 ) { activeType ->
                     LazyColumn(
@@ -621,92 +717,6 @@ fun SearchScreen(
                 }
             }
         }
-
-        if (expanded) {
-            SearchBar(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .semantics { traversalIndex = 0f },
-                inputField = searchInputField,
-                expanded = true,
-                onExpandedChange = { expanded = it }
-            ) {
-                LazyColumn(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomContentPadding)
-                ) {
-                    item(key = "expanded_source_row") {
-                        SearchSourceSelectorRow(
-                            selected = searchSource,
-                            onSelect = { source ->
-                                searchViewModel.updateSearchSource(source)
-                            },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                        )
-                    }
-
-                    suggestKeywordResponseState?.data?.suggests?.let {
-                        items(it) { item ->
-                            SuggestItem(history = false, query = item.keyword, onInsert = {
-                                searchValue = item.keyword
-                                focusManager.clearFocus()
-                            }, onClick = {
-                                searchValue = item.keyword
-                                expanded = false
-                                searchViewModel.updateSearchValue(item.keyword)
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                            }, onDelete = {})
-                        }
-                    }
-
-                    if (searchHistoryState.isNotEmpty()) {
-                        item {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "搜索记录",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                TextButton(
-                                    onClick = {
-                                        searchViewModel.clearSearchHistory()
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Remove,
-                                        contentDescription = null
-                                    )
-                                    Text(text = "清空")
-                                }
-                            }
-                        }
-                    }
-
-                    items(searchHistoryState) {
-                        SuggestItem(history = true, query = it, onInsert = {
-                            searchValue = it
-                            focusManager.clearFocus()
-                        }, onClick = {
-                            searchValue = it
-                            expanded = false
-                            focusManager.clearFocus(force = true)
-                            keyboardController?.hide()
-                            searchViewModel.updateSearchValue(it)
-                        }, onDelete = {
-                            searchViewModel.deleteSearchQuery(it)
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        })
-                    }
-                }
-            }
-        }
         SongMultiSelectActionBar(
             visible = multiSelect.isActive && searchSource == SearchSource.NETEASE && searchType == SearchType.Song && !expanded,
             selectedCount = selectedSongs.size,
@@ -738,6 +748,126 @@ fun SearchScreen(
     )
 }
 
+
+@Composable
+private fun InPlaceSearchPill(
+    query: String,
+    expanded: Boolean,
+    placeholder: String,
+    onQueryChange: (String) -> Unit,
+    onFocusActivated: () -> Unit,
+    onSearch: () -> Unit,
+    onClear: () -> Unit,
+    onBack: () -> Unit,
+    onOpenRecognize: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val uiStyle = LocalUiStyleMode.current
+    val isDark = LocalEffectiveDarkTheme.current
+    val highlightBorder by animateColorAsState(
+        targetValue = when {
+            expanded -> MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+            uiStyle == UiStyleMode.LIQUID_GLASS -> if (isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.75f)
+            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "searchPillBorder"
+    )
+    val content: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = if (expanded) "收起搜索" else "返回",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { focusState ->
+                            if (focusState.isFocused) onFocusActivated()
+                        }
+                )
+            }
+            AnimatedVisibility(
+                visible = query.isNotEmpty(),
+                enter = fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.75f),
+                exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.75f)
+            ) {
+                IconButton(onClick = onClear) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "清空关键词",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            IconButton(onClick = onOpenRecognize) {
+                Icon(
+                    imageVector = GraphicEq,
+                    contentDescription = stringResource(R.string.song_recognize),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+
+    if (uiStyle == UiStyleMode.LIQUID_GLASS) {
+        SnowflakeGlassSurface(
+            shape = CircleShape,
+            opacityOverride = if (expanded) 0.48f else 0.36f,
+            borderWidth = 0.dp,
+            modifier = modifier.border(
+                width = if (expanded) 1.2.dp else 0.9.dp,
+                color = highlightBorder,
+                shape = CircleShape
+            )
+        ) {
+            content()
+        }
+    } else {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(if (expanded) 1.2.dp else 0.8.dp, highlightBorder),
+            modifier = modifier
+        ) {
+            content()
+        }
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
