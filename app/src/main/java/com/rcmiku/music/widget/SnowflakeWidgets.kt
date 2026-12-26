@@ -35,6 +35,7 @@ import com.rcmiku.music.appearance.BackdropMode
 import com.rcmiku.music.appearance.PreblurredWallpaper
 import com.rcmiku.music.appearance.UiStyleMode
 import com.rcmiku.music.appearance.WallpaperReadability
+import com.rcmiku.music.appearance.WidgetBgCrop
 import com.rcmiku.music.appearance.WidgetStyle
 import com.rcmiku.music.constants.dynamicThemeColorKey
 import com.rcmiku.music.constants.themeSeedColorKey
@@ -461,16 +462,18 @@ object SnowflakeWidgetUpdater {
 
     fun refreshCustomBgTransform(
         context: Context,
+        tierKey: String,
         scale: Float,
         focusX: Float,
         focusY: Float
     ) {
         val ctx = context.applicationContext
-        lastAppearance = lastAppearance.copy(
-            widgetBgScale = WidgetImageCropMath.clampZoom(scale),
-            widgetBgFocusX = WidgetImageCropMath.clampFocus(focusX),
-            widgetBgFocusY = WidgetImageCropMath.clampFocus(focusY)
+        val crop = WidgetBgCrop(
+            scale = WidgetImageCropMath.clampZoom(scale),
+            focusX = WidgetImageCropMath.clampFocus(focusX),
+            focusY = WidgetImageCropMath.clampFocus(focusY)
         )
+        lastAppearance = lastAppearance.withTierCrop(tierKey, crop)
         renderAll(ctx, lastSnapshot, cachedArtworkBitmap, cachedDominantArgb)
         pushLastSnapshot(ctx)
     }
@@ -645,19 +648,22 @@ object SnowflakeWidgetUpdater {
         }
 
         val bgCache = mutableMapOf<String, Bitmap>()
-        fun bgForDimensions(key: String, w: Int, h: Int): Bitmap = bgCache.getOrPut(key) {
+        fun bgForDimensions(key: String, tier: WidgetLayoutTier, w: Int, h: Int): Bitmap = bgCache.getOrPut(key) {
             when {
-                usableCustomBg != null -> createCroppedCustomBg(
-                    source = usableCustomBg,
-                    width = w,
-                    height = h,
-                    zoom = lastAppearance.widgetBgScale,
-                    focusX = lastAppearance.widgetBgFocusX,
-                    focusY = lastAppearance.widgetBgFocusY,
-                    blurDp = lastAppearance.widgetBgBlurDp,
-                    opacity = lastAppearance.widgetOpacity,
-                    palette = palette
-                )
+                usableCustomBg != null -> {
+                    val tierCrop = lastAppearance.cropForTier(tier.name)
+                    createCroppedCustomBg(
+                        source = usableCustomBg,
+                        width = w,
+                        height = h,
+                        zoom = tierCrop.scale,
+                        focusX = tierCrop.focusX,
+                        focusY = tierCrop.focusY,
+                        blurDp = lastAppearance.widgetBgBlurDp,
+                        opacity = lastAppearance.widgetOpacity,
+                        palette = palette
+                    )
+                }
                 mistArtwork != null -> {
                     val mist = getOrBuildArtworkMist(key, w, h)
                     if (mist != null) {
@@ -694,7 +700,7 @@ object SnowflakeWidgetUpdater {
             val (bgW, bgH) = overrideDims ?: WidgetStyling.backgroundDimensionsFor(tier)
             val cacheKey = "${tier.name}_${bgW}x${bgH}"
             return RemoteViews(context.packageName, layoutId).apply {
-                setImageViewBitmap(R.id.widget_bg, bgForDimensions(cacheKey, bgW, bgH))
+                setImageViewBitmap(R.id.widget_bg, bgForDimensions(cacheKey, tier, bgW, bgH))
                 setInt(R.id.widget_border, "setColorFilter", palette.borderArgb)
                 setTextViewText(R.id.widget_title, snap.title)
                 setTextColor(R.id.widget_title, palette.titleArgb)

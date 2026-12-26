@@ -36,6 +36,7 @@ object ExternalMediaAudioGuard {
     const val DEBOUNCE_DELAY_MS = 350L
     const val RESUME_DEBOUNCE_DELAY_MS = 900L
     const val INITIAL_FOCUS_LOSS_QUIET_CHECK_MS = 1800L
+    const val COEXIST_EXIT_DEBOUNCE_MS = 1500L
     const val MAX_AUTO_RESUME_WINDOW_MS = 10 * 60 * 1000L
 
     private val relevantUsages = setOf(
@@ -48,16 +49,30 @@ object ExternalMediaAudioGuard {
 
     /**
      * Pure decision helper safe for JVM unit testing.
-     * Requires at least 2 active relevant streams (Snowflake itself + another app).
+     * Requires at least 2 active relevant streams (Snowflake itself + another app),
+     * and yields immediately when user explicitly resumed playback to coexist with games/media.
      */
     fun shouldPauseForConcurrentMedia(
         featureEnabled: Boolean,
         isSnowflakePlaying: Boolean,
-        activeRelevantStreamUsages: List<Int>
+        activeRelevantStreamUsages: List<Int>,
+        userCoexistOverride: Boolean = false
     ): Boolean {
-        if (!featureEnabled || !isSnowflakePlaying) return false
+        if (!featureEnabled || !isSnowflakePlaying || userCoexistOverride) return false
         val relevantCount = activeRelevantStreamUsages.count { it in relevantUsages }
         return relevantCount >= 2
+    }
+
+    /**
+     * Pure JVM-testable check for leaving manual coexist override once external
+     * media/voice streams have completely gone quiet (<= 1 active stream, i.e. Snowflake only or none).
+     */
+    fun shouldExitCoexistOverride(
+        userCoexistOverride: Boolean,
+        activeRelevantStreamUsages: List<Int>
+    ): Boolean {
+        if (!userCoexistOverride) return false
+        return activeRelevantStreamUsages.count { it in relevantUsages } <= 1
     }
 
     fun shouldPauseOnDuckFocusLoss(
@@ -118,11 +133,13 @@ object ExternalMediaAudioGuard {
     private var pendingPauseRunnable: Runnable? = null
     private var pendingResumeRunnable: Runnable? = null
     private var pendingInitialQuietCheckRunnable: Runnable? = null
+    private var pendingCoexistExitRunnable: Runnable? = null
 
     private var isEnabledFn: (() -> Boolean)? = null
     private var isPlayingFn: (() -> Boolean)? = null
     private var onPauseRequestedFn: (() -> Unit)? = null
     private var onResumeRequestedFn: (() -> Unit)? = null
+    private var onCoexistModeChangedFn: ((Boolean) -> Unit)? = null
 
     @Volatile
     private var pausedByExternalAudio = false
@@ -130,13 +147,18 @@ object ExternalMediaAudioGuard {
     private var pausedAtMs = 0L
     @Volatile
     private var sawExternalActiveSincePause = false
+    @Volatile
+    private var userCoexistOverride = false
+
+    fun isCoexistOverrideActive(): Boolean = userCoexistOverride
 
     fun register(
         context: Context,
         isEnabled: () -> Boolean,
         isPlaying: () -> Boolean,
         onPauseRequested: () -> Unit,
-        onResumeRequested: () -> Unit = {}
+        onResumeRequested: () -> Unit = {},
+        onCoexistModeChanged: (Boolean) -> Unit = {}
     ) {
         unregister()
         val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -148,6 +170,7 @@ object ExternalMediaAudioGuard {
         isPlayingFn = isPlaying
         onPauseRequestedFn = onPauseRequested
         onResumeRequestedFn = onResumeRequested
+        onCoexistModeChangedFn = onCoexistModeChanged
 
         val cb = object : AudioManager.AudioPlaybackCallback() {
             override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
@@ -157,6 +180,39 @@ object ExternalMediaAudioGuard {
         }
         callback = cb
         runCatching { am.registerAudioPlaybackCallback(cb, handler) }
+    }
+
+    /**
+     * Invoked when the user manually presses Play. If an external media/voice stream is
+     * currently active (or Snowflake was just paused by external audio), activates temporary
+     * coexist override so games mislabeled as USAGE_MEDIA or grabbing AUDIOFOCUS_GAIN
+     * cannot repeatedly kill music playback.
+     */
+    fun markUserManualPlay() {
+        val handler = mainHandler ?: return
+        val am = audioManager ?: return
+        runOnMain(handler) {
+            if (isEnabledFn?.invoke() != true) return@runOnMain
+            val activeUsages = runCatching {
+                am.activePlaybackConfigurations.map { it.audioAttributes.usage }
+            }.getOrDefault(emptyList())
+            val hasExternalNow = pausedByExternalAudio || activeUsages.any { it in relevantUsages }
+            pausedByExternalAudio = false
+            pausedAtMs = 0L
+            sawExternalActiveSincePause = false
+            cancelPendingRunnables(handler)
+            if (hasExternalNow) {
+                setCoexistOverride(true)
+            } else {
+                setCoexistOverride(false)
+            }
+        }
+    }
+
+    private fun setCoexistOverride(active: Boolean) {
+        if (userCoexistOverride == active) return
+        userCoexistOverride = active
+        onCoexistModeChangedFn?.invoke(active)
     }
 
     /**
@@ -206,6 +262,9 @@ object ExternalMediaAudioGuard {
             pendingResumeRunnable = null
             pendingInitialQuietCheckRunnable?.let(handler::removeCallbacks)
             pendingInitialQuietCheckRunnable = null
+            pendingCoexistExitRunnable?.let(handler::removeCallbacks)
+            pendingCoexistExitRunnable = null
+            setCoexistOverride(false)
         }
     }
 
@@ -213,6 +272,7 @@ object ExternalMediaAudioGuard {
         pausedByExternalAudio = false
         pausedAtMs = 0L
         sawExternalActiveSincePause = false
+        userCoexistOverride = false
         mainHandler?.let { cancelPendingRunnables(it) }
         val cb = callback
         if (cb != null) {
@@ -225,6 +285,7 @@ object ExternalMediaAudioGuard {
         isPlayingFn = null
         onPauseRequestedFn = null
         onResumeRequestedFn = null
+        onCoexistModeChangedFn = null
     }
 
     private fun handlePlaybackConfigChangedOnMain(am: AudioManager, usages: List<Int>) {
@@ -238,11 +299,35 @@ object ExternalMediaAudioGuard {
             return
         }
 
+        // While user manually chose to coexist (e.g., playing a game), never auto-pause;
+        // automatically exit override once external relevant streams stay quiet for 1500ms.
+        if (userCoexistOverride) {
+            if (shouldExitCoexistOverride(true, usages)) {
+                pendingCoexistExitRunnable?.let(handler::removeCallbacks)
+                val exitRunnable = Runnable {
+                    pendingCoexistExitRunnable = null
+                    val liveUsages = runCatching {
+                        am.activePlaybackConfigurations.map { it.audioAttributes.usage }
+                    }.getOrDefault(usages)
+                    if (shouldExitCoexistOverride(userCoexistOverride, liveUsages)) {
+                        setCoexistOverride(false)
+                    }
+                }
+                pendingCoexistExitRunnable = exitRunnable
+                handler.postDelayed(exitRunnable, COEXIST_EXIT_DEBOUNCE_MS)
+            } else {
+                pendingCoexistExitRunnable?.let(handler::removeCallbacks)
+                pendingCoexistExitRunnable = null
+            }
+            return
+        }
+
         // Channel A: concurrent external stream detection while Snowflake is playing
         val shouldPause = shouldPauseForConcurrentMedia(
             featureEnabled = enabled,
             isSnowflakePlaying = playing,
-            activeRelevantStreamUsages = usages
+            activeRelevantStreamUsages = usages,
+            userCoexistOverride = false
         )
         pendingPauseRunnable?.let(handler::removeCallbacks)
         pendingPauseRunnable = null
@@ -255,7 +340,8 @@ object ExternalMediaAudioGuard {
                 if (shouldPauseForConcurrentMedia(
                         featureEnabled = isEnabledFn?.invoke() == true,
                         isSnowflakePlaying = isPlayingFn?.invoke() == true,
-                        activeRelevantStreamUsages = activeUsages
+                        activeRelevantStreamUsages = activeUsages,
+                        userCoexistOverride = userCoexistOverride
                     )
                 ) {
                     cancelPendingRunnables(handler)
@@ -333,6 +419,8 @@ object ExternalMediaAudioGuard {
         pendingResumeRunnable = null
         pendingInitialQuietCheckRunnable?.let(handler::removeCallbacks)
         pendingInitialQuietCheckRunnable = null
+        pendingCoexistExitRunnable?.let(handler::removeCallbacks)
+        pendingCoexistExitRunnable = null
     }
 
     private fun runOnMain(handler: Handler, block: () -> Unit) {

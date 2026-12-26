@@ -99,6 +99,7 @@ import com.rcmiku.music.appearance.GlassStyle
 import com.rcmiku.music.appearance.PreblurredWallpaper
 import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.appearance.WallpaperRepository
+import com.rcmiku.music.appearance.WidgetBgCrop
 import com.rcmiku.music.appearance.WidgetStyle
 import com.rcmiku.music.widget.SnowflakeWidgetUpdater
 import com.rcmiku.music.widget.WidgetBackgroundStore
@@ -827,10 +828,17 @@ fun AppearanceSettingsScreen(
     }
 }
 
-private enum class WidgetPreviewRatio(val label: String, val aspect: Float, val isSquare: Boolean) {
-    CARD_4X2("4×2 卡片", 2.0f, false),
-    COMPACT_4X1("4×1 迷你条", 4.0f, false),
-    SQUARE_2X2("2×2 方形", 1.0f, true)
+private enum class WidgetPreviewRatio(
+    val label: String,
+    val tierKey: String,
+    val aspect: Float,
+    val isSquare: Boolean,
+    val isLarge: Boolean = false
+) {
+    CARD_4X2("4×2 卡片", "CARD_4X2", 2.0f, false),
+    COMPACT_4X1("4×1 迷你条", "COMPACT_4X1", 4.0f, false),
+    SQUARE_2X2("2×2 方形", "SQUARE_2X2", 1.0f, true),
+    LARGE_4X3("4×3 大卡", "LARGE_4X3", 4f / 3f, false, isLarge = true)
 }
 
 @Composable
@@ -846,15 +854,18 @@ private fun WidgetAppearanceCard(
     var widgetBgRawBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var widgetBgPreviewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var previewRatioIndex by remember { mutableIntStateOf(0) }
-    var liveScale by remember(settings.widgetBgVersion) { mutableFloatStateOf(settings.widgetBgScale) }
-    var liveFocusX by remember(settings.widgetBgVersion) { mutableFloatStateOf(settings.widgetBgFocusX) }
-    var liveFocusY by remember(settings.widgetBgVersion) { mutableFloatStateOf(settings.widgetBgFocusY) }
+    val activeRatio = WidgetPreviewRatio.entries[previewRatioIndex.coerceIn(0, WidgetPreviewRatio.entries.lastIndex)]
+    val initialCrop = settings.cropForTier(activeRatio.tierKey)
+    var liveScale by remember(settings.widgetBgVersion, activeRatio.tierKey) { mutableFloatStateOf(initialCrop.scale) }
+    var liveFocusX by remember(settings.widgetBgVersion, activeRatio.tierKey) { mutableFloatStateOf(initialCrop.focusX) }
+    var liveFocusY by remember(settings.widgetBgVersion, activeRatio.tierKey) { mutableFloatStateOf(initialCrop.focusY) }
     var liveBlurDp by remember(settings.widgetBgVersion) { mutableFloatStateOf(settings.widgetBgBlurDp) }
 
-    LaunchedEffect(settings.widgetBgScale, settings.widgetBgFocusX, settings.widgetBgFocusY) {
-        liveScale = settings.widgetBgScale
-        liveFocusX = settings.widgetBgFocusX
-        liveFocusY = settings.widgetBgFocusY
+    LaunchedEffect(activeRatio.tierKey, settings.widgetBgCrops, settings.widgetBgScale, settings.widgetBgFocusX, settings.widgetBgFocusY) {
+        val c = settings.cropForTier(activeRatio.tierKey)
+        liveScale = c.scale
+        liveFocusX = c.focusX
+        liveFocusY = c.focusY
     }
     LaunchedEffect(settings.widgetBgBlurDp) {
         liveBlurDp = settings.widgetBgBlurDp
@@ -915,16 +926,12 @@ private fun WidgetAppearanceCard(
         }
     }
 
-    var pendingTransformSave by remember { mutableStateOf<Triple<Float, Float, Float>?>(null) }
+    var pendingTransformSave by remember { mutableStateOf<Pair<String, WidgetBgCrop>?>(null) }
     LaunchedEffect(pendingTransformSave) {
         val pending = pendingTransformSave ?: return@LaunchedEffect
         delay(120L)
         AppearanceRepository.update(context) {
-            it.copy(
-                widgetBgScale = pending.first,
-                widgetBgFocusX = pending.second,
-                widgetBgFocusY = pending.third
-            )
+            it.withTierCrop(pending.first, pending.second)
         }
         pendingTransformSave = null
     }
@@ -940,12 +947,14 @@ private fun WidgetAppearanceCard(
         pendingBlurSave = null
     }
 
-    val persistTransform: (Float, Float, Float) -> Unit = { scale, fx, fy ->
-        val clampedS = WidgetImageCropMath.clampZoom(scale)
-        val clampedX = WidgetImageCropMath.clampFocus(fx)
-        val clampedY = WidgetImageCropMath.clampFocus(fy)
-        SnowflakeWidgetUpdater.refreshCustomBgTransform(context, clampedS, clampedX, clampedY)
-        pendingTransformSave = Triple(clampedS, clampedX, clampedY)
+    val persistTransform: (String, Float, Float, Float) -> Unit = { tierKey, scale, fx, fy ->
+        val crop = WidgetBgCrop(
+            scale = WidgetImageCropMath.clampZoom(scale),
+            focusX = WidgetImageCropMath.clampFocus(fx),
+            focusY = WidgetImageCropMath.clampFocus(fy)
+        )
+        SnowflakeWidgetUpdater.refreshCustomBgTransform(context, tierKey, crop.scale, crop.focusX, crop.focusY)
+        pendingTransformSave = tierKey to crop
     }
 
     SnowflakeGlassSurface(
@@ -1142,13 +1151,32 @@ private fun WidgetAppearanceCard(
                         val previewBmp = widgetBgPreviewBitmap
                         if (settings.hasCustomWidgetBg && previewBmp != null) {
                             val ratios = WidgetPreviewRatio.entries
-                            val activeRatio = ratios[previewRatioIndex.coerceIn(0, ratios.lastIndex)]
-                            SnowflakeSegmentedRow(
-                                items = ratios,
-                                selectedIndex = previewRatioIndex.coerceIn(0, ratios.lastIndex),
-                                onSelectedIndexChange = { previewRatioIndex = it },
-                                label = { it.label }
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ratios.chunked(2).forEach { pair ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        pair.forEach { ratio ->
+                                            val idx = ratios.indexOf(ratio)
+                                            val selected = activeRatio == ratio
+                                            SnowflakeSecondaryButton(
+                                                highlighted = selected,
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
+                                                onClick = { previewRatioIndex = idx },
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    text = ratio.label,
+                                                    maxLines = 1,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
 
                             val previewPalette = remember(
                                 settings.widgetOpacity,
@@ -1213,7 +1241,7 @@ private fun WidgetAppearanceCard(
                                                 liveScale = nextScale
                                                 liveFocusX = nextFx
                                                 liveFocusY = nextFy
-                                                persistTransform(nextScale, nextFx, nextFy)
+                                                persistTransform(activeRatio.tierKey, nextScale, nextFx, nextFy)
                                             }
                                         }
                                 ) {
@@ -1306,65 +1334,94 @@ private fun WidgetAppearanceCard(
                                             }
                                         }
                                     } else {
-                                        Row(
+                                        Column(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .padding(horizontal = 14.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            verticalArrangement = Arrangement.Center
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(if (activeRatio == WidgetPreviewRatio.COMPACT_4X1) 42.dp else 64.dp)
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(Color(previewPalette.playCircleArgb).copy(alpha = 0.28f))
-                                            )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "正在播放预览",
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color(previewPalette.titleArgb)
-                                                )
-                                                Text(
-                                                    text = "Snowflake · 轻盈听歌",
-                                                    maxLines = 1,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = Color(previewPalette.subtitleArgb)
-                                                )
-                                            }
                                             Row(
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                                             ) {
-                                                Icon(
-                                                    imageVector = SkipPreviousFill,
-                                                    contentDescription = null,
-                                                    tint = Color(previewPalette.iconArgb),
-                                                    modifier = Modifier.size(18.dp)
-                                                )
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(34.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color(previewPalette.playCircleArgb)),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.PlayArrow,
-                                                        contentDescription = null,
-                                                        tint = Color(previewPalette.playIconArgb),
-                                                        modifier = Modifier.size(20.dp)
+                                                        .size(
+                                                            when {
+                                                                activeRatio == WidgetPreviewRatio.COMPACT_4X1 -> 42.dp
+                                                                activeRatio.isLarge -> 76.dp
+                                                                else -> 64.dp
+                                                            }
+                                                        )
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(Color(previewPalette.playCircleArgb).copy(alpha = 0.28f))
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "正在播放预览",
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(previewPalette.titleArgb)
+                                                    )
+                                                    Text(
+                                                        text = "Snowflake · 轻盈听歌",
+                                                        maxLines = 1,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color(previewPalette.subtitleArgb)
                                                     )
                                                 }
-                                                Icon(
-                                                    imageVector = SkipNextFill,
-                                                    contentDescription = null,
-                                                    tint = Color(previewPalette.iconArgb),
-                                                    modifier = Modifier.size(18.dp)
-                                                )
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(
+                                                        imageVector = SkipPreviousFill,
+                                                        contentDescription = null,
+                                                        tint = Color(previewPalette.iconArgb),
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(34.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(previewPalette.playCircleArgb)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.PlayArrow,
+                                                            contentDescription = null,
+                                                            tint = Color(previewPalette.playIconArgb),
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                    Icon(
+                                                        imageVector = SkipNextFill,
+                                                        contentDescription = null,
+                                                        tint = Color(previewPalette.iconArgb),
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (activeRatio.isLarge) {
+                                                Spacer(Modifier.height(14.dp))
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(4.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(previewPalette.iconArgb).copy(alpha = 0.25f))
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth(0.42f)
+                                                            .height(4.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(previewPalette.progressTintArgb))
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1377,7 +1434,7 @@ private fun WidgetAppearanceCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "双指缩放 · 单指拖动调整主角位置",
+                                    text = "双指缩放 · 单指拖动（仅当前尺寸生效）",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1386,7 +1443,7 @@ private fun WidgetAppearanceCard(
                                         liveScale = 1.0f
                                         liveFocusX = 0.5f
                                         liveFocusY = 0.5f
-                                        persistTransform(1.0f, 0.5f, 0.5f)
+                                        persistTransform(activeRatio.tierKey, 1.0f, 0.5f, 0.5f)
                                     },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
                                 ) {
@@ -1401,13 +1458,13 @@ private fun WidgetAppearanceCard(
                             }
 
                             LabeledSlider(
-                                label = "图片缩放倍率",
+                                label = "图片缩放倍率（${activeRatio.label}）",
                                 valueLabel = String.format(java.util.Locale.ROOT, "%.2f×", liveScale),
                                 value = liveScale,
                                 range = AppearanceSettings.MIN_WIDGET_BG_SCALE..AppearanceSettings.MAX_WIDGET_BG_SCALE,
                                 onValueChange = { next ->
                                     liveScale = next
-                                    persistTransform(next, liveFocusX, liveFocusY)
+                                    persistTransform(activeRatio.tierKey, next, liveFocusX, liveFocusY)
                                 }
                             )
 

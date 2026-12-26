@@ -119,6 +119,7 @@ class PlaybackService : MediaSessionService() {
     private val audioQuality by enumPreference(this, audioQualityKey, SongLevel.STANDARD)
     private val pauseOnOtherMediaAudio = AtomicBoolean(true)
     private val suppressNextUserPauseClear = AtomicBoolean(false)
+    private val suppressNextAutoResumeCoexist = AtomicBoolean(false)
     private val alwaysSkipPrevious = AtomicBoolean(true)
     private val autoSkipNextOnError by preference(this, autoSkipNextOnErrorKey, false)
     private val customSourcesRef = AtomicReference<Map<Long, BiliSourceOverride>>(emptyMap())
@@ -262,8 +263,15 @@ class PlaybackService : MediaSessionService() {
                     val p = mediaSession?.player ?: return@post
                     if (pauseOnOtherMediaAudio.get() && p.mediaItemCount > 0 && !p.playWhenReady && !p.isPlaying && p.playbackState != Player.STATE_ENDED) {
                         if (p.playbackState == Player.STATE_IDLE) p.prepare()
+                        suppressNextAutoResumeCoexist.set(true)
                         p.play()
                     }
+                }
+            },
+            onCoexistModeChanged = { coexist ->
+                mainHandler.post {
+                    val handleFocus = !coexist && pauseOnOtherMediaAudio.get()
+                    boundExoPlayer?.setAudioAttributes(musicAudioAttributes, handleFocus)
                 }
             }
         )
@@ -428,6 +436,16 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) {
+                    suppressNextUserPauseClear.set(false)
+                    if (suppressNextAutoResumeCoexist.getAndSet(false)) {
+                        ExternalMediaAudioGuard.clearPendingResume()
+                    } else {
+                        ExternalMediaAudioGuard.markUserManualPlay()
+                    }
+                    return
+                }
+                suppressNextAutoResumeCoexist.set(false)
                 when (ExternalMediaAudioGuard.resolvePlayWhenReadyGuardAction(playWhenReady, reason, suppressNextUserPauseClear.get())) {
                     PlayWhenReadyGuardAction.CONSUME_SUPPRESSED_SELF_PAUSE -> suppressNextUserPauseClear.set(false)
                     PlayWhenReadyGuardAction.MARK_AUDIO_FOCUS_LOSS -> {
@@ -518,8 +536,8 @@ class PlaybackService : MediaSessionService() {
         scope.launch {
             applicationContext.dataStore.data.map { it[pauseOnOtherMediaAudioKey] ?: true }.distinctUntilChanged().collect { enabled ->
                 pauseOnOtherMediaAudio.set(enabled)
-                if (!enabled) { suppressNextUserPauseClear.set(false); ExternalMediaAudioGuard.clearPendingResume() }
-                mainHandler.post { boundExoPlayer?.setAudioAttributes(musicAudioAttributes, enabled) }
+                if (!enabled) { suppressNextUserPauseClear.set(false); suppressNextAutoResumeCoexist.set(false); ExternalMediaAudioGuard.clearPendingResume() }
+                mainHandler.post { boundExoPlayer?.setAudioAttributes(musicAudioAttributes, enabled && !ExternalMediaAudioGuard.isCoexistOverrideActive()) }
             }
         }
     }

@@ -15,12 +15,14 @@ class ExternalMediaAudioGuardTest {
         assertEquals(350L, ExternalMediaAudioGuard.DEBOUNCE_DELAY_MS)
         assertEquals(900L, ExternalMediaAudioGuard.RESUME_DEBOUNCE_DELAY_MS)
         assertEquals(1800L, ExternalMediaAudioGuard.INITIAL_FOCUS_LOSS_QUIET_CHECK_MS)
+        assertEquals(1500L, ExternalMediaAudioGuard.COEXIST_EXIT_DEBOUNCE_MS)
         assertEquals(10 * 60 * 1000L, ExternalMediaAudioGuard.MAX_AUTO_RESUME_WINDOW_MS)
     }
 
     @Test
-    fun pausesOnlyWhenConcurrentExternalMediaGameOrVoiceStreamIsActive() {
-        // Two active media streams (Snowflake + Telegram/Bilibili) -> pause!
+    fun pausesPolitelyOnceForConcurrentMediaGameOrVoiceStream() {
+        // Two active relevant streams (Snowflake + Telegram/Bilibili/Game/Voice) -> polite initial pause
+        assertTrue(ExternalMediaAudioGuard.isRelevantExternalUsage(AudioAttributes.USAGE_GAME))
         assertTrue(
             ExternalMediaAudioGuard.shouldPauseForConcurrentMedia(
                 featureEnabled = true,
@@ -49,6 +51,62 @@ class ExternalMediaAudioGuardTest {
                     AudioAttributes.USAGE_MEDIA,
                     AudioAttributes.USAGE_VOICE_COMMUNICATION
                 )
+            )
+        )
+    }
+
+    @Test
+    fun coexistOverrideBlocksSecondaryPauseAcrossAllAppsAndExitsOnceQuiet() {
+        // User manually pressed Play while game/video/voice is running -> NEVER re-pause!
+        assertFalse(
+            ExternalMediaAudioGuard.shouldPauseForConcurrentMedia(
+                featureEnabled = true,
+                isSnowflakePlaying = true,
+                activeRelevantStreamUsages = listOf(
+                    AudioAttributes.USAGE_MEDIA,
+                    AudioAttributes.USAGE_MEDIA
+                ),
+                userCoexistOverride = true
+            )
+        )
+        assertFalse(
+            ExternalMediaAudioGuard.shouldPauseForConcurrentMedia(
+                featureEnabled = true,
+                isSnowflakePlaying = true,
+                activeRelevantStreamUsages = listOf(
+                    AudioAttributes.USAGE_MEDIA,
+                    AudioAttributes.USAGE_GAME
+                ),
+                userCoexistOverride = true
+            )
+        )
+        // Still 2 relevant streams active -> remain in coexist override
+        assertFalse(
+            ExternalMediaAudioGuard.shouldExitCoexistOverride(
+                userCoexistOverride = true,
+                activeRelevantStreamUsages = listOf(
+                    AudioAttributes.USAGE_MEDIA,
+                    AudioAttributes.USAGE_GAME
+                )
+            )
+        )
+        // External stream gone (only Snowflake or none) -> exit coexist override cleanly
+        assertTrue(
+            ExternalMediaAudioGuard.shouldExitCoexistOverride(
+                userCoexistOverride = true,
+                activeRelevantStreamUsages = listOf(AudioAttributes.USAGE_MEDIA)
+            )
+        )
+        assertTrue(
+            ExternalMediaAudioGuard.shouldExitCoexistOverride(
+                userCoexistOverride = true,
+                activeRelevantStreamUsages = emptyList()
+            )
+        )
+        assertFalse(
+            ExternalMediaAudioGuard.shouldExitCoexistOverride(
+                userCoexistOverride = false,
+                activeRelevantStreamUsages = emptyList()
             )
         )
     }

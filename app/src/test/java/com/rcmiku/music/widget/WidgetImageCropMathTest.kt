@@ -168,4 +168,70 @@ class WidgetImageCropMathTest {
         val b = boosted[0] and 0xFF
         assertTrue("Expected chroma spread to increase", (b - r) > (0xC0 - 0x80))
     }
+
+    @Test
+    fun isolatesPerTierWidgetCropsWithLegacyFallbackAndSafeJsonCodec() {
+        val base = AppearanceSettings(
+            widgetBgScale = 1.4f,
+            widgetBgFocusX = 0.25f,
+            widgetBgFocusY = 0.75f
+        )
+
+        // Falls back seamlessly to legacy single crop when tier entry absent
+        val fallback = base.cropForTier(WidgetLayoutTier.COMPACT_4X1.name)
+        assertEquals(1.4f, fallback.scale, 0.001f)
+        assertEquals(0.25f, fallback.focusX, 0.001f)
+        assertEquals(0.75f, fallback.focusY, 0.001f)
+
+        // Updating one tier MUST NOT touch the other 3 tiers
+        val updated = base.withTierCrop(
+            WidgetLayoutTier.CARD_4X2.name,
+            com.rcmiku.music.appearance.WidgetBgCrop(scale = 2.2f, focusX = 0.8f, focusY = 0.2f)
+        )
+        val cardCrop = updated.cropForTier(WidgetLayoutTier.CARD_4X2.name)
+        assertEquals(2.2f, cardCrop.scale, 0.001f)
+        assertEquals(0.8f, cardCrop.focusX, 0.001f)
+        assertEquals(0.2f, cardCrop.focusY, 0.001f)
+        for (otherTier in listOf(
+            WidgetLayoutTier.COMPACT_4X1,
+            WidgetLayoutTier.SQUARE_2X2,
+            WidgetLayoutTier.LARGE_4X3
+        )) {
+            assertEquals(fallback, updated.cropForTier(otherTier.name))
+        }
+
+        // JSON encode/decode round-trip + clamping + malformed JSON graceful fallback
+        val encoded = com.rcmiku.music.appearance.WidgetBgCropsCodec.encode(
+            mapOf(
+                WidgetLayoutTier.SQUARE_2X2.name to com.rcmiku.music.appearance.WidgetBgCrop(
+                    scale = 9.0f,
+                    focusX = -2.0f,
+                    focusY = 2.0f
+                )
+            )
+        )
+        val decoded = com.rcmiku.music.appearance.WidgetBgCropsCodec.decode(encoded)
+        val sq = decoded.getValue(WidgetLayoutTier.SQUARE_2X2.name)
+        assertEquals(AppearanceSettings.MAX_WIDGET_BG_SCALE, sq.scale, 0.001f)
+        assertEquals(0.0f, sq.focusX, 0.001f)
+        assertEquals(1.0f, sq.focusY, 0.001f)
+
+        assertTrue(com.rcmiku.music.appearance.WidgetBgCropsCodec.decode("{invalid json").isEmpty())
+        assertTrue(com.rcmiku.music.appearance.WidgetBgCropsCodec.decode("").isEmpty())
+        assertTrue(com.rcmiku.music.appearance.WidgetBgCropsCodec.decode(null).isEmpty())
+
+        // Resetting map clears all 4 tiers back to centered default
+        val cleared = updated.copy(
+            widgetBgScale = 1.0f,
+            widgetBgFocusX = 0.5f,
+            widgetBgFocusY = 0.5f,
+            widgetBgCrops = emptyMap()
+        )
+        for (tier in WidgetLayoutTier.entries) {
+            assertEquals(
+                com.rcmiku.music.appearance.WidgetBgCrop(1.0f, 0.5f, 0.5f),
+                cleared.cropForTier(tier.name)
+            )
+        }
+    }
 }

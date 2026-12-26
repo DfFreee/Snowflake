@@ -11,6 +11,8 @@ import com.rcmiku.music.utils.dataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlin.math.abs
 
 enum class UiStyleMode(val label: String, val subtitle: String) {
@@ -49,6 +51,37 @@ enum class WidgetStyle(val label: String) {
     }
 }
 
+@Serializable
+data class WidgetBgCrop(
+    val scale: Float = AppearanceSettings.DEFAULT_WIDGET_BG_SCALE,
+    val focusX: Float = AppearanceSettings.DEFAULT_WIDGET_BG_FOCUS,
+    val focusY: Float = AppearanceSettings.DEFAULT_WIDGET_BG_FOCUS
+) {
+    fun clamped(): WidgetBgCrop = WidgetBgCrop(
+        scale = scale.coerceIn(AppearanceSettings.MIN_WIDGET_BG_SCALE, AppearanceSettings.MAX_WIDGET_BG_SCALE),
+        focusX = focusX.coerceIn(0f, 1f),
+        focusY = focusY.coerceIn(0f, 1f)
+    )
+}
+
+object WidgetBgCropsCodec {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun encode(crops: Map<String, WidgetBgCrop>): String {
+        if (crops.isEmpty()) return ""
+        val sanitized = crops.mapValues { it.value.clamped() }
+        return runCatching { json.encodeToString(sanitized) }.getOrDefault("")
+    }
+
+    fun decode(raw: String?): Map<String, WidgetBgCrop> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            json.decodeFromString<Map<String, WidgetBgCrop>>(raw)
+                .mapValues { it.value.clamped() }
+        }.getOrDefault(emptyMap())
+    }
+}
+
 data class AppearanceSettings(
     val uiStyleMode: UiStyleMode = UiStyleMode.LIQUID_GLASS,
     val backdropMode: BackdropMode = BackdropMode.ALBUM_FLOW,
@@ -81,11 +114,28 @@ data class AppearanceSettings(
     val widgetBgScale: Float = DEFAULT_WIDGET_BG_SCALE,
     val widgetBgFocusX: Float = DEFAULT_WIDGET_BG_FOCUS,
     val widgetBgFocusY: Float = DEFAULT_WIDGET_BG_FOCUS,
+    val widgetBgCrops: Map<String, WidgetBgCrop> = emptyMap(),
     val widgetBgBlurDp: Float = DEFAULT_WIDGET_BG_BLUR_DP,
     // Transient global Dynamic Island config (legacy offset/width/pause prefs ignored safely)
     val globalIslandEnabled: Boolean = false,
     val islandHideInLandscape: Boolean = true
 ) {
+    /**
+     * Resolves independent crop params for a widget layout tier, falling back cleanly
+     * to the legacy single (widgetBgScale, widgetBgFocusX, widgetBgFocusY) fields.
+     */
+    fun cropForTier(tierKey: String): WidgetBgCrop =
+        (widgetBgCrops[tierKey] ?: WidgetBgCrop(widgetBgScale, widgetBgFocusX, widgetBgFocusY)).clamped()
+
+    /**
+     * Returns a copy updating ONLY [tierKey]'s crop without touching any other tier.
+     */
+    fun withTierCrop(tierKey: String, crop: WidgetBgCrop): AppearanceSettings {
+        val nextMap = widgetBgCrops.toMutableMap()
+        nextMap[tierKey] = crop.clamped()
+        return copy(widgetBgCrops = nextMap)
+    }
+
     companion object {
         const val MIN_BLUR_DP = 0f
         const val MAX_BLUR_DP = 32f
@@ -383,6 +433,7 @@ object AppearanceRepository {
     private val widgetBgScaleKey = floatPreferencesKey("appearance_widget_bg_scale")
     private val widgetBgFocusXKey = floatPreferencesKey("appearance_widget_bg_focus_x")
     private val widgetBgFocusYKey = floatPreferencesKey("appearance_widget_bg_focus_y")
+    private val widgetBgCropsJsonKey = stringPreferencesKey("appearance_widget_bg_crops_json")
     private val widgetBgBlurKey = floatPreferencesKey("appearance_widget_bg_blur_dp")
 
     private val globalIslandEnabledKey = booleanPreferencesKey("global_island_enabled")
@@ -451,6 +502,7 @@ object AppearanceRepository {
                 .coerceIn(0f, 1f),
             widgetBgFocusY = (prefs[widgetBgFocusYKey] ?: AppearanceSettings.DEFAULT_WIDGET_BG_FOCUS)
                 .coerceIn(0f, 1f),
+            widgetBgCrops = WidgetBgCropsCodec.decode(prefs[widgetBgCropsJsonKey]),
             widgetBgBlurDp = (prefs[widgetBgBlurKey] ?: AppearanceSettings.DEFAULT_WIDGET_BG_BLUR_DP)
                 .coerceIn(AppearanceSettings.MIN_WIDGET_BG_BLUR_DP, AppearanceSettings.MAX_WIDGET_BG_BLUR_DP),
             globalIslandEnabled = prefs[globalIslandEnabledKey] ?: false,
@@ -498,6 +550,7 @@ object AppearanceRepository {
                 .coerceIn(AppearanceSettings.MIN_WIDGET_BG_SCALE, AppearanceSettings.MAX_WIDGET_BG_SCALE)
             prefs[widgetBgFocusXKey] = next.widgetBgFocusX.coerceIn(0f, 1f)
             prefs[widgetBgFocusYKey] = next.widgetBgFocusY.coerceIn(0f, 1f)
+            prefs[widgetBgCropsJsonKey] = WidgetBgCropsCodec.encode(next.widgetBgCrops)
             prefs[widgetBgBlurKey] = next.widgetBgBlurDp
                 .coerceIn(AppearanceSettings.MIN_WIDGET_BG_BLUR_DP, AppearanceSettings.MAX_WIDGET_BG_BLUR_DP)
             prefs[globalIslandEnabledKey] = next.globalIslandEnabled

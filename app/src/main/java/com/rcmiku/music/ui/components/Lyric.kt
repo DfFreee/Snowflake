@@ -56,6 +56,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -265,8 +266,10 @@ fun Lyric(
 
     var currentIndex by remember { mutableIntStateOf(0) }
     var autoScrollEnabled by remember { mutableStateOf(true) }
+    var snapNonce by remember { mutableIntStateOf(0) }
     LaunchedEffect(lyricOffsetMs) {
         autoScrollEnabled = true
+        snapNonce += 1
     }
     var smoothPositionMs by remember(currentMediaId) { mutableLongStateOf(position) }
     val effectiveLyricPositionMs = (smoothPositionMs + lyricOffsetMs).coerceAtLeast(0L)
@@ -370,57 +373,7 @@ fun Lyric(
 
     val snapToCurrentLine: () -> Unit = {
         autoScrollEnabled = true
-        val visibleItems = listState.layoutInfo.visibleItemsInfo
-        val firstVis = visibleItems.firstOrNull()?.index ?: 0
-        val lastVis = visibleItems.lastOrNull()?.index ?: -1
-        val plan = LyricScrollMath.computeSnapPlan(
-            currentIndex = currentIndex,
-            totalItems = listState.layoutInfo.totalItemsCount,
-            firstVisibleIndex = firstVis,
-            lastVisibleIndex = lastVis
-        )
-        if (plan != null) {
-            val dampedEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-            coroutineScope.launch {
-                val directInfo = listState.layoutInfo.visibleItemsInfo
-                    .firstOrNull { it.index == plan.targetIndex }
-                if (directInfo != null) {
-                    listState.animateScrollBy(
-                        directInfo.offset.toFloat(),
-                        animationSpec = tween(durationMillis = plan.durationMs, easing = dampedEase)
-                    )
-                } else {
-                    if (plan.preScrollIndex != null) {
-                        listState.scrollToItem(plan.preScrollIndex)
-                        withFrameNanos { }
-                    }
-                    val afterVisible = listState.layoutInfo.visibleItemsInfo
-                    val targetAfter = afterVisible.firstOrNull { it.index == plan.targetIndex }
-                    if (targetAfter != null) {
-                        listState.animateScrollBy(
-                            targetAfter.offset.toFloat(),
-                            animationSpec = tween(durationMillis = plan.durationMs, easing = dampedEase)
-                        )
-                    } else if (afterVisible.isNotEmpty()) {
-                        val avgItemPx = afterVisible.map { it.size }.average().toFloat()
-                        val anchor = afterVisible.first()
-                        val estDelta = (plan.targetIndex - anchor.index) * avgItemPx + anchor.offset
-                        listState.animateScrollBy(
-                            estDelta,
-                            animationSpec = tween(durationMillis = plan.durationMs, easing = dampedEase)
-                        )
-                        val settled = listState.layoutInfo.visibleItemsInfo
-                            .firstOrNull { it.index == plan.targetIndex }
-                        if (settled != null && kotlin.math.abs(settled.offset) > 2) {
-                            listState.animateScrollBy(
-                                settled.offset.toFloat(),
-                                animationSpec = tween(durationMillis = 180, easing = dampedEase)
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        snapNonce += 1
     }
 
     Surface(
@@ -552,22 +505,19 @@ fun Lyric(
                                 parsedLyrics.lines,
                                 effectiveLyricPositionMs
                             )
-                            LaunchedEffect(activeIndex, autoScrollEnabled, parsedLyrics.lines.size) {
-                                currentIndex = activeIndex
-                                val lastIndex = parsedLyrics.lines.lastIndex
-                                if (autoScrollEnabled && activeIndex >= 0 && lastIndex >= 0) {
-                                    val targetIndex = (activeIndex - 2).coerceIn(0, lastIndex)
-                                    val visibleItem =
-                                        listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
-                                    if (visibleItem == null) {
-                                        listState.scrollToItem(targetIndex)
-                                    } else {
-                                        listState.animateScrollBy(
-                                            visibleItem.offset.toFloat(),
-                                            animationSpec = tween(durationMillis = 480, easing = EaseInOutCubic)
-                                        )
-                                    }
+                            LaunchedEffect(activeIndex, autoScrollEnabled, snapNonce, parsedLyrics.lines.size) {
+                                if (activeIndex >= 0) currentIndex = activeIndex
+                                if (!autoScrollEnabled || parsedLyrics.lines.isEmpty()) return@LaunchedEffect
+                                val targetLine = when {
+                                    activeIndex >= 0 -> activeIndex
+                                    snapNonce > 0 -> currentIndex.coerceAtLeast(0)
+                                    else -> return@LaunchedEffect
                                 }
+                                performDampedScrollToLine(
+                                    listState = listState,
+                                    lineIndex = targetLine,
+                                    totalItems = parsedLyrics.lines.size
+                                )
                             }
 
                             LazyColumn(
@@ -627,22 +577,19 @@ fun Lyric(
                                 parsedLyrics.lines,
                                 effectiveLyricPositionMs
                             )
-                            LaunchedEffect(activeIndex, autoScrollEnabled, parsedLyrics.lines.size) {
-                                currentIndex = activeIndex
-                                val lastIndex = parsedLyrics.lines.lastIndex
-                                if (autoScrollEnabled && activeIndex >= 0 && lastIndex >= 0) {
-                                    val targetIndex = (activeIndex - 2).coerceIn(0, lastIndex)
-                                    val visibleItem =
-                                        listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
-                                    if (visibleItem == null) {
-                                        listState.scrollToItem(targetIndex)
-                                    } else {
-                                        listState.animateScrollBy(
-                                            visibleItem.offset.toFloat(),
-                                            animationSpec = tween(durationMillis = 480, easing = EaseInOutCubic)
-                                        )
-                                    }
+                            LaunchedEffect(activeIndex, autoScrollEnabled, snapNonce, parsedLyrics.lines.size) {
+                                if (activeIndex >= 0) currentIndex = activeIndex
+                                if (!autoScrollEnabled || parsedLyrics.lines.isEmpty()) return@LaunchedEffect
+                                val targetLine = when {
+                                    activeIndex >= 0 -> activeIndex
+                                    snapNonce > 0 -> currentIndex.coerceAtLeast(0)
+                                    else -> return@LaunchedEffect
                                 }
+                                performDampedScrollToLine(
+                                    listState = listState,
+                                    lineIndex = targetLine,
+                                    totalItems = parsedLyrics.lines.size
+                                )
                             }
 
                             LazyColumn(
@@ -1181,6 +1128,63 @@ fun Lyric(
                     }
                 }
             }
+        }
+    }
+}
+
+private suspend fun performDampedScrollToLine(
+    listState: LazyListState,
+    lineIndex: Int,
+    totalItems: Int
+) {
+    val visibleItems = listState.layoutInfo.visibleItemsInfo
+    val firstVis = visibleItems.firstOrNull()?.index ?: 0
+    val lastVis = visibleItems.lastOrNull()?.index ?: -1
+    val plan = LyricScrollMath.computeSnapPlan(
+        currentIndex = lineIndex,
+        totalItems = totalItems,
+        firstVisibleIndex = firstVis,
+        lastVisibleIndex = lastVis
+    ) ?: return
+
+    val dampedEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val directInfo = visibleItems.firstOrNull { it.index == plan.targetIndex }
+    if (directInfo != null) {
+        if (kotlin.math.abs(directInfo.offset) > 1) {
+            listState.animateScrollBy(
+                directInfo.offset.toFloat(),
+                animationSpec = tween(durationMillis = plan.durationMs, easing = dampedEase)
+            )
+        }
+        return
+    }
+
+    if (plan.preScrollIndex != null) {
+        listState.scrollToItem(plan.preScrollIndex)
+        withFrameNanos { }
+    }
+    val afterVisible = listState.layoutInfo.visibleItemsInfo
+    val targetAfter = afterVisible.firstOrNull { it.index == plan.targetIndex }
+    if (targetAfter != null) {
+        listState.animateScrollBy(
+            targetAfter.offset.toFloat(),
+            animationSpec = tween(durationMillis = plan.durationMs, easing = dampedEase)
+        )
+    } else if (afterVisible.isNotEmpty()) {
+        val avgItemPx = afterVisible.map { it.size }.average().toFloat()
+        val anchor = afterVisible.first()
+        val estDelta = (plan.targetIndex - anchor.index) * avgItemPx + anchor.offset
+        listState.animateScrollBy(
+            estDelta,
+            animationSpec = tween(durationMillis = plan.durationMs, easing = dampedEase)
+        )
+        val settled = listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.index == plan.targetIndex }
+        if (settled != null && kotlin.math.abs(settled.offset) > 2) {
+            listState.animateScrollBy(
+                settled.offset.toFloat(),
+                animationSpec = tween(durationMillis = 180, easing = dampedEase)
+            )
         }
     }
 }

@@ -8,6 +8,7 @@ import com.rcmiku.music.appearance.BackdropMode
 import com.rcmiku.music.appearance.GlassRenderMode
 import com.rcmiku.music.appearance.GlassStyle
 import com.rcmiku.music.appearance.UiStyleMode
+import com.rcmiku.music.appearance.WidgetBgCropsCodec
 import com.rcmiku.music.appearance.WidgetStyle
 import com.rcmiku.music.constants.alwaysSkipPreviousKey
 import com.rcmiku.music.constants.biliAudioFallbackKey
@@ -46,6 +47,7 @@ data class AppearanceBackupDto(
     val widgetStyle: String = WidgetStyle.SYSTEM_GLASS.name,
     val widgetOpacity: Float = AppearanceSettings.DEFAULT_WIDGET_OPACITY,
     val widgetBgBlurDp: Float = AppearanceSettings.DEFAULT_WIDGET_BG_BLUR_DP,
+    val widgetBgCropsJson: String = "",
     val globalIslandEnabled: Boolean = false,
     val islandHideInLandscape: Boolean = true
 )
@@ -142,6 +144,7 @@ object SettingsBackupManager {
                 widgetStyle = appearance.widgetStyle.name,
                 widgetOpacity = appearance.widgetOpacity,
                 widgetBgBlurDp = appearance.widgetBgBlurDp,
+                widgetBgCropsJson = WidgetBgCropsCodec.encode(appearance.widgetBgCrops),
                 globalIslandEnabled = appearance.globalIslandEnabled,
                 islandHideInLandscape = appearance.islandHideInLandscape
             ),
@@ -199,6 +202,7 @@ object SettingsBackupManager {
                     .coerceIn(AppearanceSettings.MIN_WIDGET_OPACITY, AppearanceSettings.MAX_WIDGET_OPACITY),
                 widgetBgBlurDp = dto.widgetBgBlurDp
                     .coerceIn(AppearanceSettings.MIN_WIDGET_BG_BLUR_DP, AppearanceSettings.MAX_WIDGET_BG_BLUR_DP),
+                widgetBgCrops = WidgetBgCropsCodec.decode(dto.widgetBgCropsJson),
                 globalIslandEnabled = dto.globalIslandEnabled,
                 islandHideInLandscape = dto.islandHideInLandscape
             )

@@ -105,7 +105,8 @@ object WidgetBackgroundStore {
                         widgetBgDominantArgb = analysis.dominantArgb,
                         widgetBgScale = 1.0f,
                         widgetBgFocusX = 0.5f,
-                        widgetBgFocusY = 0.5f
+                        widgetBgFocusY = 0.5f,
+                        widgetBgCrops = emptyMap()
                     )
                 }
                 analysis
@@ -127,7 +128,8 @@ object WidgetBackgroundStore {
                 widgetBgVersion = version,
                 widgetBgScale = 1.0f,
                 widgetBgFocusX = 0.5f,
-                widgetBgFocusY = 0.5f
+                widgetBgFocusY = 0.5f,
+                widgetBgCrops = emptyMap()
             )
         }
     }
