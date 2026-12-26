@@ -6,9 +6,11 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -29,7 +32,6 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,6 +60,7 @@ import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.data.BiliSourceOverride
 import com.rcmiku.music.data.CustomAudioSourceStore
 import com.rcmiku.music.playback.BiliAudioFallbackClient
+import com.rcmiku.music.playback.BiliAudioMatcher
 import com.rcmiku.music.playback.BiliCandidate
 import com.rcmiku.ncmapi.model.Song
 import kotlinx.coroutines.launch
@@ -87,37 +90,88 @@ fun AudioSourcePickerBottomSheet(
     val highlightedBvid = activeBiliBvid ?: activeOverride?.bvid
 
     val defaultKeyword = remember(songTitle, artistName) {
-        listOf(songTitle.trim(), artistName.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+        BiliAudioMatcher.buildCleanSearchKeyword(songTitle, artistName)
+    }
+    val quickChips = remember(songTitle, artistName) {
+        BiliAudioMatcher.buildQuickSearchChips(songTitle, artistName)
     }
     var searchKeyword by remember(songId, defaultKeyword) { mutableStateOf(defaultKeyword) }
     var searchTrigger by remember(songId) { mutableIntStateOf(0) }
+    var searchSeq by remember(songId) { mutableIntStateOf(0) }
+    var activeQuery by remember(songId, defaultKeyword) { mutableStateOf(defaultKeyword) }
+    var currentPage by remember(songId) { mutableIntStateOf(1) }
+    var hasMorePages by remember(songId) { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
+    var isLoadingMore by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var candidates by remember { mutableStateOf<List<BiliCandidate>>(emptyList()) }
 
-    LaunchedEffect(openBottomSheet, songId, searchTrigger) {
-        val query = searchKeyword.trim().ifBlank { defaultKeyword }
+    val targetDurationSec = (durationMs / 1000L).toInt().coerceAtLeast(0)
+
+    val runSearch: (String, Int, Boolean) -> Unit = { rawQuery, page, append ->
+        val query = rawQuery.trim().ifBlank { defaultKeyword }
         if (query.isBlank()) {
             candidates = emptyList()
-            errorMsg = "请输入关键词搜索 B 站候选"
+            hasMorePages = false
+            errorMsg = "请输入关键词或粘贴 BV 号搜索"
             isLoading = false
-            return@LaunchedEffect
+            isLoadingMore = false
+        } else {
+            val reqSeq = searchSeq + 1
+            searchSeq = reqSeq
+            val directBvid = BiliAudioMatcher.extractDirectBvid(query)
+            val isCustom = !query.equals(defaultKeyword, ignoreCase = true) && directBvid == null
+            if (append) {
+                isLoadingMore = true
+            } else {
+                isLoading = true
+                isLoadingMore = false
+                errorMsg = null
+                activeQuery = query
+            }
+            scope.launch {
+                BiliAudioFallbackClient.searchCandidates(
+                    songTitle = songTitle.ifBlank { query },
+                    artistName = artistName,
+                    targetDurationSec = targetDurationSec,
+                    maxResults = 25,
+                    keywordOverride = query,
+                    page = page,
+                    pageSize = 30,
+                    strictDurationFilter = false,
+                    isCustomKeyword = isCustom
+                ).onSuccess { list ->
+                    if (reqSeq != searchSeq) return@onSuccess
+                    if (append) {
+                        val existingKeys = candidates.map { it.bvid.lowercase() }.toSet()
+                        val uniqueNew = list.filter { it.bvid.lowercase() !in existingKeys }
+                        candidates = candidates + uniqueNew
+                        currentPage = page
+                        hasMorePages = directBvid == null && page < 5 && uniqueNew.isNotEmpty() && list.size >= 10
+                        isLoadingMore = false
+                    } else {
+                        candidates = list
+                        currentPage = 1
+                        hasMorePages = directBvid == null && list.size >= 10
+                        isLoading = false
+                    }
+                }.onFailure { err ->
+                    if (reqSeq != searchSeq) return@onFailure
+                    if (append) {
+                        isLoadingMore = false
+                        Toast.makeText(context, err.message ?: "加载更多失败", Toast.LENGTH_SHORT).show()
+                    } else {
+                        errorMsg = err.message ?: "搜索 B 站候选失败"
+                        hasMorePages = false
+                        isLoading = false
+                    }
+                }
+            }
         }
-        isLoading = true
-        errorMsg = null
-        BiliAudioFallbackClient.searchCandidates(
-            songTitle = songTitle.ifBlank { query },
-            artistName = artistName,
-            targetDurationSec = (durationMs / 1000L).toInt().coerceAtLeast(0),
-            maxResults = 6,
-            keywordOverride = query
-        ).onSuccess { list ->
-            candidates = list
-            isLoading = false
-        }.onFailure { err ->
-            errorMsg = err.message ?: "搜索 B 站候选失败"
-            isLoading = false
-        }
+    }
+
+    LaunchedEffect(openBottomSheet, songId, searchTrigger) {
+        runSearch(searchKeyword, 1, false)
     }
 
     val applySource: (BiliCandidate?) -> Unit = { candidate ->
@@ -184,10 +238,15 @@ fun AudioSourcePickerBottomSheet(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (activeOverride != null) {
-                        "当前已使用：${activeOverride.title}"
-                    } else {
-                        "当前歌曲：${songTitle.ifBlank { "未知歌曲" }} · 默认网易云源"
+                    text = buildString {
+                        if (activeOverride != null) {
+                            append("当前已使用：${activeOverride.title}")
+                        } else {
+                            append("当前歌曲：${songTitle.ifBlank { "未知歌曲" }} · 默认网易云源")
+                        }
+                        if (!isLoading && candidates.isNotEmpty()) {
+                            append(" · 已匹配 ${candidates.size} 条")
+                        }
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -204,7 +263,7 @@ fun AudioSourcePickerBottomSheet(
                 OutlinedTextField(
                     value = searchKeyword,
                     onValueChange = { searchKeyword = it },
-                    placeholder = { Text("自定义搜索关键词（如歌名/现场版）") },
+                    placeholder = { Text("输入关键词或粘贴 BV 号搜索") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -221,6 +280,35 @@ fun AudioSourcePickerBottomSheet(
                         imageVector = Icons.Outlined.Search,
                         contentDescription = "重新搜索"
                     )
+                }
+            }
+
+            if (quickChips.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    quickChips.forEach { (label, kw) ->
+                        val isActive = searchKeyword.trim().equals(kw, ignoreCase = true)
+                        SnowflakeSecondaryButton(
+                            highlighted = isActive,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            onClick = {
+                                searchKeyword = kw
+                                searchTrigger += 1
+                            }
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
                 }
             }
 
@@ -298,8 +386,16 @@ fun AudioSourcePickerBottomSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 380.dp)
+                            .heightIn(max = 460.dp)
                     ) {
+                        item(key = "result_count_header") {
+                            Text(
+                                text = "共匹配 ${candidates.size} 条结果（原曲与近时长优先）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
                         items(candidates, key = { it.bvid }) { item ->
                             val isSelected = highlightedBvid?.equals(item.bvid, ignoreCase = true) == true
                             Surface(
@@ -354,6 +450,50 @@ fun AudioSourcePickerBottomSheet(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
                                             fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        item(key = "pagination_footer") {
+                            when {
+                                isLoadingMore -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        Text(
+                                            text = "正在加载更多结果...",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                hasMorePages -> {
+                                    SnowflakeSecondaryButton(
+                                        onClick = { runSearch(activeQuery, currentPage + 1, true) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 6.dp)
+                                    ) {
+                                        Text("加载更多结果", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                                else -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "已显示全部结果",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }

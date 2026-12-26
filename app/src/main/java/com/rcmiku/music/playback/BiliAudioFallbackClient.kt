@@ -87,6 +87,33 @@ object BiliAudioFallbackClient {
         root["data"]?.jsonObject?.get("cid")?.jsonPrimitive?.longOrNull
     }.getOrNull()
 
+    fun parseDirectViewCandidate(body: String, fallbackBvid: String): BiliCandidate? = runCatching {
+        val root = jsonParser.parseToJsonElement(body).jsonObject
+        if ((root["code"]?.jsonPrimitive?.intOrNull ?: -1) != 0) return@runCatching null
+        val data = root["data"]?.jsonObject ?: return@runCatching null
+        val bvid = data["bvid"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackBvid
+        val title = BiliAudioMatcher.stripHtmlTags(
+            data["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        )
+        if (title.isEmpty()) return@runCatching null
+        val author = BiliAudioMatcher.stripHtmlTags(
+            data["owner"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+        )
+        val pic = BiliAudioMatcher.normalizeCoverUrl(
+            data["pic"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        )
+        val durationSec = (data["duration"]?.jsonPrimitive?.intOrNull ?: 0).coerceAtLeast(0)
+        BiliCandidate(
+            bvid = bvid,
+            title = title,
+            author = author,
+            coverUrl = pic,
+            durationSec = durationSec,
+            score = 999
+        )
+    }.getOrNull()
+
     /**
      * Ranks Bilibili DASH audio URLs so Android-friendly AAC tracks (`mp4a` / 30280→30232→30216)
      * precede Dolby/FLAC, and official `upos-*` mirrors precede fragile PCDN nodes (`mcdn`/`szbdyd`).
@@ -276,19 +303,40 @@ object BiliAudioFallbackClient {
         artistName: String,
         targetDurationSec: Int,
         maxResults: Int = 5,
-        keywordOverride: String? = null
+        keywordOverride: String? = null,
+        page: Int = 1,
+        pageSize: Int = 30,
+        strictDurationFilter: Boolean = true,
+        isCustomKeyword: Boolean = false
     ): Result<List<BiliCandidate>> = runCatching {
+        val safePage = page.coerceIn(1, 5)
+        val safePageSize = pageSize.coerceIn(10, 50)
+        val cookies = ensureBiliCookies()
+
+        val directBvid = if (safePage == 1) {
+            keywordOverride?.let { BiliAudioMatcher.extractDirectBvid(it) }
+        } else null
+        if (directBvid != null) {
+            val encodedBvid = withContext(Dispatchers.IO) {
+                URLEncoder.encode(directBvid, Charsets.UTF_8.name())
+            }
+            val viewBody = httpGetText(
+                "https://api.bilibili.com/x/web-interface/view?bvid=$encodedBvid",
+                cookies
+            )
+            val directCandidate = parseDirectViewCandidate(viewBody, directBvid)
+                ?: error("未找到该 BV 号对应的视频")
+            return@runCatching listOf(directCandidate)
+        }
+
         val keyword = keywordOverride?.trim()?.takeIf { it.isNotEmpty() }
-            ?: listOf(songTitle.trim(), artistName.trim())
-                .filter { it.isNotEmpty() }
-                .joinToString(" ")
+            ?: BiliAudioMatcher.buildCleanSearchKeyword(songTitle, artistName)
         check(keyword.isNotEmpty()) { "歌曲标题为空" }
         val encoded = withContext(Dispatchers.IO) {
             URLEncoder.encode(keyword, Charsets.UTF_8.name())
         }
-        val cookies = ensureBiliCookies()
         val body = httpGetText(
-            "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=$encoded",
+            "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=$encoded&page=$safePage&page_size=$safePageSize",
             cookies
         )
 
@@ -313,7 +361,10 @@ object BiliAudioFallbackClient {
             artistName = artistName,
             targetDurationSec = targetDurationSec,
             rawItems = rawItems,
-            maxResults = maxResults
+            maxResults = maxResults,
+            strictDurationFilter = strictDurationFilter,
+            isCustomKeyword = isCustomKeyword,
+            customKeyword = if (isCustomKeyword) keyword else ""
         )
     }
 
