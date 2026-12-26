@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -18,12 +19,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,6 +59,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,6 +84,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.navigation.NavHostController
 import coil3.compose.AsyncImage
@@ -101,6 +104,7 @@ import com.rcmiku.music.local.VideoAudioExtractManager
 import com.rcmiku.music.local.VideoExtractPhase
 import com.rcmiku.music.local.VideoExtractSegment
 import com.rcmiku.music.local.VideoMultiSegmentPolicy
+import com.rcmiku.music.local.VideoPreviewAspectMath
 import com.rcmiku.music.ui.designsystem.SnowflakeActionButton
 import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
 import com.rcmiku.music.ui.designsystem.SnowflakeSegmentedRow
@@ -146,6 +150,10 @@ fun VideoAudioExtractorScreen(
     var draftEndUs by remember(state.videoUri, activeProbe?.durationUs) {
         mutableLongStateOf(activeProbe?.durationUs ?: 0L)
     }
+    var previewAspectRatio by remember(state.videoUri) {
+        mutableFloatStateOf(VideoPreviewAspectMath.DEFAULT_ASPECT_RATIO)
+    }
+    var hasPlayerVideoSize by remember(state.videoUri) { mutableStateOf(false) }
 
     LaunchedEffect(state.videoUri) {
         val uri = state.videoUri
@@ -155,12 +163,54 @@ fun VideoAudioExtractorScreen(
             previewPlayer.prepare()
             previewPlayer.playWhenReady = false
             previewPosMs = 0L
+
+            // Pre-probe true display ratio on IO so frame 0 matches before pressing Play
+            val probedRatio = withContext(Dispatchers.IO) {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    val ready = try {
+                        retriever.setDataSource(context, uri)
+                        true
+                    } catch (_: Throwable) {
+                        runCatching {
+                            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                                retriever.setDataSource(pfd.fileDescriptor)
+                                true
+                            } ?: false
+                        }.getOrDefault(false)
+                    }
+                    if (!ready) {
+                        null
+                    } else {
+                        val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                        val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                        val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                        if (w > 0 && h > 0) {
+                            VideoPreviewAspectMath.computeDisplayAspectRatio(
+                                rawWidth = w,
+                                rawHeight = h,
+                                pixelWidthHeightRatio = 1f,
+                                rotationDegrees = rot
+                            )
+                        } else null
+                    }
+                } catch (_: Throwable) {
+                    null
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            }
+            if (probedRatio != null && state.videoUri == uri && !hasPlayerVideoSize) {
+                previewAspectRatio = probedRatio
+            }
         } else {
             previewPlayer.stop()
             previewPlayer.clearMediaItems()
             previewPlaying = false
             previewPosMs = 0L
             previewDurationMs = 0L
+            previewAspectRatio = VideoPreviewAspectMath.DEFAULT_ASPECT_RATIO
+            hasPlayerVideoSize = false
         }
     }
 
@@ -177,6 +227,20 @@ fun VideoAudioExtractorScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY && previewPlayer.duration > 0L) {
                     previewDurationMs = previewPlayer.duration
+                }
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    @Suppress("DEPRECATION")
+                    val rotation = videoSize.unappliedRotationDegrees
+                    hasPlayerVideoSize = true
+                    previewAspectRatio = VideoPreviewAspectMath.computeDisplayAspectRatio(
+                        rawWidth = videoSize.width,
+                        rawHeight = videoSize.height,
+                        pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+                        rotationDegrees = rotation
+                    )
                 }
             }
         }
@@ -354,49 +418,71 @@ fun VideoAudioExtractorScreen(
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color.Black)
-                                    .clickable {
-                                        if (previewPlayer.isPlaying) {
-                                            previewPlayer.pause()
-                                        } else {
-                                            mediaController?.pause()
-                                            previewPlayer.play()
-                                        }
-                                    },
+                            BoxWithConstraints(
+                                modifier = Modifier.fillMaxWidth(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                AndroidView(
-                                    factory = { ctx ->
-                                        TextureView(ctx).also { tv ->
-                                            previewTextureView = tv
-                                            previewPlayer.setVideoTextureView(tv)
-                                        }
-                                    },
-                                    update = { tv ->
-                                        previewTextureView = tv
-                                        previewPlayer.setVideoTextureView(tv)
-                                    },
-                                    modifier = Modifier.fillMaxSize()
+                                val targetSize = VideoPreviewAspectMath.computeAdaptivePreviewSize(
+                                    maxWidthDp = maxWidth.value,
+                                    maxHeightDp = VideoPreviewAspectMath.MAX_PREVIEW_HEIGHT_DP,
+                                    aspectRatio = previewAspectRatio
                                 )
-                                if (!previewPlaying) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(52.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.56f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PlayArrow,
-                                            contentDescription = "播放预览",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(32.dp)
-                                        )
+                                val animatedWidth by animateDpAsState(
+                                    targetValue = targetSize.widthDp.dp,
+                                    animationSpec = tween(durationMillis = 180),
+                                    label = "previewWidthDp"
+                                )
+                                val animatedHeight by animateDpAsState(
+                                    targetValue = targetSize.heightDp.dp,
+                                    animationSpec = tween(durationMillis = 180),
+                                    label = "previewHeightDp"
+                                )
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = animatedWidth, height = animatedHeight)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.Black)
+                                        .clickable {
+                                            if (previewPlayer.isPlaying) {
+                                                previewPlayer.pause()
+                                            } else {
+                                                mediaController?.pause()
+                                                previewPlayer.play()
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            TextureView(ctx).also { tv ->
+                                                previewTextureView = tv
+                                                previewPlayer.setVideoTextureView(tv)
+                                            }
+                                        },
+                                        update = { tv ->
+                                            if (previewTextureView !== tv) {
+                                                previewTextureView = tv
+                                                previewPlayer.setVideoTextureView(tv)
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (!previewPlaying) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(52.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.56f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.PlayArrow,
+                                                contentDescription = "播放预览",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(32.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
