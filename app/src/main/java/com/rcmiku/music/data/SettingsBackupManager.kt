@@ -45,6 +45,7 @@ data class AppearanceBackupDto(
     val listTextReadabilityBackdrop: Boolean = false,
     val widgetStyle: String = WidgetStyle.SYSTEM_GLASS.name,
     val widgetOpacity: Float = AppearanceSettings.DEFAULT_WIDGET_OPACITY,
+    val widgetBgBlurDp: Float = AppearanceSettings.DEFAULT_WIDGET_BG_BLUR_DP,
     val globalIslandEnabled: Boolean = false,
     val islandHideInLandscape: Boolean = true
 )
@@ -140,6 +141,7 @@ object SettingsBackupManager {
                 listTextReadabilityBackdrop = appearance.listTextReadabilityBackdrop,
                 widgetStyle = appearance.widgetStyle.name,
                 widgetOpacity = appearance.widgetOpacity,
+                widgetBgBlurDp = appearance.widgetBgBlurDp,
                 globalIslandEnabled = appearance.globalIslandEnabled,
                 islandHideInLandscape = appearance.islandHideInLandscape
             ),
@@ -195,6 +197,8 @@ object SettingsBackupManager {
                 widgetStyle = WidgetStyle.fromStoredName(dto.widgetStyle),
                 widgetOpacity = dto.widgetOpacity
                     .coerceIn(AppearanceSettings.MIN_WIDGET_OPACITY, AppearanceSettings.MAX_WIDGET_OPACITY),
+                widgetBgBlurDp = dto.widgetBgBlurDp
+                    .coerceIn(AppearanceSettings.MIN_WIDGET_BG_BLUR_DP, AppearanceSettings.MAX_WIDGET_BG_BLUR_DP),
                 globalIslandEnabled = dto.globalIslandEnabled,
                 islandHideInLandscape = dto.islandHideInLandscape
             )

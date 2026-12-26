@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rcmiku.music.data.searchHistoryDataStore
 import com.rcmiku.music.playback.BiliAudioFallbackClient
+import com.rcmiku.music.playback.BiliAudioMatcher
 import com.rcmiku.music.playback.BiliCandidate
 import com.rcmiku.ncmapi.api.search.SearchApi
 import com.rcmiku.ncmapi.api.search.SearchType
@@ -49,6 +50,15 @@ class SearchViewModel @Inject constructor(
     private val _biliLoading = MutableStateFlow(false)
     val biliLoading: StateFlow<Boolean> = _biliLoading.asStateFlow()
 
+    private val _biliLoadingMore = MutableStateFlow(false)
+    val biliLoadingMore: StateFlow<Boolean> = _biliLoadingMore.asStateFlow()
+
+    private val _biliHasMore = MutableStateFlow(false)
+    val biliHasMore: StateFlow<Boolean> = _biliHasMore.asStateFlow()
+
+    private val _biliPage = MutableStateFlow(1)
+    val biliPage: StateFlow<Int> = _biliPage.asStateFlow()
+
     private val _biliError = MutableStateFlow<String?>(null)
     val biliError: StateFlow<String?> = _biliError.asStateFlow()
 
@@ -57,6 +67,7 @@ class SearchViewModel @Inject constructor(
         _suggestKeywordResponse.asStateFlow()
     private var suggestJob: Job? = null
     private var biliSearchJob: Job? = null
+    private var biliActiveKeyword: String = ""
 
     fun updateSearchSource(source: SearchSource) {
         if (_searchSource.value == source) return
@@ -83,6 +94,36 @@ class SearchViewModel @Inject constructor(
         fetchBiliResults()
     }
 
+    fun loadMoreBiliResults() {
+        val keyword = biliActiveKeyword.ifBlank { _searchValue.value.trim() }
+        if (keyword.isEmpty() || _biliLoading.value || _biliLoadingMore.value || !_biliHasMore.value) {
+            return
+        }
+        val nextPage = _biliPage.value + 1
+        if (nextPage > MAX_BILI_PAGES) {
+            _biliHasMore.value = false
+            return
+        }
+        _biliLoadingMore.value = true
+        biliSearchJob?.cancel()
+        biliSearchJob = viewModelScope.launch {
+            BiliAudioFallbackClient.searchVideos(keyword = keyword, limit = BILI_PAGE_LIMIT, page = nextPage)
+                .onSuccess { list ->
+                    val existingKeys = _biliResults.value.map { it.bvid.lowercase() }.toSet()
+                    val uniqueNew = list.filter { it.bvid.lowercase() !in existingKeys }
+                    if (uniqueNew.isNotEmpty()) {
+                        _biliResults.value = _biliResults.value + uniqueNew
+                    }
+                    _biliPage.value = nextPage
+                    _biliHasMore.value = uniqueNew.isNotEmpty() && nextPage < MAX_BILI_PAGES
+                }
+                .onFailure {
+                    // Keep page 1 results visible so user can retry loading the next page
+                }
+            _biliLoadingMore.value = false
+        }
+    }
+
     fun fetchSearchKeyword(searchValue: String) {
         suggestJob?.cancel()
         suggestJob = viewModelScope.launch {
@@ -98,6 +139,10 @@ class SearchViewModel @Inject constructor(
             _biliResults.value = emptyList()
             _biliError.value = null
             _biliLoading.value = false
+            _biliLoadingMore.value = false
+            _biliHasMore.value = false
+            _biliPage.value = 1
+            biliActiveKeyword = ""
             return
         }
 
@@ -122,23 +167,39 @@ class SearchViewModel @Inject constructor(
             _biliResults.value = emptyList()
             _biliError.value = null
             _biliLoading.value = false
+            _biliLoadingMore.value = false
+            _biliHasMore.value = false
+            _biliPage.value = 1
+            biliActiveKeyword = ""
             return
         }
+        val directBvid = BiliAudioMatcher.extractDirectBvid(keyword)
         biliSearchJob?.cancel()
+        biliActiveKeyword = keyword
+        _biliPage.value = 1
+        _biliHasMore.value = false
+        _biliLoadingMore.value = false
         _biliLoading.value = true
         _biliError.value = null
         biliSearchJob = viewModelScope.launch {
-            BiliAudioFallbackClient.searchVideos(keyword = keyword, limit = 20)
+            BiliAudioFallbackClient.searchVideos(keyword = keyword, limit = BILI_PAGE_LIMIT, page = 1)
                 .onSuccess { list ->
-                    _biliResults.value = list
+                    _biliResults.value = list.distinctBy { it.bvid.lowercase() }
                     _biliError.value = null
+                    _biliHasMore.value = directBvid == null && list.isNotEmpty()
                 }
                 .onFailure { err ->
                     _biliResults.value = emptyList()
+                    _biliHasMore.value = false
                     _biliError.value = err.message ?: "B 站搜索失败，请重试"
                 }
             _biliLoading.value = false
         }
+    }
+
+    companion object {
+        private const val BILI_PAGE_LIMIT = 25
+        private const val MAX_BILI_PAGES = 5
     }
 
     val searchHistory: Flow<List<String>> = getSearchHistory(context).stateIn(

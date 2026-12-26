@@ -108,4 +108,56 @@ class WidgetImageCropMathTest {
             assertEquals(255, (full.bgStartArgb ushr 24) and 0xFF)
         }
     }
+
+    @Test
+    fun adaptsLiquidGlassWidgetContrastToLightAndDarkSystemWallpaperColors() {
+        val lightTone = SystemWallpaperTone(supportsDarkText = true, primaryArgb = 0xFFEAF3FF.toInt())
+        val darkTone = SystemWallpaperTone(supportsDarkText = false, primaryArgb = 0xFF152238.toInt())
+
+        val lightPalette = WidgetStyling.resolvePalette(
+            style = WidgetStyle.SYSTEM_GLASS,
+            opacity = 0.55f,
+            isDarkTheme = true, // Even if app is dark, light phone wallpaper picks dark ink
+            artworkDominantArgb = 0xFF3366AA.toInt(),
+            uiStyleMode = UiStyleMode.LIQUID_GLASS,
+            wallpaperTone = lightTone
+        )
+        val darkPalette = WidgetStyling.resolvePalette(
+            style = WidgetStyle.SYSTEM_GLASS,
+            opacity = 0.55f,
+            isDarkTheme = false, // Even if app is light, dark phone wallpaper picks white ink
+            artworkDominantArgb = 0xFF3366AA.toInt(),
+            uiStyleMode = UiStyleMode.LIQUID_GLASS,
+            wallpaperTone = darkTone
+        )
+
+        assertTrue(WidgetStyling.wcagContrastRatio(lightPalette.titleArgb, 0xFFF2F7FF.toInt()) >= 4.5)
+        assertTrue(WidgetStyling.wcagContrastRatio(darkPalette.titleArgb, 0xFF162030.toInt()) >= 4.5)
+        assertTrue(WidgetStyling.wcagContrastRatio(lightPalette.playIconArgb, lightPalette.playCircleArgb) >= 4.5)
+        assertTrue(WidgetStyling.wcagContrastRatio(darkPalette.playIconArgb, darkPalette.playCircleArgb) >= 4.5)
+
+        assertTrue(WidgetImageCropMath.resolveWallpaperSupportsDarkText(colorHints = 0x1, primaryArgb = 0xFF111111.toInt(), isDarkThemeFallback = true))
+        assertEquals(false, WidgetImageCropMath.resolveWallpaperSupportsDarkText(colorHints = 0x0, primaryArgb = 0xFFFFFFFF.toInt(), isDarkThemeFallback = false))
+        assertTrue(WidgetImageCropMath.resolveWallpaperSupportsDarkText(colorHints = null, primaryArgb = 0xFFEFF4FA.toInt(), isDarkThemeFallback = true))
+        assertEquals(false, WidgetImageCropMath.resolveWallpaperSupportsDarkText(colorHints = null, primaryArgb = 0xFF182230.toInt(), isDarkThemeFallback = false))
+        assertTrue(WidgetImageCropMath.resolveWallpaperSupportsDarkText(colorHints = null, primaryArgb = null, isDarkThemeFallback = false))
+    }
+
+    @Test
+    fun clampsWidgetBgBlurDpAndMapsRadiusAndSaturationBoost() {
+        assertEquals(0f, WidgetImageCropMath.clampBlurDp(-5f), 0.001f)
+        assertEquals(24f, WidgetImageCropMath.clampBlurDp(50f), 0.001f)
+        assertEquals(0, WidgetImageCropMath.computeBlurPercent(0f))
+        assertEquals(50, WidgetImageCropMath.computeBlurPercent(12f))
+        assertEquals(100, WidgetImageCropMath.computeBlurPercent(24f))
+        assertEquals(0, WidgetImageCropMath.blurRadiusForDownsampled(0f))
+        assertEquals(0, WidgetImageCropMath.blurRadiusForDownsampled(0.4f))
+        assertTrue(WidgetImageCropMath.blurRadiusForDownsampled(12f) in 4..10)
+        assertTrue(WidgetImageCropMath.blurRadiusForDownsampled(24f) in 10..14)
+
+        val boosted = WidgetImageCropMath.boostSaturationArgb(intArrayOf(0xFF80A0C0.toInt()), 1.3f)
+        val r = (boosted[0] ushr 16) and 0xFF
+        val b = boosted[0] and 0xFF
+        assertTrue("Expected chroma spread to increase", (b - r) > (0xC0 - 0x80))
+    }
 }

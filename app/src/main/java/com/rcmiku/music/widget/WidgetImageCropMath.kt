@@ -29,6 +29,70 @@ object WidgetImageCropMath {
 
     fun clampFocus(value: Float): Float = value.coerceIn(0f, 1f)
 
+    fun clampBlurDp(value: Float): Float =
+        value.coerceIn(
+            AppearanceSettings.MIN_WIDGET_BG_BLUR_DP,
+            AppearanceSettings.MAX_WIDGET_BG_BLUR_DP
+        )
+
+    fun computeBlurPercent(blurDp: Float): Int =
+        ((clampBlurDp(blurDp) / AppearanceSettings.MAX_WIDGET_BG_BLUR_DP) * 100f)
+            .roundToInt()
+            .coerceIn(0, 100)
+
+    /**
+     * Converts widget custom-image blur dp (0..24) into a visually balanced box-blur radius
+     * on the lightweight downsampled working canvas (long edge ~160px).
+     */
+    fun blurRadiusForDownsampled(blurDp: Float): Int {
+        val clamped = clampBlurDp(blurDp)
+        if (clamped <= 0.5f) return 0
+        return (clamped * 0.58f).roundToInt().coerceIn(1, 14)
+    }
+
+    /**
+     * Resolves whether a home-screen wallpaper is light enough to warrant dark ink text.
+     * - API 31+ provides colorHints containing HINT_SUPPORTS_DARK_TEXT (bit 1).
+     * - Older APIs estimate from primaryColor Rec.709 relative luminance (> 0.56f).
+     * - Falls back cleanly to !isDarkThemeFallback when wallpaper colors are unavailable.
+     */
+    fun resolveWallpaperSupportsDarkText(
+        colorHints: Int?,
+        primaryArgb: Int?,
+        isDarkThemeFallback: Boolean
+    ): Boolean = when {
+        colorHints != null -> (colorHints and 0x1) != 0
+        primaryArgb != null -> {
+            val r = ((primaryArgb ushr 16) and 0xFF) / 255f
+            val g = ((primaryArgb ushr 8) and 0xFF) / 255f
+            val b = (primaryArgb and 0xFF) / 255f
+            (0.2126f * r + 0.7152f * g + 0.0722f * b) > 0.56f
+        }
+        else -> !isDarkThemeFallback
+    }
+
+    /**
+     * Mildly boosts chroma around Rec.709 luminance so strongly blurred album-cover
+     * mist remains vibrant instead of turning muddy gray.
+     */
+    fun boostSaturationArgb(pixels: IntArray, saturationBoost: Float = 1.28f): IntArray {
+        if (pixels.isEmpty() || saturationBoost == 1.0f) return pixels.copyOf()
+        val out = IntArray(pixels.size)
+        for (i in pixels.indices) {
+            val p = pixels[i]
+            val a = (p ushr 24) and 0xFF
+            val r = (p ushr 16) and 0xFF
+            val g = (p ushr 8) and 0xFF
+            val b = p and 0xFF
+            val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
+            val nr = (lum + (r - lum) * saturationBoost).roundToInt().coerceIn(0, 255)
+            val ng = (lum + (g - lum) * saturationBoost).roundToInt().coerceIn(0, 255)
+            val nb = (lum + (b - lum) * saturationBoost).roundToInt().coerceIn(0, 255)
+            out[i] = (a shl 24) or (nr shl 16) or (ng shl 8) or nb
+        }
+        return out
+    }
+
     /**
      * Computes an integer pixel source crop rect inside [0..srcW] x [0..srcH]
      * matching targetW / targetH aspect ratio, centered as closely as possible on

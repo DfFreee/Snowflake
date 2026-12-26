@@ -370,17 +370,36 @@ object BiliAudioFallbackClient {
 
     suspend fun searchVideos(
         keyword: String,
-        limit: Int = 20
+        limit: Int = 25,
+        page: Int = 1
     ): Result<List<BiliCandidate>> = runCatching {
         val cleanKeyword = keyword.trim()
         check(cleanKeyword.isNotEmpty()) { "请输入搜索关键词" }
+        val safePage = page.coerceIn(1, 5)
+        val cookies = ensureBiliCookies()
+
+        val directBvid = if (safePage == 1) {
+            BiliAudioMatcher.extractDirectBvid(cleanKeyword)
+        } else null
+        if (directBvid != null) {
+            val encodedBvid = withContext(Dispatchers.IO) {
+                URLEncoder.encode(directBvid, Charsets.UTF_8.name())
+            }
+            val viewBody = httpGetText(
+                "https://api.bilibili.com/x/web-interface/view?bvid=$encodedBvid",
+                cookies
+            )
+            val directCandidate = parseDirectViewCandidate(viewBody, directBvid)
+                ?: error("未找到该 BV 号对应的视频")
+            return@runCatching listOf(directCandidate)
+        }
+
         val encoded = withContext(Dispatchers.IO) {
             URLEncoder.encode(cleanKeyword, Charsets.UTF_8.name())
         }
-        val cookies = ensureBiliCookies()
         val pageSize = limit.coerceIn(1, 50)
         val body = httpGetText(
-            "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=$encoded&page_size=$pageSize",
+            "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=$encoded&page=$safePage&page_size=$pageSize",
             cookies
         )
         val root = jsonParser.parseToJsonElement(body).jsonObject

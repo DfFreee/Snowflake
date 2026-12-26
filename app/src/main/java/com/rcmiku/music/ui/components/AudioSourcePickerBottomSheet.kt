@@ -147,12 +147,12 @@ fun AudioSourcePickerBottomSheet(
                         val uniqueNew = list.filter { it.bvid.lowercase() !in existingKeys }
                         candidates = candidates + uniqueNew
                         currentPage = page
-                        hasMorePages = directBvid == null && page < 5 && uniqueNew.isNotEmpty() && list.size >= 10
+                        hasMorePages = directBvid == null && page < 5 && uniqueNew.isNotEmpty()
                         isLoadingMore = false
                     } else {
                         candidates = list
                         currentPage = 1
-                        hasMorePages = directBvid == null && list.size >= 10
+                        hasMorePages = directBvid == null && list.isNotEmpty()
                         isLoading = false
                     }
                 }.onFailure { err ->

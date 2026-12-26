@@ -131,6 +131,8 @@ fun SearchScreen(
     val searchResults by searchViewModel.searchResults.collectAsState()
     val biliResults by searchViewModel.biliResults.collectAsState()
     val biliLoading by searchViewModel.biliLoading.collectAsState()
+    val biliLoadingMore by searchViewModel.biliLoadingMore.collectAsState()
+    val biliHasMore by searchViewModel.biliHasMore.collectAsState()
     val biliError by searchViewModel.biliError.collectAsState()
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
@@ -394,6 +396,50 @@ fun SearchScreen(
                                             }
                                         }
                                     )
+                                }
+                                item(key = "pagination_footer") {
+                                    when {
+                                        biliLoadingMore -> {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 14.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                                Text(
+                                                    text = "正在加载更多结果...",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        biliHasMore -> {
+                                            SnowflakeSecondaryButton(
+                                                onClick = { searchViewModel.loadMoreBiliResults() },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 8.dp)
+                                            ) {
+                                                Text("加载更多结果", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+                                        else -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 10.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "已显示全部结果",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

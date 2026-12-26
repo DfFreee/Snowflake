@@ -28,7 +28,7 @@ class WidgetSizingAndStyleTest {
     fun generatesHighContrastDistinctPalettesAcrossThreeStyles() {
         assertEquals(3, WidgetStyle.entries.size)
         assertEquals("跟随应用主题", WidgetStyle.SYSTEM_GLASS.label)
-        assertEquals("封面渐变", WidgetStyle.ARTWORK_GRADIENT.label)
+        assertEquals("封面柔雾", WidgetStyle.ARTWORK_GRADIENT.label)
         assertEquals("自定义图片", WidgetStyle.CUSTOM_IMAGE.label)
 
         val sysLight = WidgetStyling.resolvePalette(WidgetStyle.SYSTEM_GLASS, 0.86f, isDarkTheme = false, artworkDominantArgb = 0xFF2D6CA2.toInt(), appAccentArgb = 0xFFD75A8A.toInt())

@@ -404,7 +404,8 @@ fun MainScreen() {
         appearance.widgetBgVersion,
         appearance.widgetBgScale,
         appearance.widgetBgFocusX,
-        appearance.widgetBgFocusY
+        appearance.widgetBgFocusY,
+        appearance.widgetBgBlurDp
     ) {
         com.rcmiku.music.widget.SnowflakeWidgetUpdater.pushLastSnapshot(context)
     }

@@ -1,6 +1,8 @@
 package com.rcmiku.music.widget
 
 import android.app.PendingIntent
+import android.app.WallpaperColors
+import android.app.WallpaperManager
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
@@ -32,6 +34,7 @@ import com.rcmiku.music.R
 import com.rcmiku.music.appearance.AppearanceRepository
 import com.rcmiku.music.appearance.AppearanceSettings
 import com.rcmiku.music.appearance.BackdropMode
+import com.rcmiku.music.appearance.PreblurredWallpaper
 import com.rcmiku.music.appearance.UiStyleMode
 import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.appearance.WidgetStyle
@@ -61,6 +64,12 @@ enum class WidgetLayoutTier {
     CARD_4X2,
     LARGE_4X3
 }
+
+data class SystemWallpaperTone(
+    val supportsDarkText: Boolean,
+    val primaryArgb: Int? = null,
+    val secondaryArgb: Int? = null
+)
 
 data class WidgetPalette(
     val bgStartArgb: Int,
@@ -131,7 +140,9 @@ object WidgetStyling {
         appAccentArgb: Int = artworkDominantArgb,
         uiStyleMode: UiStyleMode = UiStyleMode.LIQUID_GLASS,
         hasCustomWidgetBg: Boolean = false,
-        widgetBgLuminance: Float = 0.25f
+        widgetBgLuminance: Float = 0.25f,
+        wallpaperTone: SystemWallpaperTone? = null,
+        mistLuminanceOverride: Float? = null
     ): WidgetPalette {
         val clampedOpacity = opacity.coerceIn(
             AppearanceSettings.MIN_WIDGET_OPACITY,
@@ -186,23 +197,26 @@ object WidgetStyling {
             }
 
             WidgetStyle.ARTWORK_GRADIENT -> {
+                // Blurred album-cover mist ("封面柔雾")
                 val baseRgb = artworkDominantArgb and 0x00FFFFFF
-                val lum = WallpaperReadability.relativeLuminance(artworkDominantArgb)
-                val darkEnd = blendRgb(baseRgb, 0x101A28, 0.38f)
-                val lightEnd = blendRgb(baseRgb, 0xF2F7FD, 0.42f)
+                val lum = mistLuminanceOverride ?: WallpaperReadability.relativeLuminance(artworkDominantArgb)
                 val useLightText = lum < 0.56f
                 val playFill = if (useLightText) 0xF2FFFFFF.toInt() else lightButtonFill
                 val playIcon = if (useLightText) {
-                    pickHighContrastIcon(0xFFFFFFFF.toInt(), preferredDark = blendRgb(baseRgb, 0x0F2034, 0.58f) or (0xFF shl 24))
+                    pickHighContrastIcon(
+                        0xFFFFFFFF.toInt(),
+                        preferredDark = blendRgb(baseRgb, 0x0F2034, 0.58f) or (0xFF shl 24)
+                    )
                 } else {
                     lightButtonIcon
                 }
+                val veilRgb = if (useLightText) blendRgb(baseRgb, 0x0C1524, 0.58f) else blendRgb(baseRgb, 0xF6F9FD, 0.62f)
                 WidgetPalette(
-                    bgStartArgb = argbWithAlpha(baseRgb, alphaByte),
-                    bgEndArgb = argbWithAlpha(if (useLightText) darkEnd else lightEnd, alphaByte),
+                    bgStartArgb = argbWithAlpha(veilRgb, (clampedOpacity * 0.36f * 255f).toInt()),
+                    bgEndArgb = argbWithAlpha(veilRgb, (clampedOpacity * 0.52f * 255f).toInt()),
                     borderArgb = argbWithAlpha(if (useLightText) 0xFFFFFF else 0x162436, borderAlpha),
-                    titleArgb = if (useLightText) 0xFFF8FBFF.toInt() else 0xFF0E1622.toInt(),
-                    subtitleArgb = if (useLightText) 0xFFE1ECF8.toInt() else 0xFF29384A.toInt(),
+                    titleArgb = if (useLightText) 0xFFF9FCFF.toInt() else 0xFF0E1622.toInt(),
+                    subtitleArgb = if (useLightText) 0xFFE4EEF8.toInt() else 0xFF283749.toInt(),
                     iconArgb = if (useLightText) 0xFFF4F8FF.toInt() else 0xFF152233.toInt(),
                     playCircleArgb = playFill,
                     playIconArgb = playIcon,
@@ -212,36 +226,78 @@ object WidgetStyling {
             }
 
             WidgetStyle.SYSTEM_GLASS -> {
-                if (isDarkTheme) {
-                    val startRgb = blendRgb(0x131B29, accentRgb, 0.14f)
-                    val endRgb = blendRgb(0x1D283A, accentRgb, 0.24f)
-                    WidgetPalette(
-                        bgStartArgb = argbWithAlpha(startRgb, alphaByte),
-                        bgEndArgb = argbWithAlpha(endRgb, (alphaByte * 0.96f).toInt()),
-                        borderArgb = argbWithAlpha(blendRgb(accentRgb, 0xFFFFFF, 0.55f), (borderAlpha * 0.72f).toInt()),
-                        titleArgb = 0xFFF7FAFF.toInt(),
-                        subtitleArgb = 0xFFD8E3F2.toInt(),
-                        iconArgb = 0xFFEEF4FC.toInt(),
-                        playCircleArgb = darkButtonFill,
-                        playIconArgb = darkButtonIcon,
-                        likedHeartArgb = 0xFFFF6E8E.toInt(),
-                        progressTintArgb = darkButtonFill
+                if (uiStyleMode == UiStyleMode.LIQUID_GLASS) {
+                    // Zero-permission adaptive wallpaper-aware liquid glass
+                    val useLightSurface = wallpaperTone?.supportsDarkText ?: !isDarkTheme
+                    val wallRgb = (wallpaperTone?.primaryArgb ?: appAccentArgb) and 0x00FFFFFF
+                    val wallBtnRgb = ensureButtonVisibility(
+                        (0xFF shl 24) or (wallpaperTone?.primaryArgb?.and(0x00FFFFFF) ?: accentRgb),
+                        onLightSurface = useLightSurface
                     )
+                    if (!useLightSurface) {
+                        val startRgb = blendRgb(0x111926, wallRgb, 0.16f)
+                        val endRgb = blendRgb(0x1A2536, wallRgb, 0.22f)
+                        WidgetPalette(
+                            bgStartArgb = argbWithAlpha(startRgb, alphaByte),
+                            bgEndArgb = argbWithAlpha(endRgb, alphaByte),
+                            borderArgb = argbWithAlpha(blendRgb(wallRgb, 0xFFFFFF, 0.62f), (borderAlpha * 0.90f).toInt().coerceAtMost(215)),
+                            titleArgb = 0xFFF8FBFF.toInt(),
+                            subtitleArgb = 0xFFDCE7F5.toInt(),
+                            iconArgb = 0xFFF1F6FD.toInt(),
+                            playCircleArgb = wallBtnRgb,
+                            playIconArgb = pickHighContrastIcon(wallBtnRgb),
+                            likedHeartArgb = 0xFFFF6E8E.toInt(),
+                            progressTintArgb = wallBtnRgb
+                        )
+                    } else {
+                        val startRgb = blendRgb(0xF6FAFF, wallRgb, 0.14f)
+                        val endRgb = blendRgb(0xE8F1FC, wallRgb, 0.20f)
+                        WidgetPalette(
+                            bgStartArgb = argbWithAlpha(startRgb, alphaByte),
+                            bgEndArgb = argbWithAlpha(endRgb, alphaByte),
+                            borderArgb = argbWithAlpha(blendRgb(0xFFFFFF, wallRgb, 0.24f), (borderAlpha * 1.25f).toInt().coerceAtMost(220)),
+                            titleArgb = 0xFF0E1622.toInt(),
+                            subtitleArgb = 0xFF283749.toInt(),
+                            iconArgb = 0xFF152334.toInt(),
+                            playCircleArgb = wallBtnRgb,
+                            playIconArgb = pickHighContrastIcon(wallBtnRgb),
+                            likedHeartArgb = 0xFFE5395B.toInt(),
+                            progressTintArgb = wallBtnRgb
+                        )
+                    }
                 } else {
-                    val startRgb = blendRgb(0xF8FBFF, accentRgb, 0.07f)
-                    val endRgb = blendRgb(0xEDF3FA, accentRgb, 0.15f)
-                    WidgetPalette(
-                        bgStartArgb = argbWithAlpha(startRgb, alphaByte),
-                        bgEndArgb = argbWithAlpha(endRgb, alphaByte),
-                        borderArgb = argbWithAlpha(blendRgb(0xFFFFFF, accentRgb, 0.28f), (borderAlpha * 1.25f).toInt().coerceAtMost(220)),
-                        titleArgb = 0xFF101925.toInt(),
-                        subtitleArgb = 0xFF2E3F54.toInt(),
-                        iconArgb = 0xFF1B2B3F.toInt(),
-                        playCircleArgb = lightButtonFill,
-                        playIconArgb = lightButtonIcon,
-                        likedHeartArgb = 0xFFE5395B.toInt(),
-                        progressTintArgb = lightButtonFill
-                    )
+                    // Clean Material 3 surface following app theme & full 0%-100% opacity
+                    if (isDarkTheme) {
+                        val startRgb = blendRgb(0x131B29, accentRgb, 0.14f)
+                        val endRgb = blendRgb(0x1D283A, accentRgb, 0.24f)
+                        WidgetPalette(
+                            bgStartArgb = argbWithAlpha(startRgb, alphaByte),
+                            bgEndArgb = argbWithAlpha(endRgb, alphaByte),
+                            borderArgb = argbWithAlpha(blendRgb(accentRgb, 0xFFFFFF, 0.55f), (borderAlpha * 0.72f).toInt()),
+                            titleArgb = 0xFFF7FAFF.toInt(),
+                            subtitleArgb = 0xFFD8E3F2.toInt(),
+                            iconArgb = 0xFFEEF4FC.toInt(),
+                            playCircleArgb = darkButtonFill,
+                            playIconArgb = darkButtonIcon,
+                            likedHeartArgb = 0xFFFF6E8E.toInt(),
+                            progressTintArgb = darkButtonFill
+                        )
+                    } else {
+                        val startRgb = blendRgb(0xF8FBFF, accentRgb, 0.07f)
+                        val endRgb = blendRgb(0xEDF3FA, accentRgb, 0.15f)
+                        WidgetPalette(
+                            bgStartArgb = argbWithAlpha(startRgb, alphaByte),
+                            bgEndArgb = argbWithAlpha(endRgb, alphaByte),
+                            borderArgb = argbWithAlpha(blendRgb(0xFFFFFF, accentRgb, 0.28f), (borderAlpha * 1.25f).toInt().coerceAtMost(220)),
+                            titleArgb = 0xFF101925.toInt(),
+                            subtitleArgb = 0xFF2E3F54.toInt(),
+                            iconArgb = 0xFF1B2B3F.toInt(),
+                            playCircleArgb = lightButtonFill,
+                            playIconArgb = lightButtonIcon,
+                            likedHeartArgb = 0xFFE5395B.toInt(),
+                            progressTintArgb = lightButtonFill
+                        )
+                    }
                 }
             }
         }
@@ -378,6 +434,9 @@ object SnowflakeWidgetUpdater {
     @Volatile
     private var cachedDominantArgb: Int? = null
     @Volatile
+    private var cachedMistArtworkUri: String? = null
+    private val cachedMistByKey = HashMap<String, Pair<Bitmap, Float>>()
+    @Volatile
     private var cachedWidgetBgVersion: Long = -1L
     @Volatile
     private var cachedWidgetBgBitmap: Bitmap? = null
@@ -392,6 +451,41 @@ object SnowflakeWidgetUpdater {
         cachedWidgetBgVersion = -1L
         cachedWidgetBgBitmap = null
     }
+
+    fun refreshCustomBgBlur(context: Context, blurDp: Float) {
+        val ctx = context.applicationContext
+        lastAppearance = lastAppearance.copy(
+            widgetBgBlurDp = WidgetImageCropMath.clampBlurDp(blurDp)
+        )
+        renderAll(ctx, lastSnapshot, cachedArtworkBitmap, cachedDominantArgb)
+        pushLastSnapshot(ctx)
+    }
+
+    private fun readSystemWallpaperTone(context: Context, isDarkTheme: Boolean): SystemWallpaperTone =
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                val colors = WallpaperManager.getInstance(context)
+                    .getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+                if (colors != null) {
+                    val primary = colors.primaryColor.toArgb()
+                    val secondary = colors.secondaryColor?.toArgb()
+                    val hints = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        colors.colorHints
+                    } else null
+                    val supportsDarkText = WidgetImageCropMath.resolveWallpaperSupportsDarkText(
+                        colorHints = hints,
+                        primaryArgb = primary,
+                        isDarkThemeFallback = isDarkTheme
+                    )
+                    return@runCatching SystemWallpaperTone(
+                        supportsDarkText = supportsDarkText,
+                        primaryArgb = primary,
+                        secondaryArgb = secondary
+                    )
+                }
+            }
+            SystemWallpaperTone(supportsDarkText = !isDarkTheme)
+        }.getOrDefault(SystemWallpaperTone(supportsDarkText = !isDarkTheme))
 
     fun pushLastSnapshot(context: Context) {
         val ctx = context.applicationContext
@@ -552,6 +646,36 @@ object SnowflakeWidgetUpdater {
             null
         }
         val usableCustomBg = customBgBmp?.takeIf { !it.isRecycled }
+        val wallpaperTone = if (lastAppearance.widgetStyle == WidgetStyle.SYSTEM_GLASS &&
+            lastAppearance.uiStyleMode == UiStyleMode.LIQUID_GLASS
+        ) {
+            readSystemWallpaperTone(context, isDark)
+        } else null
+
+        // Pre-resolve cached blurred artwork mist so palette luminance adapts accurately
+        val useArtworkMist = lastAppearance.widgetStyle == WidgetStyle.ARTWORK_GRADIENT &&
+            artwork != null && !artwork.isRecycled
+        val mistKey = snap.artworkUri ?: cachedArtworkUri
+        if (mistKey != cachedMistArtworkUri) {
+            synchronized(cachedMistByKey) {
+                cachedMistByKey.clear()
+                cachedMistArtworkUri = mistKey
+            }
+        }
+        fun getOrBuildArtworkMist(key: String, w: Int, h: Int): Pair<Bitmap, Float>? {
+            if (!useArtworkMist || artwork == null) return null
+            synchronized(cachedMistByKey) {
+                cachedMistByKey[key]?.let { return it }
+            }
+            val built = buildArtworkMistSourceAndLuminance(artwork, w, h) ?: return null
+            synchronized(cachedMistByKey) {
+                cachedMistByKey[key] = built
+            }
+            return built
+        }
+        val referenceMistLum = if (useArtworkMist) {
+            getOrBuildArtworkMist("CARD_4X2_480x240", 480, 240)?.second
+        } else null
 
         val palette = WidgetStyling.resolvePalette(
             style = lastAppearance.widgetStyle,
@@ -561,7 +685,9 @@ object SnowflakeWidgetUpdater {
             appAccentArgb = appAccentArgb,
             uiStyleMode = lastAppearance.uiStyleMode,
             hasCustomWidgetBg = usableCustomBg != null,
-            widgetBgLuminance = lastAppearance.widgetBgLuminance
+            widgetBgLuminance = lastAppearance.widgetBgLuminance,
+            wallpaperTone = wallpaperTone,
+            mistLuminanceOverride = referenceMistLum
         )
 
         val openAppPi = PendingIntent.getActivity(
@@ -587,19 +713,37 @@ object SnowflakeWidgetUpdater {
 
         val bgCache = mutableMapOf<String, Bitmap>()
         fun bgForDimensions(key: String, w: Int, h: Int): Bitmap = bgCache.getOrPut(key) {
-            if (usableCustomBg != null) {
-                createCroppedCustomBg(
+            when {
+                usableCustomBg != null -> createCroppedCustomBg(
                     source = usableCustomBg,
                     width = w,
                     height = h,
                     zoom = lastAppearance.widgetBgScale,
                     focusX = lastAppearance.widgetBgFocusX,
                     focusY = lastAppearance.widgetBgFocusY,
+                    blurDp = lastAppearance.widgetBgBlurDp,
                     opacity = lastAppearance.widgetOpacity,
                     palette = palette
                 )
-            } else {
-                createFullBleedGradientBg(w, h, palette)
+                useArtworkMist -> {
+                    val mist = getOrBuildArtworkMist(key, w, h)
+                    if (mist != null) {
+                        composeBlurredMistBg(
+                            mistSource = mist.first,
+                            width = w,
+                            height = h,
+                            opacity = lastAppearance.widgetOpacity,
+                            palette = palette
+                        )
+                    } else {
+                        createLiquidGlassBg(w, h, palette, lastAppearance.widgetOpacity)
+                    }
+                }
+                lastAppearance.widgetStyle == WidgetStyle.ARTWORK_GRADIENT ||
+                    lastAppearance.uiStyleMode == UiStyleMode.LIQUID_GLASS -> {
+                    createLiquidGlassBg(w, h, palette, lastAppearance.widgetOpacity)
+                }
+                else -> createFullBleedGradientBg(w, h, palette)
             }
         }
 
@@ -700,6 +844,70 @@ object SnowflakeWidgetUpdater {
         updateProvider(SnowflakeCardWidgetProvider::class.java, WidgetLayoutTier.CARD_4X2, reqBase = 300)
     }
 
+    private fun buildArtworkMistSourceAndLuminance(
+        artwork: Bitmap,
+        targetW: Int,
+        targetH: Int
+    ): Pair<Bitmap, Float>? = runCatching {
+        val dims = PreblurredWallpaper.computeDownsampledSize(targetW, targetH, maxEdge = 96)
+        val workW = dims.width.coerceAtLeast(16)
+        val workH = dims.height.coerceAtLeast(12)
+        val crop = WidgetImageCropMath.computeCropRect(
+            srcW = artwork.width,
+            srcH = artwork.height,
+            targetW = workW,
+            targetH = workH
+        )
+        val small = Bitmap.createBitmap(workW, workH, Bitmap.Config.ARGB_8888)
+        Canvas(small).drawBitmap(
+            artwork,
+            Rect(crop.left, crop.top, crop.right, crop.bottom),
+            Rect(0, 0, workW, workH),
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        )
+        val rawPixels = IntArray(workW * workH)
+        small.getPixels(rawPixels, 0, workW, 0, 0, workW, workH)
+        val blurred = PreblurredWallpaper.boxBlurArgb(rawPixels, workW, workH, radius = 10, passes = 3)
+        val vibrant = WidgetImageCropMath.boostSaturationArgb(blurred, saturationBoost = 1.30f)
+        small.setPixels(vibrant, 0, workW, 0, 0, workW, workH)
+        val lum = WallpaperReadability.analyzePixels(vibrant).luminance
+        small to lum
+    }.getOrNull()
+
+    private fun composeBlurredMistBg(
+        mistSource: Bitmap,
+        width: Int,
+        height: Int,
+        opacity: Float,
+        palette: WidgetPalette
+    ): Bitmap {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val alphaByte = (opacity.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
+        if (alphaByte > 0) {
+            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                alpha = alphaByte
+            }
+            canvas.drawBitmap(
+                mistSource,
+                Rect(0, 0, mistSource.width, mistSource.height),
+                Rect(0, 0, width, height),
+                imgPaint
+            )
+            val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, 0f, height.toFloat(),
+                    palette.bgStartArgb,
+                    palette.bgEndArgb,
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrimPaint)
+            drawGlassSheenAndRim(canvas, width, height, opacity)
+        }
+        return bmp
+    }
+
     private fun createCroppedCustomBg(
         source: Bitmap,
         width: Int,
@@ -707,6 +915,7 @@ object SnowflakeWidgetUpdater {
         zoom: Float,
         focusX: Float,
         focusY: Float,
+        blurDp: Float,
         opacity: Float,
         palette: WidgetPalette
     ): Bitmap {
@@ -728,7 +937,27 @@ object SnowflakeWidgetUpdater {
             val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 alpha = alphaByte
             }
-            canvas.drawBitmap(source, srcRect, dstRect, imgPaint)
+            val blurRadius = WidgetImageCropMath.blurRadiusForDownsampled(blurDp)
+            if (blurRadius > 0) {
+                val workDims = PreblurredWallpaper.computeDownsampledSize(width, height, maxEdge = 160)
+                val workW = workDims.width.coerceAtLeast(16)
+                val workH = workDims.height.coerceAtLeast(12)
+                val workBmp = Bitmap.createBitmap(workW, workH, Bitmap.Config.ARGB_8888)
+                Canvas(workBmp).drawBitmap(
+                    source,
+                    srcRect,
+                    Rect(0, 0, workW, workH),
+                    Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                )
+                val px = IntArray(workW * workH)
+                workBmp.getPixels(px, 0, workW, 0, 0, workW, workH)
+                val blurredPx = PreblurredWallpaper.boxBlurArgb(px, workW, workH, radius = blurRadius, passes = 3)
+                workBmp.setPixels(blurredPx, 0, workW, 0, 0, workW, workH)
+                canvas.drawBitmap(workBmp, Rect(0, 0, workW, workH), dstRect, imgPaint)
+                workBmp.recycle()
+            } else {
+                canvas.drawBitmap(source, srcRect, dstRect, imgPaint)
+            }
             val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(
                     0f, 0f, 0f, height.toFloat(),
@@ -738,8 +967,68 @@ object SnowflakeWidgetUpdater {
                 )
             }
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrimPaint)
+            drawGlassSheenAndRim(canvas, width, height, opacity)
         }
         return bmp
+    }
+
+    /**
+     * Liquid glass surface renderer: soft diagonal frosted tint + specular top reflection
+     * band + subtle diagonal refraction highlight edge (linearly scaled by opacity).
+     */
+    private fun createLiquidGlassBg(
+        width: Int,
+        height: Int,
+        palette: WidgetPalette,
+        opacity: Float
+    ): Bitmap {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, width.toFloat(), height.toFloat(),
+                palette.bgStartArgb,
+                palette.bgEndArgb,
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fillPaint)
+        drawGlassSheenAndRim(canvas, width, height, opacity)
+        return bmp
+    }
+
+    private fun drawGlassSheenAndRim(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        opacity: Float
+    ) {
+        val clamped = opacity.coerceIn(0f, 1f)
+        if (clamped <= 0.01f) return
+        val topHighlightAlpha = (clamped * 0.20f * 255f).toInt().coerceIn(0, 64)
+        val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, 0f, height * 0.45f,
+                (topHighlightAlpha shl 24) or 0xFFFFFF,
+                0x00FFFFFF,
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, width.toFloat(), height * 0.45f, sheenPaint)
+
+        val rimStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+            val tlAlpha = (clamped * 0.48f * 255f).toInt().coerceIn(0, 140)
+            val brAlpha = (clamped * 0.16f * 255f).toInt().coerceIn(0, 60)
+            shader = LinearGradient(
+                0f, 0f, width.toFloat(), height.toFloat(),
+                (tlAlpha shl 24) or 0xFFFFFF,
+                (brAlpha shl 24) or 0xBFD7F2,
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(1.25f, 1.25f, width - 1.25f, height - 1.25f, rimStroke)
     }
 
     /**

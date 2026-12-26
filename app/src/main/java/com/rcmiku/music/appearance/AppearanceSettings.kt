@@ -36,7 +36,7 @@ enum class GlassRenderMode(val label: String) {
 
 enum class WidgetStyle(val label: String) {
     SYSTEM_GLASS("跟随应用主题"),
-    ARTWORK_GRADIENT("封面渐变"),
+    ARTWORK_GRADIENT("封面柔雾"),
     CUSTOM_IMAGE("自定义图片");
 
     companion object {
@@ -81,6 +81,7 @@ data class AppearanceSettings(
     val widgetBgScale: Float = DEFAULT_WIDGET_BG_SCALE,
     val widgetBgFocusX: Float = DEFAULT_WIDGET_BG_FOCUS,
     val widgetBgFocusY: Float = DEFAULT_WIDGET_BG_FOCUS,
+    val widgetBgBlurDp: Float = DEFAULT_WIDGET_BG_BLUR_DP,
     // Transient global Dynamic Island config (legacy offset/width/pause prefs ignored safely)
     val globalIslandEnabled: Boolean = false,
     val islandHideInLandscape: Boolean = true
@@ -104,6 +105,10 @@ data class AppearanceSettings(
         const val MAX_WIDGET_BG_SCALE = 3.0f
         const val DEFAULT_WIDGET_BG_SCALE = 1.0f
         const val DEFAULT_WIDGET_BG_FOCUS = 0.5f
+
+        const val MIN_WIDGET_BG_BLUR_DP = 0f
+        const val MAX_WIDGET_BG_BLUR_DP = 24f
+        const val DEFAULT_WIDGET_BG_BLUR_DP = 0f
 
         const val MIN_WALLPAPER_SCALE = 1.0f
         const val MAX_WALLPAPER_SCALE = 2.0f
@@ -378,6 +383,7 @@ object AppearanceRepository {
     private val widgetBgScaleKey = floatPreferencesKey("appearance_widget_bg_scale")
     private val widgetBgFocusXKey = floatPreferencesKey("appearance_widget_bg_focus_x")
     private val widgetBgFocusYKey = floatPreferencesKey("appearance_widget_bg_focus_y")
+    private val widgetBgBlurKey = floatPreferencesKey("appearance_widget_bg_blur_dp")
 
     private val globalIslandEnabledKey = booleanPreferencesKey("global_island_enabled")
     private val islandHideLandscapeKey = booleanPreferencesKey("global_island_hide_landscape")
@@ -445,6 +451,8 @@ object AppearanceRepository {
                 .coerceIn(0f, 1f),
             widgetBgFocusY = (prefs[widgetBgFocusYKey] ?: AppearanceSettings.DEFAULT_WIDGET_BG_FOCUS)
                 .coerceIn(0f, 1f),
+            widgetBgBlurDp = (prefs[widgetBgBlurKey] ?: AppearanceSettings.DEFAULT_WIDGET_BG_BLUR_DP)
+                .coerceIn(AppearanceSettings.MIN_WIDGET_BG_BLUR_DP, AppearanceSettings.MAX_WIDGET_BG_BLUR_DP),
             globalIslandEnabled = prefs[globalIslandEnabledKey] ?: false,
             islandHideInLandscape = prefs[islandHideLandscapeKey] ?: true
         )
@@ -490,6 +498,8 @@ object AppearanceRepository {
                 .coerceIn(AppearanceSettings.MIN_WIDGET_BG_SCALE, AppearanceSettings.MAX_WIDGET_BG_SCALE)
             prefs[widgetBgFocusXKey] = next.widgetBgFocusX.coerceIn(0f, 1f)
             prefs[widgetBgFocusYKey] = next.widgetBgFocusY.coerceIn(0f, 1f)
+            prefs[widgetBgBlurKey] = next.widgetBgBlurDp
+                .coerceIn(AppearanceSettings.MIN_WIDGET_BG_BLUR_DP, AppearanceSettings.MAX_WIDGET_BG_BLUR_DP)
             prefs[globalIslandEnabledKey] = next.globalIslandEnabled
             prefs[islandHideLandscapeKey] = next.islandHideInLandscape
         }
