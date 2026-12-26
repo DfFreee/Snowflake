@@ -10,6 +10,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,10 +22,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -38,8 +38,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -47,7 +49,7 @@ import com.rcmiku.music.constants.EmphasizedAccelerateEasing
 import com.rcmiku.music.island.InAppIslandBus
 import com.rcmiku.music.island.InAppIslandEvent
 import com.rcmiku.music.recognize.RecognizeUiState
-import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
+import com.rcmiku.music.ui.glass.LocalEffectiveDarkTheme
 import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.GraphicEq
 import com.rcmiku.music.ui.icons.HeartBroken
@@ -139,17 +141,44 @@ fun InAppDynamicIsland(
                 }
             }
 
-            SnowflakeGlassSurface(
+            val isDark = LocalEffectiveDarkTheme.current
+            val isCompactNotice = event is InAppIslandEvent.Notice &&
+                (event.actionLabel == null || event.onAction == null)
+            val capsuleBg = if (isDark) Color(0xEA10141C) else Color(0xF2FFFFFF)
+            val capsuleFg = if (isDark) Color(0xFFF8FAFF) else Color(0xFF101824)
+            val capsuleSubFg = if (isDark) Color(0xFFD0DAE8) else Color(0xFF3E4C60)
+            val capsuleBorder = if (isDark) {
+                BorderStroke(0.9.dp, Color.White.copy(alpha = 0.24f))
+            } else {
+                BorderStroke(0.9.dp, Color(0x24101824))
+            }
+
+            Surface(
                 shape = CircleShape,
-                opacityOverride = 0.42f,
-                modifier = Modifier
-                    .widthIn(min = 168.dp, max = 360.dp)
-                    .clickable(enabled = event == null && listeningOutside) { onCapsuleClick() }
+                color = capsuleBg,
+                contentColor = capsuleFg,
+                border = capsuleBorder,
+                shadowElevation = 6.dp,
+                modifier = (if (isCompactNotice) {
+                    Modifier
+                        .wrapContentWidth()
+                        .widthIn(max = 320.dp)
+                } else {
+                    Modifier.widthIn(min = 168.dp, max = 360.dp)
+                }).clickable(enabled = event == null && listeningOutside) { onCapsuleClick() }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    modifier = if (isCompactNotice) {
+                        Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                    } else {
+                        Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                    },
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = if (isCompactNotice) {
+                        Arrangement.Center
+                    } else {
+                        Arrangement.spacedBy(10.dp)
+                    }
                 ) {
                     when {
                         event is InAppIslandEvent.DislikedUndo -> {
@@ -205,7 +234,7 @@ fun InAppDynamicIsland(
                                     Text(
                                         text = event.artist,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = capsuleSubFg,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -237,9 +266,15 @@ fun InAppDynamicIsland(
                             Text(
                                 text = event.message,
                                 style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = if (isCompactNotice) TextAlign.Center else TextAlign.Start,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
+                                modifier = if (isCompactNotice) {
+                                    Modifier
+                                } else {
+                                    Modifier.weight(1f, fill = false)
+                                }
                             )
                             if (event.actionLabel != null && event.onAction != null) {
                                 Surface(

@@ -20,6 +20,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.EaseInOutBack
 import androidx.compose.animation.core.EaseInOutCubic
 import androidx.compose.animation.core.RepeatMode
@@ -98,6 +99,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -368,11 +370,55 @@ fun Lyric(
 
     val snapToCurrentLine: () -> Unit = {
         autoScrollEnabled = true
-        val lastIndex = listState.layoutInfo.totalItemsCount - 1
-        if (lastIndex >= 0) {
-            val targetIndex = (currentIndex - 2).coerceIn(0, lastIndex)
+        val visibleItems = listState.layoutInfo.visibleItemsInfo
+        val firstVis = visibleItems.firstOrNull()?.index ?: 0
+        val lastVis = visibleItems.lastOrNull()?.index ?: -1
+        val plan = LyricScrollMath.computeSnapPlan(
+            currentIndex = currentIndex,
+            totalItems = listState.layoutInfo.totalItemsCount,
+            firstVisibleIndex = firstVis,
+            lastVisibleIndex = lastVis
+        )
+        if (plan != null) {
+            val dampedEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
             coroutineScope.launch {
-                listState.animateScrollToItem(targetIndex)
+                val directInfo = listState.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.index == plan.targetIndex }
+                if (directInfo != null) {
+                    listState.animateScrollBy(
+                        directInfo.offset.toFloat(),
+                        animationSpec = tween(durationMillis = plan.durationMs, easing = dampedEase)
+                    )
+                } else {
+                    if (plan.preScrollIndex != null) {
+                        listState.scrollToItem(plan.preScrollIndex)
+                        withFrameNanos { }
+                    }
+                    val afterVisible = listState.layoutInfo.visibleItemsInfo
+                    val targetAfter = afterVisible.firstOrNull { it.index == plan.targetIndex }
+                    if (targetAfter != null) {
+                        listState.animateScrollBy(
+                            targetAfter.offset.toFloat(),
+                            animationSpec = tween(durationMillis = plan.durationMs, easing = dampedEase)
+                        )
+                    } else if (afterVisible.isNotEmpty()) {
+                        val avgItemPx = afterVisible.map { it.size }.average().toFloat()
+                        val anchor = afterVisible.first()
+                        val estDelta = (plan.targetIndex - anchor.index) * avgItemPx + anchor.offset
+                        listState.animateScrollBy(
+                            estDelta,
+                            animationSpec = tween(durationMillis = plan.durationMs, easing = dampedEase)
+                        )
+                        val settled = listState.layoutInfo.visibleItemsInfo
+                            .firstOrNull { it.index == plan.targetIndex }
+                        if (settled != null && kotlin.math.abs(settled.offset) > 2) {
+                            listState.animateScrollBy(
+                                settled.offset.toFloat(),
+                                animationSpec = tween(durationMillis = 180, easing = dampedEase)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1208,7 +1254,7 @@ private fun KaraokeLyricLineItem(
         if (isCurrent) {
             FlowRow(
                 horizontalArrangement = Arrangement.Start,
-                verticalArrangement = Arrangement.Center
+                verticalArrangement = Arrangement.Top
             ) {
                 line.words.forEach { word ->
                     val progress = YrcParser.wordProgress(word, positionMs)
@@ -1238,11 +1284,13 @@ private fun KaraokeLyricLineItem(
                     }
                     Text(
                         text = wordText,
+                        modifier = Modifier.alignByBaseline(),
                         style = TextStyle(
                             brush = brush,
                             fontSize = (24f * fontScale).sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 1.28.em
+                            lineHeight = 1.28.em,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
                         )
                     )
                 }

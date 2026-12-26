@@ -78,10 +78,16 @@ object LyricScriptFontResolver {
                 hasLatinFont && isLatinOrDigit(ch) -> LyricFontSlot.LATIN_EN
                 hasLatinFont && preferLatinForLine && isCommonLatinPunctuationOrSpace(ch) -> LyricFontSlot.LATIN_EN
                 hasLatinFont && currentSlot == LyricFontSlot.LATIN_EN && isCommonLatinPunctuationOrSpace(ch) -> {
-                    // Keep spaces/apostrophes inside Latin runs only if followed by another Latin char,
-                    // or at the end of a Latin run to avoid splitting English words into 1-char fragments.
-                    val next = text.getOrNull(i + 1)
-                    if (next != null && isLatinOrDigit(next)) {
+                    // Look past contiguous spaces/Latin punctuation:
+                    // - If followed by another Latin char OR end-of-token (e.g. "FEEL ", "don't, "),
+                    //   keep it in LATIN_EN so trailing spaces never fall back to a taller CJK font.
+                    // - If followed by CJK/JP/KR script (e.g. "My Song 这一首"), yield the separator.
+                    var look = i + 1
+                    while (look < text.length && isCommonLatinPunctuationOrSpace(text[look])) {
+                        look++
+                    }
+                    val nextScriptChar = text.getOrNull(look)
+                    if (nextScriptChar == null || isLatinOrDigit(nextScriptChar)) {
                         LyricFontSlot.LATIN_EN
                     } else if (lineHasJpOrKr) {
                         LyricFontSlot.JP_KR

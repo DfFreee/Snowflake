@@ -73,4 +73,24 @@ class LyricScriptFontResolverTest {
         )
         assertEquals(listOf(LyricFontSegment("グッバイ宣言 Hello", LyricFontSlot.GENERAL_CJK)), fallback)
     }
+
+    @Test
+    fun keepsTrailingSpacesAndPunctuationInsideLatinWordTokens() {
+        assertEquals(
+            listOf(LyricFontSegment("FEEL ", LyricFontSlot.LATIN_EN)),
+            LyricScriptFontResolver.segmentByScript("FEEL ", hasLatinFont = true, hasJpKrFont = true)
+        )
+        assertEquals(
+            listOf(LyricFontSegment("WHOLE ", LyricFontSlot.LATIN_EN)),
+            LyricScriptFontResolver.segmentByScript("WHOLE ", hasLatinFont = true, hasJpKrFont = false)
+        )
+        assertEquals(
+            listOf(LyricFontSegment("don't, ", LyricFontSlot.LATIN_EN)),
+            LyricScriptFontResolver.segmentByScript("don't, ", hasLatinFont = true, hasJpKrFont = true)
+        )
+        assertEquals(
+            listOf(LyricFontSegment("THEN", LyricFontSlot.LATIN_EN)),
+            LyricScriptFontResolver.segmentByScript("THEN", hasLatinFont = true, hasJpKrFont = true)
+        )
+    }
 }

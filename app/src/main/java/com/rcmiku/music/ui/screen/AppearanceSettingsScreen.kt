@@ -1007,7 +1007,7 @@ private fun WidgetAppearanceCard(
                 WidgetStyle.SYSTEM_GLASS -> {
                     Text(
                         text = if (settings.uiStyleMode == UiStyleMode.LIQUID_GLASS) {
-                            "自动感知手机壁纸明暗与色调，建议不透明度 25%–55% 获得通透玻璃感"
+                            "颜色与极性始终跟随应用主题，液态玻璃叠加通透微雾与折射高光"
                         } else {
                             "纯净 Material 3 质感，完整支持 0%–100% 不透明度调节"
                         },

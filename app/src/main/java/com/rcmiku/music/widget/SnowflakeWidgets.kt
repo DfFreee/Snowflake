@@ -1,8 +1,6 @@
 package com.rcmiku.music.widget
 
 import android.app.PendingIntent
-import android.app.WallpaperColors
-import android.app.WallpaperManager
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
@@ -226,78 +224,44 @@ object WidgetStyling {
             }
 
             WidgetStyle.SYSTEM_GLASS -> {
-                if (uiStyleMode == UiStyleMode.LIQUID_GLASS) {
-                    // Zero-permission adaptive wallpaper-aware liquid glass
-                    val useLightSurface = wallpaperTone?.supportsDarkText ?: !isDarkTheme
-                    val wallRgb = (wallpaperTone?.primaryArgb ?: appAccentArgb) and 0x00FFFFFF
-                    val wallBtnRgb = ensureButtonVisibility(
-                        (0xFF shl 24) or (wallpaperTone?.primaryArgb?.and(0x00FFFFFF) ?: accentRgb),
-                        onLightSurface = useLightSurface
+                // Both LIQUID_GLASS and MATERIAL_3 strictly share app polarity (isDarkTheme)
+                // and app accent color (appAccentArgb) — differing only in material finish.
+                if (isDarkTheme) {
+                    val startRgb = blendRgb(0x131B29, accentRgb, 0.14f)
+                    val endRgb = blendRgb(0x1D283A, accentRgb, 0.24f)
+                    WidgetPalette(
+                        bgStartArgb = argbWithAlpha(startRgb, alphaByte),
+                        bgEndArgb = argbWithAlpha(endRgb, alphaByte),
+                        borderArgb = argbWithAlpha(
+                            blendRgb(accentRgb, 0xFFFFFF, 0.55f),
+                            (borderAlpha * if (uiStyleMode == UiStyleMode.LIQUID_GLASS) 0.90f else 0.72f).toInt().coerceAtMost(215)
+                        ),
+                        titleArgb = 0xFFF7FAFF.toInt(),
+                        subtitleArgb = 0xFFD8E3F2.toInt(),
+                        iconArgb = 0xFFEEF4FC.toInt(),
+                        playCircleArgb = darkButtonFill,
+                        playIconArgb = darkButtonIcon,
+                        likedHeartArgb = 0xFFFF6E8E.toInt(),
+                        progressTintArgb = darkButtonFill
                     )
-                    if (!useLightSurface) {
-                        val startRgb = blendRgb(0x111926, wallRgb, 0.16f)
-                        val endRgb = blendRgb(0x1A2536, wallRgb, 0.22f)
-                        WidgetPalette(
-                            bgStartArgb = argbWithAlpha(startRgb, alphaByte),
-                            bgEndArgb = argbWithAlpha(endRgb, alphaByte),
-                            borderArgb = argbWithAlpha(blendRgb(wallRgb, 0xFFFFFF, 0.62f), (borderAlpha * 0.90f).toInt().coerceAtMost(215)),
-                            titleArgb = 0xFFF8FBFF.toInt(),
-                            subtitleArgb = 0xFFDCE7F5.toInt(),
-                            iconArgb = 0xFFF1F6FD.toInt(),
-                            playCircleArgb = wallBtnRgb,
-                            playIconArgb = pickHighContrastIcon(wallBtnRgb),
-                            likedHeartArgb = 0xFFFF6E8E.toInt(),
-                            progressTintArgb = wallBtnRgb
-                        )
-                    } else {
-                        val startRgb = blendRgb(0xF6FAFF, wallRgb, 0.14f)
-                        val endRgb = blendRgb(0xE8F1FC, wallRgb, 0.20f)
-                        WidgetPalette(
-                            bgStartArgb = argbWithAlpha(startRgb, alphaByte),
-                            bgEndArgb = argbWithAlpha(endRgb, alphaByte),
-                            borderArgb = argbWithAlpha(blendRgb(0xFFFFFF, wallRgb, 0.24f), (borderAlpha * 1.25f).toInt().coerceAtMost(220)),
-                            titleArgb = 0xFF0E1622.toInt(),
-                            subtitleArgb = 0xFF283749.toInt(),
-                            iconArgb = 0xFF152334.toInt(),
-                            playCircleArgb = wallBtnRgb,
-                            playIconArgb = pickHighContrastIcon(wallBtnRgb),
-                            likedHeartArgb = 0xFFE5395B.toInt(),
-                            progressTintArgb = wallBtnRgb
-                        )
-                    }
                 } else {
-                    // Clean Material 3 surface following app theme & full 0%-100% opacity
-                    if (isDarkTheme) {
-                        val startRgb = blendRgb(0x131B29, accentRgb, 0.14f)
-                        val endRgb = blendRgb(0x1D283A, accentRgb, 0.24f)
-                        WidgetPalette(
-                            bgStartArgb = argbWithAlpha(startRgb, alphaByte),
-                            bgEndArgb = argbWithAlpha(endRgb, alphaByte),
-                            borderArgb = argbWithAlpha(blendRgb(accentRgb, 0xFFFFFF, 0.55f), (borderAlpha * 0.72f).toInt()),
-                            titleArgb = 0xFFF7FAFF.toInt(),
-                            subtitleArgb = 0xFFD8E3F2.toInt(),
-                            iconArgb = 0xFFEEF4FC.toInt(),
-                            playCircleArgb = darkButtonFill,
-                            playIconArgb = darkButtonIcon,
-                            likedHeartArgb = 0xFFFF6E8E.toInt(),
-                            progressTintArgb = darkButtonFill
-                        )
-                    } else {
-                        val startRgb = blendRgb(0xF8FBFF, accentRgb, 0.07f)
-                        val endRgb = blendRgb(0xEDF3FA, accentRgb, 0.15f)
-                        WidgetPalette(
-                            bgStartArgb = argbWithAlpha(startRgb, alphaByte),
-                            bgEndArgb = argbWithAlpha(endRgb, alphaByte),
-                            borderArgb = argbWithAlpha(blendRgb(0xFFFFFF, accentRgb, 0.28f), (borderAlpha * 1.25f).toInt().coerceAtMost(220)),
-                            titleArgb = 0xFF101925.toInt(),
-                            subtitleArgb = 0xFF2E3F54.toInt(),
-                            iconArgb = 0xFF1B2B3F.toInt(),
-                            playCircleArgb = lightButtonFill,
-                            playIconArgb = lightButtonIcon,
-                            likedHeartArgb = 0xFFE5395B.toInt(),
-                            progressTintArgb = lightButtonFill
-                        )
-                    }
+                    val startRgb = blendRgb(0xF8FBFF, accentRgb, 0.07f)
+                    val endRgb = blendRgb(0xEDF3FA, accentRgb, 0.15f)
+                    WidgetPalette(
+                        bgStartArgb = argbWithAlpha(startRgb, alphaByte),
+                        bgEndArgb = argbWithAlpha(endRgb, alphaByte),
+                        borderArgb = argbWithAlpha(
+                            blendRgb(0xFFFFFF, accentRgb, 0.28f),
+                            (borderAlpha * 1.25f).toInt().coerceAtMost(220)
+                        ),
+                        titleArgb = 0xFF101925.toInt(),
+                        subtitleArgb = 0xFF2E3F54.toInt(),
+                        iconArgb = 0xFF1B2B3F.toInt(),
+                        playCircleArgb = lightButtonFill,
+                        playIconArgb = lightButtonIcon,
+                        likedHeartArgb = 0xFFE5395B.toInt(),
+                        progressTintArgb = lightButtonFill
+                    )
                 }
             }
         }
@@ -461,32 +425,6 @@ object SnowflakeWidgetUpdater {
         pushLastSnapshot(ctx)
     }
 
-    private fun readSystemWallpaperTone(context: Context, isDarkTheme: Boolean): SystemWallpaperTone =
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                val colors = WallpaperManager.getInstance(context)
-                    .getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
-                if (colors != null) {
-                    val primary = colors.primaryColor.toArgb()
-                    val secondary = colors.secondaryColor?.toArgb()
-                    val hints = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        colors.colorHints
-                    } else null
-                    val supportsDarkText = WidgetImageCropMath.resolveWallpaperSupportsDarkText(
-                        colorHints = hints,
-                        primaryArgb = primary,
-                        isDarkThemeFallback = isDarkTheme
-                    )
-                    return@runCatching SystemWallpaperTone(
-                        supportsDarkText = supportsDarkText,
-                        primaryArgb = primary,
-                        secondaryArgb = secondary
-                    )
-                }
-            }
-            SystemWallpaperTone(supportsDarkText = !isDarkTheme)
-        }.getOrDefault(SystemWallpaperTone(supportsDarkText = !isDarkTheme))
-
     fun pushLastSnapshot(context: Context) {
         val ctx = context.applicationContext
         ioScope.launch {
@@ -646,15 +584,11 @@ object SnowflakeWidgetUpdater {
             null
         }
         val usableCustomBg = customBgBmp?.takeIf { !it.isRecycled }
-        val wallpaperTone = if (lastAppearance.widgetStyle == WidgetStyle.SYSTEM_GLASS &&
-            lastAppearance.uiStyleMode == UiStyleMode.LIQUID_GLASS
-        ) {
-            readSystemWallpaperTone(context, isDark)
-        } else null
 
         // Pre-resolve cached blurred artwork mist so palette luminance adapts accurately
-        val useArtworkMist = lastAppearance.widgetStyle == WidgetStyle.ARTWORK_GRADIENT &&
-            artwork != null && !artwork.isRecycled
+        val mistArtwork = if (lastAppearance.widgetStyle == WidgetStyle.ARTWORK_GRADIENT) {
+            artwork?.takeIf { !it.isRecycled }
+        } else null
         val mistKey = snap.artworkUri ?: cachedArtworkUri
         if (mistKey != cachedMistArtworkUri) {
             synchronized(cachedMistByKey) {
@@ -663,17 +597,17 @@ object SnowflakeWidgetUpdater {
             }
         }
         fun getOrBuildArtworkMist(key: String, w: Int, h: Int): Pair<Bitmap, Float>? {
-            if (!useArtworkMist || artwork == null) return null
+            val src = mistArtwork ?: return null
             synchronized(cachedMistByKey) {
                 cachedMistByKey[key]?.let { return it }
             }
-            val built = buildArtworkMistSourceAndLuminance(artwork, w, h) ?: return null
+            val built = buildArtworkMistSourceAndLuminance(src, w, h) ?: return null
             synchronized(cachedMistByKey) {
                 cachedMistByKey[key] = built
             }
             return built
         }
-        val referenceMistLum = if (useArtworkMist) {
+        val referenceMistLum = if (mistArtwork != null) {
             getOrBuildArtworkMist("CARD_4X2_480x240", 480, 240)?.second
         } else null
 
@@ -686,7 +620,6 @@ object SnowflakeWidgetUpdater {
             uiStyleMode = lastAppearance.uiStyleMode,
             hasCustomWidgetBg = usableCustomBg != null,
             widgetBgLuminance = lastAppearance.widgetBgLuminance,
-            wallpaperTone = wallpaperTone,
             mistLuminanceOverride = referenceMistLum
         )
 
@@ -725,7 +658,7 @@ object SnowflakeWidgetUpdater {
                     opacity = lastAppearance.widgetOpacity,
                     palette = palette
                 )
-                useArtworkMist -> {
+                mistArtwork != null -> {
                     val mist = getOrBuildArtworkMist(key, w, h)
                     if (mist != null) {
                         composeBlurredMistBg(

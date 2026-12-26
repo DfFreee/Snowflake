@@ -110,37 +110,45 @@ class WidgetImageCropMathTest {
     }
 
     @Test
-    fun adaptsLiquidGlassWidgetContrastToLightAndDarkSystemWallpaperColors() {
-        val lightTone = SystemWallpaperTone(supportsDarkText = true, primaryArgb = 0xFFEAF3FF.toInt())
-        val darkTone = SystemWallpaperTone(supportsDarkText = false, primaryArgb = 0xFF152238.toInt())
-
-        val lightPalette = WidgetStyling.resolvePalette(
-            style = WidgetStyle.SYSTEM_GLASS,
-            opacity = 0.55f,
-            isDarkTheme = true, // Even if app is dark, light phone wallpaper picks dark ink
-            artworkDominantArgb = 0xFF3366AA.toInt(),
-            uiStyleMode = UiStyleMode.LIQUID_GLASS,
-            wallpaperTone = lightTone
+    fun keepsSamePolarityAndAccentAcrossMaterial3AndLiquidGlassSystemWidgets() {
+        val conflictingDarkGreenTone = SystemWallpaperTone(
+            supportsDarkText = false,
+            primaryArgb = 0xFF1F6E4A.toInt()
         )
-        val darkPalette = WidgetStyling.resolvePalette(
-            style = WidgetStyle.SYSTEM_GLASS,
-            opacity = 0.55f,
-            isDarkTheme = false, // Even if app is light, dark phone wallpaper picks white ink
-            artworkDominantArgb = 0xFF3366AA.toInt(),
-            uiStyleMode = UiStyleMode.LIQUID_GLASS,
-            wallpaperTone = darkTone
+        val conflictingLightTone = SystemWallpaperTone(
+            supportsDarkText = true,
+            primaryArgb = 0xFFEAF3FF.toInt()
         )
+        val appAccent = 0xFFD75A8A.toInt()
 
-        assertTrue(WidgetStyling.wcagContrastRatio(lightPalette.titleArgb, 0xFFF2F7FF.toInt()) >= 4.5)
-        assertTrue(WidgetStyling.wcagContrastRatio(darkPalette.titleArgb, 0xFF162030.toInt()) >= 4.5)
-        assertTrue(WidgetStyling.wcagContrastRatio(lightPalette.playIconArgb, lightPalette.playCircleArgb) >= 4.5)
-        assertTrue(WidgetStyling.wcagContrastRatio(darkPalette.playIconArgb, darkPalette.playCircleArgb) >= 4.5)
-
-        assertTrue(WidgetImageCropMath.resolveWallpaperSupportsDarkText(colorHints = 0x1, primaryArgb = 0xFF111111.toInt(), isDarkThemeFallback = true))
-        assertEquals(false, WidgetImageCropMath.resolveWallpaperSupportsDarkText(colorHints = 0x0, primaryArgb = 0xFFFFFFFF.toInt(), isDarkThemeFallback = false))
-        assertTrue(WidgetImageCropMath.resolveWallpaperSupportsDarkText(colorHints = null, primaryArgb = 0xFFEFF4FA.toInt(), isDarkThemeFallback = true))
-        assertEquals(false, WidgetImageCropMath.resolveWallpaperSupportsDarkText(colorHints = null, primaryArgb = 0xFF182230.toInt(), isDarkThemeFallback = false))
-        assertTrue(WidgetImageCropMath.resolveWallpaperSupportsDarkText(colorHints = null, primaryArgb = null, isDarkThemeFallback = false))
+        for (dark in listOf(false, true)) {
+            val m3 = WidgetStyling.resolvePalette(
+                style = WidgetStyle.SYSTEM_GLASS,
+                opacity = 0.65f,
+                isDarkTheme = dark,
+                artworkDominantArgb = appAccent,
+                appAccentArgb = appAccent,
+                uiStyleMode = UiStyleMode.MATERIAL_3,
+                wallpaperTone = conflictingLightTone
+            )
+            val glass = WidgetStyling.resolvePalette(
+                style = WidgetStyle.SYSTEM_GLASS,
+                opacity = 0.65f,
+                isDarkTheme = dark,
+                artworkDominantArgb = appAccent,
+                appAccentArgb = appAccent,
+                uiStyleMode = UiStyleMode.LIQUID_GLASS,
+                wallpaperTone = conflictingDarkGreenTone
+            )
+            // Same polarity (bg/title/subtitle/icon) and same accent button color
+            assertEquals(m3.bgStartArgb, glass.bgStartArgb)
+            assertEquals(m3.bgEndArgb, glass.bgEndArgb)
+            assertEquals(m3.titleArgb, glass.titleArgb)
+            assertEquals(m3.subtitleArgb, glass.subtitleArgb)
+            assertEquals(m3.playCircleArgb, glass.playCircleArgb)
+            assertEquals(m3.playIconArgb, glass.playIconArgb)
+            assertTrue(WidgetStyling.wcagContrastRatio(glass.playIconArgb, glass.playCircleArgb) >= 4.5)
+        }
     }
 
     @Test
