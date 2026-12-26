@@ -100,6 +100,7 @@ import com.rcmiku.music.constants.floatingLyricEnabledKey
 import com.rcmiku.music.constants.floatingLyricLockedKey
 import com.rcmiku.music.data.BiliFavoriteStore
 import com.rcmiku.music.data.CustomAudioSourceStore
+import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.removeSongAndAdvance
@@ -108,6 +109,8 @@ import com.rcmiku.music.island.FloatingLyricOverlayController
 import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.playback.IntelligenceModeState
+import com.rcmiku.music.playback.PlaybackOrderMode
+import com.rcmiku.music.playback.PlaybackOrderPolicy
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.music.ui.designsystem.SnowflakeSlider
 import com.rcmiku.music.ui.glass.LocalEffectiveDarkTheme
@@ -162,12 +165,13 @@ fun Player(
     val mediaController = LocalPlayerController.current.controller
     val isPlaying = playerState?.isPlaying == true
     val repeatMode = playerState?.repeatMode ?: 0
-    val repeatIcon = when (repeatMode) {
-        0 -> Repeat
-        1 -> RepeatOne
-        else -> Repeat
-    }
     val shuffleMode = playerState?.shuffleModeEnabled == true
+    val orderMode = PlaybackOrderPolicy.fromPlayerState(repeatMode, shuffleMode)
+    val orderIcon = when (orderMode) {
+        PlaybackOrderMode.LIST_LOOP -> Repeat
+        PlaybackOrderMode.SHUFFLE -> Shuffle
+        PlaybackOrderMode.REPEAT_ONE -> RepeatOne
+    }
     val mediaId = playerState?.currentMediaItem?.mediaId
     val isLocalTrack = LocalMediaId.isLocal(mediaId)
     val biliBvid = BiliMediaId.parseBvid(mediaId)
@@ -251,16 +255,15 @@ fun Player(
         }
     }
     val likeScale = likeScaleAnim.value
-    val shuffleScale by animateFloatAsState(
-        targetValue = if (shuffleMode) 1.08f else 0.96f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 600f),
-        label = "playerShuffleScale"
-    )
-    val repeatScale by animateFloatAsState(
-        targetValue = if (repeatMode != 0) 1.08f else 0.96f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 600f),
-        label = "playerRepeatScale"
-    )
+    val orderScaleAnim = remember { Animatable(1f) }
+    LaunchedEffect(orderMode) {
+        orderScaleAnim.snapTo(1.16f)
+        orderScaleAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.58f, stiffness = 680f)
+        )
+    }
+    val orderScale = orderScaleAnim.value
 
     // Removed root Surface accidental clickable (onContainerClick) and added vertical swipe-down to dismiss.
     Surface(
@@ -756,22 +759,25 @@ fun Player(
                         ) {
                             FilledTonalIconButton(
                                 onClick = {
-                                    mediaController?.sendCustomCommand(
-                                        MediaSessionConstants.CommandToggleShuffle,
-                                        Bundle.EMPTY
-                                    )
-                                }
+                                    val nextMode = PlaybackOrderPolicy.nextMode(orderMode)
+                                    val (nextRepeat, nextShuffle) = PlaybackOrderPolicy.toExoState(nextMode)
+                                    mediaController?.let { controller ->
+                                        controller.repeatMode = nextRepeat
+                                        controller.shuffleModeEnabled = nextShuffle
+                                    }
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    DislikeFeedbackBus.showMessage(nextMode.label)
+                                },
+                                modifier = buttonSize
                             ) {
                                 Icon(
-                                    imageVector = Shuffle,
-                                    contentDescription = null,
+                                    imageVector = orderIcon,
+                                    contentDescription = orderMode.label,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .alpha(if (!shuffleMode) 0.4f else 1f)
-                                        .graphicsLayer {
-                                            scaleX = shuffleScale
-                                            scaleY = shuffleScale
-                                        }
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = orderScale
+                                        scaleY = orderScale
+                                    }
                                 )
                             }
                             FilledTonalIconButton(
@@ -780,7 +786,7 @@ fun Player(
                             ) {
                                 Icon(
                                     SkipPreviousFill,
-                                    contentDescription = null,
+                                    contentDescription = "上一首",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
@@ -804,7 +810,7 @@ fun Player(
                                     Icon(
                                         if (playing) PauseFill else Icons.Filled.PlayArrow,
                                         modifier = Modifier.size(48.dp),
-                                        contentDescription = null,
+                                        contentDescription = if (playing) "暂停" else "播放",
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
@@ -815,36 +821,23 @@ fun Player(
                             ) {
                                 Icon(
                                     SkipNextFill,
-                                    contentDescription = null,
+                                    contentDescription = "下一首",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                             FilledTonalIconButton(
-                                onClick = {
-                                    val newMode = when (repeatMode) {
-                                        0 -> 2
-                                        1 -> 0
-                                        2 -> 1
-                                        else -> 0
-                                    }
-                                    mediaController?.repeatMode = newMode
-                                }
+                                onClick = onContainerClick,
+                                modifier = buttonSize
                             ) {
                                 Icon(
-                                    imageVector = repeatIcon,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .alpha(if (repeatMode == 0) 0.4f else 1f)
-                                        .graphicsLayer {
-                                            scaleX = repeatScale
-                                            scaleY = repeatScale
-                                        }
+                                    imageVector = Icons.Filled.Menu,
+                                    contentDescription = "播放队列",
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
 
-                        // Lightweight bottom quick-action strip: Lyrics / Add to Playlist / Queue
+                        // Lightweight bottom quick-action strip: Lyrics / Add to Playlist
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -864,11 +857,6 @@ fun Player(
                                     onClick = { openAddToPlaylistSheet = true }
                                 )
                             }
-                            PlayerQuickEntry(
-                                icon = Icons.Filled.Menu,
-                                label = "队列",
-                                onClick = onContainerClick
-                            )
                         }
                     }
                 }

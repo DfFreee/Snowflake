@@ -1,6 +1,5 @@
 package com.rcmiku.music.ui.components
 
-import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -29,7 +28,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,12 +65,14 @@ import com.rcmiku.music.R
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.rcmiku.music.constants.MediaItemHeight
-import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.LibraryPlaylistRules
 import com.rcmiku.music.extensions.currentMediaItems
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.removeSong
 import com.rcmiku.music.playback.IntelligenceModeState
+import com.rcmiku.music.playback.PlaybackOrderMode
+import com.rcmiku.music.playback.PlaybackOrderPolicy
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.icons.DragHandle
 import com.rcmiku.music.ui.icons.FavoriteFill
@@ -106,10 +106,11 @@ fun PlayerQueue(
     val lazyListState = rememberLazyListState()
     val view = LocalView.current
 
-    val repeatIcon = when (repeatMode) {
-        0 -> Repeat
-        1 -> RepeatOne
-        else -> Repeat
+    val orderMode = PlaybackOrderPolicy.fromPlayerState(repeatMode, shuffleMode)
+    val orderIcon = when (orderMode) {
+        PlaybackOrderMode.LIST_LOOP -> Repeat
+        PlaybackOrderMode.SHUFFLE -> Shuffle
+        PlaybackOrderMode.REPEAT_ONE -> RepeatOne
     }
 
     BackHandler {
@@ -250,38 +251,40 @@ fun PlayerQueue(
                                 tint = MaterialTheme.colorScheme.error
                             )
                         }
-                        FilledTonalIconButton(
-                            onClick = {
-                                mediaController?.sendCustomCommand(
-                                    MediaSessionConstants.CommandToggleShuffle,
-                                    Bundle.EMPTY
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable {
+                                    val nextMode = PlaybackOrderPolicy.nextMode(orderMode)
+                                    val (nextRepeat, nextShuffle) = PlaybackOrderPolicy.toExoState(nextMode)
+                                    mediaController?.let { controller ->
+                                        controller.repeatMode = nextRepeat
+                                        controller.shuffleModeEnabled = nextShuffle
+                                    }
+                                    DislikeFeedbackBus.showMessage(nextMode.label)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = orderIcon,
+                                    contentDescription = orderMode.label,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = orderMode.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1
                                 )
                             }
-                        ) {
-                            Icon(
-                                imageVector = Shuffle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.alpha(if (!shuffleMode) 0.4f else 1f)
-                            )
-                        }
-                        FilledTonalIconButton(
-                            onClick = {
-                                val newMode = when (repeatMode) {
-                                    0 -> 2
-                                    1 -> 0
-                                    2 -> 1
-                                    else -> 0
-                                }
-                                mediaController?.repeatMode = newMode
-                            }
-                        ) {
-                            Icon(
-                                imageVector = repeatIcon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.alpha(if (repeatMode == 0) 0.4f else 1f)
-                            )
                         }
                     }
                 }

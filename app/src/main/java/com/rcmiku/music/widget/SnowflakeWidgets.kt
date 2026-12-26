@@ -14,6 +14,7 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.net.Uri
@@ -128,22 +129,24 @@ object WidgetStyling {
         isDarkTheme: Boolean,
         artworkDominantArgb: Int,
         appAccentArgb: Int = artworkDominantArgb,
-        uiStyleMode: UiStyleMode = UiStyleMode.LIQUID_GLASS
+        uiStyleMode: UiStyleMode = UiStyleMode.LIQUID_GLASS,
+        hasCustomWidgetBg: Boolean = false,
+        widgetBgLuminance: Float = 0.25f
     ): WidgetPalette {
         val clampedOpacity = opacity.coerceIn(
             AppearanceSettings.MIN_WIDGET_OPACITY,
             AppearanceSettings.MAX_WIDGET_OPACITY
         )
-        val effectiveOpacity = if (style == WidgetStyle.SYSTEM_GLASS && uiStyleMode == UiStyleMode.MATERIAL_3) {
-            maxOf(clampedOpacity, 0.94f)
+        val effectiveStyle = if (style == WidgetStyle.CUSTOM_IMAGE && !hasCustomWidgetBg) {
+            WidgetStyle.SYSTEM_GLASS
         } else {
-            clampedOpacity
+            style
         }
-        val alphaByte = (effectiveOpacity * 255f).toInt().coerceIn(0, 255)
-        val borderAlpha = if (style == WidgetStyle.SYSTEM_GLASS && uiStyleMode == UiStyleMode.MATERIAL_3) {
-            (0.24f * 255f).toInt()
+        val alphaByte = (clampedOpacity * 255f).toInt().coerceIn(0, 255)
+        val borderAlpha = if (effectiveStyle == WidgetStyle.SYSTEM_GLASS && uiStyleMode == UiStyleMode.MATERIAL_3) {
+            (clampedOpacity * 0.24f * 255f).toInt().coerceIn(0, 255)
         } else {
-            ((if (clampedOpacity < 0.35f) 0.30f else 0.56f) * 255f).toInt()
+            (clampedOpacity * 0.56f * 255f).toInt().coerceIn(0, 255)
         }
         val accentRgb = appAccentArgb and 0x00FFFFFF
         val opaqueAccent = (0xFF shl 24) or accentRgb
@@ -154,32 +157,33 @@ object WidgetStyling {
         val lightButtonIcon = pickHighContrastIcon(lightButtonFill)
         val darkButtonIcon = pickHighContrastIcon(darkButtonFill)
 
-        return when (style) {
-            WidgetStyle.TRANSPARENT_LIGHT -> WidgetPalette(
-                bgStartArgb = argbWithAlpha(0xFFFFFF, (clampedOpacity * 0.22f * 255f).toInt()),
-                bgEndArgb = argbWithAlpha(blendRgb(0xF0F6FF, accentRgb, 0.14f), (clampedOpacity * 0.16f * 255f).toInt()),
-                borderArgb = argbWithAlpha(0xFFFFFF, (borderAlpha * 0.65f).toInt()),
-                titleArgb = 0xFFF7FAFF.toInt(),
-                subtitleArgb = 0xFFE2ECF7.toInt(),
-                iconArgb = 0xFFF7FAFF.toInt(),
-                playCircleArgb = 0xE6FFFFFF.toInt(),
-                playIconArgb = pickHighContrastIcon(0xFFFFFFFF.toInt(), preferredDark = blendRgb(accentRgb, 0x0F1926, 0.55f) or (0xFF shl 24)),
-                likedHeartArgb = 0xFFFF6B8B.toInt(),
-                progressTintArgb = argbWithAlpha(blendRgb(accentRgb, 0xFFFFFF, 0.35f), 255)
-            )
-
-            WidgetStyle.TRANSPARENT_DARK -> WidgetPalette(
-                bgStartArgb = argbWithAlpha(0xFFFFFF, (clampedOpacity * 0.30f * 255f).toInt()),
-                bgEndArgb = argbWithAlpha(blendRgb(0xE8F1FA, accentRgb, 0.12f), (clampedOpacity * 0.24f * 255f).toInt()),
-                borderArgb = argbWithAlpha(0x1E2E42, (borderAlpha * 0.45f).toInt()),
-                titleArgb = 0xFF0D1520.toInt(),
-                subtitleArgb = 0xFF283648.toInt(),
-                iconArgb = 0xFF132030.toInt(),
-                playCircleArgb = lightButtonFill,
-                playIconArgb = lightButtonIcon,
-                likedHeartArgb = 0xFFE5395B.toInt(),
-                progressTintArgb = lightButtonFill
-            )
+        return when (effectiveStyle) {
+            WidgetStyle.CUSTOM_IMAGE -> {
+                val useLightText = widgetBgLuminance < 0.56f
+                val playFill = if (useLightText) 0xF0FFFFFF.toInt() else lightButtonFill
+                val playIcon = if (useLightText) {
+                    pickHighContrastIcon(
+                        0xFFFFFFFF.toInt(),
+                        preferredDark = blendRgb(accentRgb, 0x0F1926, 0.55f) or (0xFF shl 24)
+                    )
+                } else {
+                    lightButtonIcon
+                }
+                val scrimColor = if (useLightText) 0x0E1622 else 0xF6F9FD
+                val scrimStrength = if (useLightText) 0.42f else 0.46f
+                WidgetPalette(
+                    bgStartArgb = argbWithAlpha(scrimColor, (clampedOpacity * scrimStrength * 255f).toInt()),
+                    bgEndArgb = argbWithAlpha(scrimColor, (clampedOpacity * (scrimStrength + 0.14f).coerceAtMost(0.75f) * 255f).toInt()),
+                    borderArgb = argbWithAlpha(if (useLightText) 0xFFFFFF else 0x162436, borderAlpha),
+                    titleArgb = if (useLightText) 0xFFF8FBFF.toInt() else 0xFF0E1622.toInt(),
+                    subtitleArgb = if (useLightText) 0xFFE3EDF8.toInt() else 0xFF283749.toInt(),
+                    iconArgb = if (useLightText) 0xFFF5F9FF.toInt() else 0xFF132030.toInt(),
+                    playCircleArgb = playFill,
+                    playIconArgb = playIcon,
+                    likedHeartArgb = if (useLightText) 0xFFFF7A98.toInt() else 0xFFE5395B.toInt(),
+                    progressTintArgb = playFill
+                )
+            }
 
             WidgetStyle.ARTWORK_GRADIENT -> {
                 val baseRgb = artworkDominantArgb and 0x00FFFFFF
@@ -347,7 +351,8 @@ class SnowflakeCardWidgetProvider : AppWidgetProvider() {
 }
 
 /**
- * Pure native Android AppWidget updater supporting 4 visual styles, custom opacity,
+ * Pure native Android AppWidget updater supporting 3 clear visual styles
+ * (system theme / artwork gradient / aspect-locked custom image), full 0%-100% opacity,
  * geometric clipToOutline rounded corners at all resize ratios, Android 12+ SizeF layouts,
  * and real-time synchronization with the app's true theme accent color.
  */
@@ -373,16 +378,26 @@ object SnowflakeWidgetUpdater {
     @Volatile
     private var cachedDominantArgb: Int? = null
     @Volatile
+    private var cachedWidgetBgVersion: Long = -1L
+    @Volatile
+    private var cachedWidgetBgBitmap: Bitmap? = null
+    @Volatile
     private var lastAppearance: AppearanceSettings = AppearanceSettings()
     @Volatile
     private var lastUseDynamicColor: Boolean = false
     @Volatile
     private var lastThemeSeedArgb: Int = AppThemeSeed.PURPLE.seedColor.toArgb()
 
+    fun invalidateCustomBgCache() {
+        cachedWidgetBgVersion = -1L
+        cachedWidgetBgBitmap = null
+    }
+
     fun pushLastSnapshot(context: Context) {
         val ctx = context.applicationContext
         ioScope.launch {
             loadThemePrefs(ctx)
+            ensureCustomBgLoaded(ctx, lastAppearance)
             renderAll(ctx, lastSnapshot, cachedArtworkBitmap, cachedDominantArgb)
         }
     }
@@ -398,6 +413,7 @@ object SnowflakeWidgetUpdater {
         renderAll(ctx, lastSnapshot, cachedArtworkBitmap, cachedDominantArgb)
         ioScope.launch {
             loadThemePrefs(ctx)
+            ensureCustomBgLoaded(ctx, lastAppearance)
             if (useDynamicColor != null) lastUseDynamicColor = useDynamicColor
             if (themeSeedArgb != null) lastThemeSeedArgb = themeSeedArgb
             renderAll(ctx, lastSnapshot, cachedArtworkBitmap, cachedDominantArgb)
@@ -407,6 +423,22 @@ object SnowflakeWidgetUpdater {
     fun refreshStyleAndOpacity(context: Context, style: WidgetStyle, opacity: Float) {
         val ctx = context.applicationContext
         lastAppearance = lastAppearance.copy(widgetStyle = style, widgetOpacity = opacity)
+        renderAll(ctx, lastSnapshot, cachedArtworkBitmap, cachedDominantArgb)
+        pushLastSnapshot(ctx)
+    }
+
+    fun refreshCustomBgTransform(
+        context: Context,
+        scale: Float,
+        focusX: Float,
+        focusY: Float
+    ) {
+        val ctx = context.applicationContext
+        lastAppearance = lastAppearance.copy(
+            widgetBgScale = WidgetImageCropMath.clampZoom(scale),
+            widgetBgFocusX = WidgetImageCropMath.clampFocus(focusX),
+            widgetBgFocusY = WidgetImageCropMath.clampFocus(focusY)
+        )
         renderAll(ctx, lastSnapshot, cachedArtworkBitmap, cachedDominantArgb)
         pushLastSnapshot(ctx)
     }
@@ -447,6 +479,7 @@ object SnowflakeWidgetUpdater {
 
         ioScope.launch {
             loadThemePrefs(ctx)
+            ensureCustomBgLoaded(ctx, lastAppearance)
             if (snap.artworkUri != null && snap.artworkUri != cachedArtworkUri) {
                 val targetUri = snap.artworkUri
                 val loaded = loadBoundedRoundedBitmapAndColor(ctx, targetUri, targetPx = 192, cornerPx = 30f)
@@ -458,6 +491,20 @@ object SnowflakeWidgetUpdater {
             }
             renderAll(ctx, lastSnapshot, cachedArtworkBitmap, cachedDominantArgb)
         }
+    }
+
+    private fun ensureCustomBgLoaded(ctx: Context, appearance: AppearanceSettings) {
+        if (!appearance.hasCustomWidgetBg) {
+            cachedWidgetBgBitmap = null
+            cachedWidgetBgVersion = -1L
+            return
+        }
+        if (appearance.widgetBgVersion == cachedWidgetBgVersion && cachedWidgetBgBitmap != null) {
+            return
+        }
+        val bmp = WidgetBackgroundStore.loadOriginalBitmap(ctx)
+        cachedWidgetBgBitmap = bmp
+        cachedWidgetBgVersion = if (bmp != null) appearance.widgetBgVersion else -1L
     }
 
     private suspend fun loadThemePrefs(ctx: Context) {
@@ -494,13 +541,27 @@ object SnowflakeWidgetUpdater {
             systemDynamicAccentArgb = systemDynamicAccentArgb,
             selectedThemeSeedArgb = lastThemeSeedArgb
         )
+        val customBgBmp = if (lastAppearance.widgetStyle == WidgetStyle.CUSTOM_IMAGE &&
+            lastAppearance.hasCustomWidgetBg
+        ) {
+            cachedWidgetBgBitmap ?: WidgetBackgroundStore.loadOriginalBitmap(context)?.also {
+                cachedWidgetBgBitmap = it
+                cachedWidgetBgVersion = lastAppearance.widgetBgVersion
+            }
+        } else {
+            null
+        }
+        val usableCustomBg = customBgBmp?.takeIf { !it.isRecycled }
+
         val palette = WidgetStyling.resolvePalette(
             style = lastAppearance.widgetStyle,
             opacity = lastAppearance.widgetOpacity,
             isDarkTheme = isDark,
             artworkDominantArgb = artworkDominantArgb ?: appAccentArgb,
             appAccentArgb = appAccentArgb,
-            uiStyleMode = lastAppearance.uiStyleMode
+            uiStyleMode = lastAppearance.uiStyleMode,
+            hasCustomWidgetBg = usableCustomBg != null,
+            widgetBgLuminance = lastAppearance.widgetBgLuminance
         )
 
         val openAppPi = PendingIntent.getActivity(
@@ -524,21 +585,39 @@ object SnowflakeWidgetUpdater {
             )
         }
 
-        val bgCache = mutableMapOf<WidgetLayoutTier, Bitmap>()
-        fun bgFor(tier: WidgetLayoutTier): Bitmap = bgCache.getOrPut(tier) {
-            val (w, h) = WidgetStyling.backgroundDimensionsFor(tier)
-            createFullBleedGradientBg(w, h, palette)
+        val bgCache = mutableMapOf<String, Bitmap>()
+        fun bgForDimensions(key: String, w: Int, h: Int): Bitmap = bgCache.getOrPut(key) {
+            if (usableCustomBg != null) {
+                createCroppedCustomBg(
+                    source = usableCustomBg,
+                    width = w,
+                    height = h,
+                    zoom = lastAppearance.widgetBgScale,
+                    focusX = lastAppearance.widgetBgFocusX,
+                    focusY = lastAppearance.widgetBgFocusY,
+                    opacity = lastAppearance.widgetOpacity,
+                    palette = palette
+                )
+            } else {
+                createFullBleedGradientBg(w, h, palette)
+            }
         }
 
-        fun buildForTier(tier: WidgetLayoutTier, reqBase: Int): RemoteViews {
+        fun buildForTier(
+            tier: WidgetLayoutTier,
+            reqBase: Int,
+            overrideDims: Pair<Int, Int>? = null
+        ): RemoteViews {
             val layoutId = when (tier) {
                 WidgetLayoutTier.SQUARE_2X2 -> R.layout.widget_square
                 WidgetLayoutTier.COMPACT_4X1 -> R.layout.widget_compact
                 WidgetLayoutTier.CARD_4X2 -> R.layout.widget_card
                 WidgetLayoutTier.LARGE_4X3 -> R.layout.widget_large
             }
+            val (bgW, bgH) = overrideDims ?: WidgetStyling.backgroundDimensionsFor(tier)
+            val cacheKey = "${tier.name}_${bgW}x${bgH}"
             return RemoteViews(context.packageName, layoutId).apply {
-                setImageViewBitmap(R.id.widget_bg, bgFor(tier))
+                setImageViewBitmap(R.id.widget_bg, bgForDimensions(cacheKey, bgW, bgH))
                 setInt(R.id.widget_border, "setColorFilter", palette.borderArgb)
                 setTextViewText(R.id.widget_title, snap.title)
                 setTextColor(R.id.widget_title, palette.titleArgb)
@@ -608,7 +687,10 @@ object SnowflakeWidgetUpdater {
                     val opts = manager.getAppWidgetOptions(widgetId)
                     val w = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250).toFloat()
                     val h = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, if (defaultTier == WidgetLayoutTier.COMPACT_4X1) 56 else 120).toFloat()
-                    buildForTier(WidgetStyling.resolveLayoutTier(w, h), reqBase)
+                    val dims = if (usableCustomBg != null) {
+                        WidgetImageCropMath.computeBoundedOutputSize(w, h)
+                    } else null
+                    buildForTier(WidgetStyling.resolveLayoutTier(w, h), reqBase, overrideDims = dims)
                 }
                 manager.updateAppWidget(widgetId, rv)
             }
@@ -616,6 +698,48 @@ object SnowflakeWidgetUpdater {
 
         updateProvider(SnowflakeCompactWidgetProvider::class.java, WidgetLayoutTier.COMPACT_4X1, reqBase = 200)
         updateProvider(SnowflakeCardWidgetProvider::class.java, WidgetLayoutTier.CARD_4X2, reqBase = 300)
+    }
+
+    private fun createCroppedCustomBg(
+        source: Bitmap,
+        width: Int,
+        height: Int,
+        zoom: Float,
+        focusX: Float,
+        focusY: Float,
+        opacity: Float,
+        palette: WidgetPalette
+    ): Bitmap {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val alphaByte = (opacity.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
+        if (alphaByte > 0) {
+            val crop = WidgetImageCropMath.computeCropRect(
+                srcW = source.width,
+                srcH = source.height,
+                targetW = width,
+                targetH = height,
+                zoom = zoom,
+                focusX = focusX,
+                focusY = focusY
+            )
+            val srcRect = Rect(crop.left, crop.top, crop.right, crop.bottom)
+            val dstRect = Rect(0, 0, width, height)
+            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                alpha = alphaByte
+            }
+            canvas.drawBitmap(source, srcRect, dstRect, imgPaint)
+            val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, 0f, height.toFloat(),
+                    palette.bgStartArgb,
+                    palette.bgEndArgb,
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrimPaint)
+        }
+        return bmp
     }
 
     /**

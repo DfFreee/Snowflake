@@ -399,7 +399,12 @@ fun MainScreen() {
         appearance.wallpaperDominantArgb,
         appearance.followArtworkColor,
         appearance.widgetStyle,
-        appearance.widgetOpacity
+        appearance.widgetOpacity,
+        appearance.hasCustomWidgetBg,
+        appearance.widgetBgVersion,
+        appearance.widgetBgScale,
+        appearance.widgetBgFocusX,
+        appearance.widgetBgFocusY
     ) {
         com.rcmiku.music.widget.SnowflakeWidgetUpdater.pushLastSnapshot(context)
     }

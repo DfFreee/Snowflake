@@ -37,6 +37,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -303,9 +304,11 @@ fun Lyric(
         }
     }
 
-    // 3-second manual browse protection window before auto-scroll resumes
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
+    // 3-second manual browse protection window driven ONLY by real user finger drags
+    // (never cancelled by our own programmatic animateScrollBy / animateScrollToItem).
+    val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(isUserDragging) {
+        if (isUserDragging) {
             autoScrollEnabled = false
         } else if (!autoScrollEnabled) {
             delay(LibraryPlaylistRules.LYRIC_MANUAL_SCROLL_HOLD_MS)
@@ -365,9 +368,12 @@ fun Lyric(
 
     val snapToCurrentLine: () -> Unit = {
         autoScrollEnabled = true
-        val targetIndex = maxOf(currentIndex - 2, 0)
-        coroutineScope.launch {
-            listState.animateScrollToItem(targetIndex)
+        val lastIndex = listState.layoutInfo.totalItemsCount - 1
+        if (lastIndex >= 0) {
+            val targetIndex = (currentIndex - 2).coerceIn(0, lastIndex)
+            coroutineScope.launch {
+                listState.animateScrollToItem(targetIndex)
+            }
         }
     }
 
@@ -500,10 +506,11 @@ fun Lyric(
                                 parsedLyrics.lines,
                                 effectiveLyricPositionMs
                             )
-                            LaunchedEffect(activeIndex, autoScrollEnabled) {
+                            LaunchedEffect(activeIndex, autoScrollEnabled, parsedLyrics.lines.size) {
                                 currentIndex = activeIndex
-                                if (autoScrollEnabled && activeIndex >= 0) {
-                                    val targetIndex = maxOf(activeIndex - 2, 0)
+                                val lastIndex = parsedLyrics.lines.lastIndex
+                                if (autoScrollEnabled && activeIndex >= 0 && lastIndex >= 0) {
+                                    val targetIndex = (activeIndex - 2).coerceIn(0, lastIndex)
                                     val visibleItem =
                                         listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
                                     if (visibleItem == null) {
@@ -574,10 +581,11 @@ fun Lyric(
                                 parsedLyrics.lines,
                                 effectiveLyricPositionMs
                             )
-                            LaunchedEffect(activeIndex, autoScrollEnabled) {
+                            LaunchedEffect(activeIndex, autoScrollEnabled, parsedLyrics.lines.size) {
                                 currentIndex = activeIndex
-                                if (autoScrollEnabled && activeIndex >= 0) {
-                                    val targetIndex = maxOf(activeIndex - 2, 0)
+                                val lastIndex = parsedLyrics.lines.lastIndex
+                                if (autoScrollEnabled && activeIndex >= 0 && lastIndex >= 0) {
+                                    val targetIndex = (activeIndex - 2).coerceIn(0, lastIndex)
                                     val visibleItem =
                                         listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
                                     if (visibleItem == null) {

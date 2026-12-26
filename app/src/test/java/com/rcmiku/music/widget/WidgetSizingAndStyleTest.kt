@@ -25,20 +25,34 @@ class WidgetSizingAndStyleTest {
     }
 
     @Test
-    fun generatesHighContrastDistinctPalettesAndRenamesStyles() {
+    fun generatesHighContrastDistinctPalettesAcrossThreeStyles() {
+        assertEquals(3, WidgetStyle.entries.size)
         assertEquals("跟随应用主题", WidgetStyle.SYSTEM_GLASS.label)
-        assertEquals("浅色透明", WidgetStyle.TRANSPARENT_LIGHT.label)
-        assertEquals("深色透明", WidgetStyle.TRANSPARENT_DARK.label)
         assertEquals("封面渐变", WidgetStyle.ARTWORK_GRADIENT.label)
+        assertEquals("自定义图片", WidgetStyle.CUSTOM_IMAGE.label)
 
         val sysLight = WidgetStyling.resolvePalette(WidgetStyle.SYSTEM_GLASS, 0.86f, isDarkTheme = false, artworkDominantArgb = 0xFF2D6CA2.toInt(), appAccentArgb = 0xFFD75A8A.toInt())
         val sysDark = WidgetStyling.resolvePalette(WidgetStyle.SYSTEM_GLASS, 0.86f, isDarkTheme = true, artworkDominantArgb = 0xFF2D6CA2.toInt(), appAccentArgb = 0xFFD75A8A.toInt())
-        val transLight = WidgetStyling.resolvePalette(WidgetStyle.TRANSPARENT_LIGHT, 0.40f, isDarkTheme = false, artworkDominantArgb = 0xFF2D6CA2.toInt(), appAccentArgb = 0xFFD75A8A.toInt())
-        val transDark = WidgetStyling.resolvePalette(WidgetStyle.TRANSPARENT_DARK, 0.40f, isDarkTheme = true, artworkDominantArgb = 0xFF2D6CA2.toInt(), appAccentArgb = 0xFFD75A8A.toInt())
         val artworkGrad = WidgetStyling.resolvePalette(WidgetStyle.ARTWORK_GRADIENT, 0.90f, isDarkTheme = false, artworkDominantArgb = 0xFF1A3C6E.toInt(), appAccentArgb = 0xFF1A3C6E.toInt())
+        val customDarkBg = WidgetStyling.resolvePalette(
+            WidgetStyle.CUSTOM_IMAGE, 0.90f, isDarkTheme = false,
+            artworkDominantArgb = 0xFF2D6CA2.toInt(), appAccentArgb = 0xFFD75A8A.toInt(),
+            hasCustomWidgetBg = true, widgetBgLuminance = 0.2f
+        )
+        val customLightBg = WidgetStyling.resolvePalette(
+            WidgetStyle.CUSTOM_IMAGE, 0.90f, isDarkTheme = true,
+            artworkDominantArgb = 0xFF2D6CA2.toInt(), appAccentArgb = 0xFFD75A8A.toInt(),
+            hasCustomWidgetBg = true, widgetBgLuminance = 0.85f
+        )
+        val customFallback = WidgetStyling.resolvePalette(
+            WidgetStyle.CUSTOM_IMAGE, 0.86f, isDarkTheme = false,
+            artworkDominantArgb = 0xFF2D6CA2.toInt(), appAccentArgb = 0xFFD75A8A.toInt(),
+            hasCustomWidgetBg = false
+        )
 
         assertNotEquals(sysLight.bgStartArgb, sysDark.bgStartArgb)
-        assertNotEquals(transLight.titleArgb, transDark.titleArgb)
+        assertNotEquals(customDarkBg.titleArgb, customLightBg.titleArgb)
+        assertEquals(sysLight.bgStartArgb, customFallback.bgStartArgb)
         assertTrue((artworkGrad.titleArgb and 0x00FFFFFF) > 0xE0E0E0)
     }
 
@@ -135,8 +149,16 @@ class WidgetSizingAndStyleTest {
     }
 
     @Test
-    fun material3AndLiquidGlassWidgetPalettesStayHighContrastAndDistinct() {
-        val m3 = WidgetStyling.resolvePalette(
+    fun material3AndLiquidGlassWidgetPalettesScaleOpacityLinearlyFromZeroToFull() {
+        val m3Low = WidgetStyling.resolvePalette(
+            style = WidgetStyle.SYSTEM_GLASS,
+            opacity = 0.0f,
+            isDarkTheme = false,
+            artworkDominantArgb = 0xFF6650A4.toInt(),
+            appAccentArgb = 0xFF6650A4.toInt(),
+            uiStyleMode = UiStyleMode.MATERIAL_3
+        )
+        val m3Mid = WidgetStyling.resolvePalette(
             style = WidgetStyle.SYSTEM_GLASS,
             opacity = 0.40f,
             isDarkTheme = false,
@@ -144,7 +166,7 @@ class WidgetSizingAndStyleTest {
             appAccentArgb = 0xFF6650A4.toInt(),
             uiStyleMode = UiStyleMode.MATERIAL_3
         )
-        val glass = WidgetStyling.resolvePalette(
+        val glassMid = WidgetStyling.resolvePalette(
             style = WidgetStyle.SYSTEM_GLASS,
             opacity = 0.40f,
             isDarkTheme = false,
@@ -152,10 +174,10 @@ class WidgetSizingAndStyleTest {
             appAccentArgb = 0xFF6650A4.toInt(),
             uiStyleMode = UiStyleMode.LIQUID_GLASS
         )
-        val m3Alpha = (m3.bgStartArgb ushr 24) and 0xFF
-        val glassAlpha = (glass.bgStartArgb ushr 24) and 0xFF
-        assertTrue("Expected M3 widget to be higher-opacity than glass ($m3Alpha vs $glassAlpha)", m3Alpha > glassAlpha)
-        assertTrue(WidgetStyling.wcagContrastRatio(m3.playIconArgb, m3.playCircleArgb) >= 4.5)
-        assertTrue(WidgetStyling.wcagContrastRatio(glass.playIconArgb, glass.playCircleArgb) >= 4.5)
+        assertEquals(0, (m3Low.bgStartArgb ushr 24) and 0xFF)
+        assertEquals((0.40f * 255f).toInt(), (m3Mid.bgStartArgb ushr 24) and 0xFF)
+        assertEquals((0.40f * 255f).toInt(), (glassMid.bgStartArgb ushr 24) and 0xFF)
+        assertTrue(WidgetStyling.wcagContrastRatio(m3Mid.playIconArgb, m3Mid.playCircleArgb) >= 4.5)
+        assertTrue(WidgetStyling.wcagContrastRatio(glassMid.playIconArgb, glassMid.playCircleArgb) >= 4.5)
     }
 }

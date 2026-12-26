@@ -122,6 +122,7 @@ object PlaybackSessionStore {
             items = capped,
             currentIndex = safeIdx,
             positionMs = safePos,
+            repeatMode = PlaybackOrderPolicy.normalizeLegacyRepeatMode(snapshot.repeatMode),
             playbackSpeed = safeSpeed
         )
     }

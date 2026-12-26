@@ -36,9 +36,17 @@ enum class GlassRenderMode(val label: String) {
 
 enum class WidgetStyle(val label: String) {
     SYSTEM_GLASS("跟随应用主题"),
-    TRANSPARENT_LIGHT("浅色透明"),
-    TRANSPARENT_DARK("深色透明"),
-    ARTWORK_GRADIENT("封面渐变")
+    ARTWORK_GRADIENT("封面渐变"),
+    CUSTOM_IMAGE("自定义图片");
+
+    companion object {
+        fun fromStoredName(raw: String?): WidgetStyle = when (raw?.trim()) {
+            "TRANSPARENT_LIGHT", "TRANSPARENT_DARK", SYSTEM_GLASS.name -> SYSTEM_GLASS
+            ARTWORK_GRADIENT.name -> ARTWORK_GRADIENT
+            CUSTOM_IMAGE.name -> CUSTOM_IMAGE
+            else -> SYSTEM_GLASS
+        }
+    }
 }
 
 data class AppearanceSettings(
@@ -66,6 +74,13 @@ data class AppearanceSettings(
     val wallpaperDominantArgb: Int = DEFAULT_DOMINANT_ARGB,
     val widgetStyle: WidgetStyle = WidgetStyle.SYSTEM_GLASS,
     val widgetOpacity: Float = DEFAULT_WIDGET_OPACITY,
+    val hasCustomWidgetBg: Boolean = false,
+    val widgetBgVersion: Long = 0L,
+    val widgetBgLuminance: Float = 0.25f,
+    val widgetBgDominantArgb: Int = DEFAULT_DOMINANT_ARGB,
+    val widgetBgScale: Float = DEFAULT_WIDGET_BG_SCALE,
+    val widgetBgFocusX: Float = DEFAULT_WIDGET_BG_FOCUS,
+    val widgetBgFocusY: Float = DEFAULT_WIDGET_BG_FOCUS,
     // Transient global Dynamic Island config (legacy offset/width/pause prefs ignored safely)
     val globalIslandEnabled: Boolean = false,
     val islandHideInLandscape: Boolean = true
@@ -81,9 +96,14 @@ data class AppearanceSettings(
         const val MAX_GLASS_OPACITY = 0.65f
         const val DEFAULT_GLASS_OPACITY = 0.24f
 
-        const val MIN_WIDGET_OPACITY = 0.15f
+        const val MIN_WIDGET_OPACITY = 0.0f
         const val MAX_WIDGET_OPACITY = 1.0f
         const val DEFAULT_WIDGET_OPACITY = 0.86f
+
+        const val MIN_WIDGET_BG_SCALE = 1.0f
+        const val MAX_WIDGET_BG_SCALE = 3.0f
+        const val DEFAULT_WIDGET_BG_SCALE = 1.0f
+        const val DEFAULT_WIDGET_BG_FOCUS = 0.5f
 
         const val MIN_WALLPAPER_SCALE = 1.0f
         const val MAX_WALLPAPER_SCALE = 2.0f
@@ -351,6 +371,13 @@ object AppearanceRepository {
     private val wallpaperDominantKey = intPreferencesKey("appearance_wallpaper_dominant_argb")
     private val widgetStyleKey = stringPreferencesKey("appearance_widget_style")
     private val widgetOpacityKey = floatPreferencesKey("appearance_widget_opacity")
+    private val hasCustomWidgetBgKey = booleanPreferencesKey("appearance_has_custom_widget_bg")
+    private val widgetBgVersionKey = longPreferencesKey("appearance_widget_bg_version")
+    private val widgetBgLuminanceKey = floatPreferencesKey("appearance_widget_bg_luminance")
+    private val widgetBgDominantKey = intPreferencesKey("appearance_widget_bg_dominant_argb")
+    private val widgetBgScaleKey = floatPreferencesKey("appearance_widget_bg_scale")
+    private val widgetBgFocusXKey = floatPreferencesKey("appearance_widget_bg_focus_x")
+    private val widgetBgFocusYKey = floatPreferencesKey("appearance_widget_bg_focus_y")
 
     private val globalIslandEnabledKey = booleanPreferencesKey("global_island_enabled")
     private val islandHideLandscapeKey = booleanPreferencesKey("global_island_hide_landscape")
@@ -404,11 +431,20 @@ object AppearanceRepository {
             wallpaperBottomLuminance = (prefs[wallpaperBottomLumKey] ?: prefs[wallpaperLuminanceKey] ?: 0.25f).coerceIn(0f, 1f),
             wallpaperDominantArgb = prefs[wallpaperDominantKey]
                 ?: AppearanceSettings.DEFAULT_DOMINANT_ARGB,
-            widgetStyle = runCatching {
-                WidgetStyle.valueOf(prefs[widgetStyleKey] ?: WidgetStyle.SYSTEM_GLASS.name)
-            }.getOrDefault(WidgetStyle.SYSTEM_GLASS),
+            widgetStyle = WidgetStyle.fromStoredName(prefs[widgetStyleKey]),
             widgetOpacity = (prefs[widgetOpacityKey] ?: AppearanceSettings.DEFAULT_WIDGET_OPACITY)
                 .coerceIn(AppearanceSettings.MIN_WIDGET_OPACITY, AppearanceSettings.MAX_WIDGET_OPACITY),
+            hasCustomWidgetBg = prefs[hasCustomWidgetBgKey] ?: false,
+            widgetBgVersion = prefs[widgetBgVersionKey] ?: 0L,
+            widgetBgLuminance = (prefs[widgetBgLuminanceKey] ?: 0.25f).coerceIn(0f, 1f),
+            widgetBgDominantArgb = prefs[widgetBgDominantKey]
+                ?: AppearanceSettings.DEFAULT_DOMINANT_ARGB,
+            widgetBgScale = (prefs[widgetBgScaleKey] ?: AppearanceSettings.DEFAULT_WIDGET_BG_SCALE)
+                .coerceIn(AppearanceSettings.MIN_WIDGET_BG_SCALE, AppearanceSettings.MAX_WIDGET_BG_SCALE),
+            widgetBgFocusX = (prefs[widgetBgFocusXKey] ?: AppearanceSettings.DEFAULT_WIDGET_BG_FOCUS)
+                .coerceIn(0f, 1f),
+            widgetBgFocusY = (prefs[widgetBgFocusYKey] ?: AppearanceSettings.DEFAULT_WIDGET_BG_FOCUS)
+                .coerceIn(0f, 1f),
             globalIslandEnabled = prefs[globalIslandEnabledKey] ?: false,
             islandHideInLandscape = prefs[islandHideLandscapeKey] ?: true
         )
@@ -446,6 +482,14 @@ object AppearanceRepository {
             prefs[widgetStyleKey] = next.widgetStyle.name
             prefs[widgetOpacityKey] = next.widgetOpacity
                 .coerceIn(AppearanceSettings.MIN_WIDGET_OPACITY, AppearanceSettings.MAX_WIDGET_OPACITY)
+            prefs[hasCustomWidgetBgKey] = next.hasCustomWidgetBg
+            prefs[widgetBgVersionKey] = next.widgetBgVersion
+            prefs[widgetBgLuminanceKey] = next.widgetBgLuminance.coerceIn(0f, 1f)
+            prefs[widgetBgDominantKey] = next.widgetBgDominantArgb
+            prefs[widgetBgScaleKey] = next.widgetBgScale
+                .coerceIn(AppearanceSettings.MIN_WIDGET_BG_SCALE, AppearanceSettings.MAX_WIDGET_BG_SCALE)
+            prefs[widgetBgFocusXKey] = next.widgetBgFocusX.coerceIn(0f, 1f)
+            prefs[widgetBgFocusYKey] = next.widgetBgFocusY.coerceIn(0f, 1f)
             prefs[globalIslandEnabledKey] = next.globalIslandEnabled
             prefs[islandHideLandscapeKey] = next.islandHideInLandscape
         }

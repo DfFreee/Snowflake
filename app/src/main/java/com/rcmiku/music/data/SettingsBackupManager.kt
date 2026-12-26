@@ -192,8 +192,7 @@ object SettingsBackupManager {
                 manualScrimAlpha = dto.manualScrimAlpha,
                 followArtworkColor = dto.followArtworkColor,
                 listTextReadabilityBackdrop = dto.listTextReadabilityBackdrop,
-                widgetStyle = runCatching { WidgetStyle.valueOf(dto.widgetStyle) }
-                    .getOrDefault(current.widgetStyle),
+                widgetStyle = WidgetStyle.fromStoredName(dto.widgetStyle),
                 widgetOpacity = dto.widgetOpacity
                     .coerceIn(AppearanceSettings.MIN_WIDGET_OPACITY, AppearanceSettings.MAX_WIDGET_OPACITY),
                 globalIslandEnabled = dto.globalIslandEnabled,

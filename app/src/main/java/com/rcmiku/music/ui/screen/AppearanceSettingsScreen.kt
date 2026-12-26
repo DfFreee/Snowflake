@@ -5,9 +5,12 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,9 +27,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
@@ -49,23 +55,33 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.rcmiku.music.LocalPlayerState
@@ -83,6 +99,9 @@ import com.rcmiku.music.appearance.WallpaperReadability
 import com.rcmiku.music.appearance.WallpaperRepository
 import com.rcmiku.music.appearance.WidgetStyle
 import com.rcmiku.music.widget.SnowflakeWidgetUpdater
+import com.rcmiku.music.widget.WidgetBackgroundStore
+import com.rcmiku.music.widget.WidgetImageCropMath
+import com.rcmiku.music.widget.WidgetStyling
 import com.rcmiku.music.appearance.UiStyleMode
 import com.rcmiku.music.ui.designsystem.SnowflakeActionButton
 import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
@@ -100,6 +119,8 @@ import com.rcmiku.music.ui.glass.PreblurredGlassBackdrop
 import com.rcmiku.music.ui.glass.SnowflakeBackdropLayer
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.icons.GraphicEq
+import com.rcmiku.music.ui.icons.SkipNextFill
+import com.rcmiku.music.ui.icons.SkipPreviousFill
 import com.rcmiku.music.ui.navigation.Screen
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.Dispatchers
@@ -783,82 +804,14 @@ fun AppearanceSettingsScreen(
             }
 
             item {
-                SnowflakeGlassSurface(
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "桌面小组件样式",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "修改后立即刷新桌面上的小组件，拖动缩放可自动切换排版",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        val widgetStyles = WidgetStyle.entries
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            widgetStyles.chunked(2).forEach { pair ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    pair.forEach { style ->
-                                        val selected = settings.widgetStyle == style
-                                        SnowflakeSecondaryButton(
-                                            highlighted = selected,
-                                            onClick = {
-                                                scope.launch {
-                                                    AppearanceRepository.update(context) {
-                                                        it.copy(widgetStyle = style)
-                                                    }
-                                                    SnowflakeWidgetUpdater.refreshStyleAndOpacity(
-                                                        context,
-                                                        style,
-                                                        settings.widgetOpacity
-                                                    )
-                                                }
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text(
-                                                text = style.label,
-                                                maxLines = 1,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        LabeledSlider(
-                            label = "小组件不透明度",
-                            valueLabel = "${(settings.widgetOpacity * 100).roundToInt()}%",
-                            value = settings.widgetOpacity,
-                            range = AppearanceSettings.MIN_WIDGET_OPACITY..AppearanceSettings.MAX_WIDGET_OPACITY,
-                            onValueChange = { v ->
-                                SnowflakeWidgetUpdater.refreshStyleAndOpacity(
-                                    context,
-                                    settings.widgetStyle,
-                                    v
-                                )
-                                scope.launch {
-                                    AppearanceRepository.update(context) {
-                                        it.copy(widgetOpacity = v)
-                                    }
-                                }
-                            }
-                        )
+                WidgetAppearanceCard(
+                    settings = settings,
+                    isDark = isDark,
+                    accentColor = accentColor,
+                    onOpenPickerToast = { msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
-                }
+                )
             }
 
             item {
@@ -868,6 +821,485 @@ fun AppearanceSettingsScreen(
                         .navigationBarsPadding()
                 )
             }
+        }
+    }
+}
+
+private enum class WidgetPreviewRatio(val label: String, val aspect: Float, val isSquare: Boolean) {
+    CARD_4X2("4×2 卡片", 2.0f, false),
+    COMPACT_4X1("4×1 迷你条", 4.0f, false),
+    SQUARE_2X2("2×2 方形", 1.0f, true)
+}
+
+@Composable
+private fun WidgetAppearanceCard(
+    settings: AppearanceSettings,
+    isDark: Boolean,
+    accentColor: Color,
+    onOpenPickerToast: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var widgetBgBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var previewRatioIndex by remember { mutableIntStateOf(0) }
+    var liveScale by remember(settings.widgetBgVersion) { mutableFloatStateOf(settings.widgetBgScale) }
+    var liveFocusX by remember(settings.widgetBgVersion) { mutableFloatStateOf(settings.widgetBgFocusX) }
+    var liveFocusY by remember(settings.widgetBgVersion) { mutableFloatStateOf(settings.widgetBgFocusY) }
+
+    LaunchedEffect(settings.widgetBgScale, settings.widgetBgFocusX, settings.widgetBgFocusY) {
+        liveScale = settings.widgetBgScale
+        liveFocusX = settings.widgetBgFocusX
+        liveFocusY = settings.widgetBgFocusY
+    }
+
+    LaunchedEffect(settings.widgetStyle, settings.hasCustomWidgetBg, settings.widgetBgVersion) {
+        if (settings.hasCustomWidgetBg && settings.widgetStyle == WidgetStyle.CUSTOM_IMAGE) {
+            widgetBgBitmap = withContext(Dispatchers.IO) {
+                WidgetBackgroundStore.loadOriginalBitmap(context)?.asImageBitmap()
+            }
+        } else if (!settings.hasCustomWidgetBg) {
+            widgetBgBitmap = null
+        }
+    }
+
+    val widgetBgPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                WidgetBackgroundStore.importAndSave(context, uri)
+                    .onSuccess {
+                        SnowflakeWidgetUpdater.invalidateCustomBgCache()
+                        SnowflakeWidgetUpdater.pushLastSnapshot(context)
+                        onOpenPickerToast("已设置小组件背景，可拖动或缩放调整构图")
+                    }
+                    .onFailure { err ->
+                        onOpenPickerToast(err.message ?: "无法读取所选图片")
+                    }
+            }
+        }
+    }
+
+    var pendingTransformSave by remember { mutableStateOf<Triple<Float, Float, Float>?>(null) }
+    LaunchedEffect(pendingTransformSave) {
+        val pending = pendingTransformSave ?: return@LaunchedEffect
+        delay(120L)
+        AppearanceRepository.update(context) {
+            it.copy(
+                widgetBgScale = pending.first,
+                widgetBgFocusX = pending.second,
+                widgetBgFocusY = pending.third
+            )
+        }
+        pendingTransformSave = null
+    }
+
+    val persistTransform: (Float, Float, Float) -> Unit = { scale, fx, fy ->
+        val clampedS = WidgetImageCropMath.clampZoom(scale)
+        val clampedX = WidgetImageCropMath.clampFocus(fx)
+        val clampedY = WidgetImageCropMath.clampFocus(fy)
+        SnowflakeWidgetUpdater.refreshCustomBgTransform(context, clampedS, clampedX, clampedY)
+        pendingTransformSave = Triple(clampedS, clampedX, clampedY)
+    }
+
+    SnowflakeGlassSurface(
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "桌面小组件样式",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "修改后立即刷新桌面上的小组件，拖动缩放保持等比零拉伸",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                WidgetStyle.entries.forEach { style ->
+                    val selected = settings.widgetStyle == style
+                    SnowflakeSecondaryButton(
+                        highlighted = selected,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp),
+                        onClick = {
+                            scope.launch {
+                                AppearanceRepository.update(context) {
+                                    it.copy(widgetStyle = style)
+                                }
+                                SnowflakeWidgetUpdater.refreshStyleAndOpacity(
+                                    context,
+                                    style,
+                                    settings.widgetOpacity
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = style.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+
+            if (settings.widgetStyle == WidgetStyle.CUSTOM_IMAGE) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SnowflakeActionButton(
+                            onClick = {
+                                widgetBgPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (settings.hasCustomWidgetBg) "更换图片" else "从相册选图",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        if (settings.hasCustomWidgetBg) {
+                            SnowflakeSecondaryButton(
+                                onClick = {
+                                    scope.launch {
+                                        WidgetBackgroundStore.clear(context)
+                                        widgetBgBitmap = null
+                                        SnowflakeWidgetUpdater.invalidateCustomBgCache()
+                                        SnowflakeWidgetUpdater.pushLastSnapshot(context)
+                                        onOpenPickerToast("已移除自定义小组件背景")
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = "移除图片",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("移除图片", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+
+                    val previewBmp = widgetBgBitmap
+                    if (settings.hasCustomWidgetBg && previewBmp != null) {
+                        val ratios = WidgetPreviewRatio.entries
+                        val activeRatio = ratios[previewRatioIndex.coerceIn(0, ratios.lastIndex)]
+                        SnowflakeSegmentedRow(
+                            items = ratios,
+                            selectedIndex = previewRatioIndex.coerceIn(0, ratios.lastIndex),
+                            onSelectedIndexChange = { previewRatioIndex = it },
+                            label = { it.label }
+                        )
+
+                        val previewPalette = remember(
+                            settings.widgetOpacity,
+                            settings.widgetBgLuminance,
+                            isDark,
+                            accentColor
+                        ) {
+                            WidgetStyling.resolvePalette(
+                                style = WidgetStyle.CUSTOM_IMAGE,
+                                opacity = settings.widgetOpacity,
+                                isDarkTheme = isDark,
+                                artworkDominantArgb = accentColor.toArgb(),
+                                appAccentArgb = accentColor.toArgb(),
+                                uiStyleMode = settings.uiStyleMode,
+                                hasCustomWidgetBg = true,
+                                widgetBgLuminance = settings.widgetBgLuminance
+                            )
+                        }
+
+                        var previewBoxSize by remember { mutableStateOf(IntSize.Zero) }
+                        val latestScale by rememberUpdatedState(liveScale)
+                        val latestFocusX by rememberUpdatedState(liveFocusX)
+                        val latestFocusY by rememberUpdatedState(liveFocusY)
+                        val latestSize by rememberUpdatedState(previewBoxSize)
+
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .then(
+                                        if (activeRatio.isSquare) {
+                                            Modifier.width(156.dp)
+                                        } else {
+                                            Modifier.fillMaxWidth()
+                                        }
+                                    )
+                                    .aspectRatio(activeRatio.aspect)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(Color.Transparent)
+                                    .border(
+                                        width = 1.dp,
+                                        color = Color(previewPalette.borderArgb),
+                                        shape = RoundedCornerShape(22.dp)
+                                    )
+                                    .onSizeChanged { previewBoxSize = it }
+                                    .pointerInput(previewBmp, activeRatio) {
+                                        detectTransformGestures { _, pan, zoomChange, _ ->
+                                            val nextScale = WidgetImageCropMath.clampZoom(latestScale * zoomChange)
+                                            val (nextFx, nextFy) = WidgetImageCropMath.applyDragToFocus(
+                                                focusX = latestFocusX,
+                                                focusY = latestFocusY,
+                                                dragDeltaX = pan.x,
+                                                dragDeltaY = pan.y,
+                                                previewWidthPx = latestSize.width.toFloat(),
+                                                previewHeightPx = latestSize.height.toFloat(),
+                                                srcW = previewBmp.width,
+                                                srcH = previewBmp.height,
+                                                zoom = nextScale
+                                            )
+                                            liveScale = nextScale
+                                            liveFocusX = nextFx
+                                            liveFocusY = nextFy
+                                            persistTransform(nextScale, nextFx, nextFy)
+                                        }
+                                    }
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val opacity = settings.widgetOpacity.coerceIn(0f, 1f)
+                                    if (opacity > 0.001f) {
+                                        val dstW = size.width.roundToInt().coerceAtLeast(1)
+                                        val dstH = size.height.roundToInt().coerceAtLeast(1)
+                                        val crop = WidgetImageCropMath.computeCropRect(
+                                            srcW = previewBmp.width,
+                                            srcH = previewBmp.height,
+                                            targetW = dstW,
+                                            targetH = dstH,
+                                            zoom = liveScale,
+                                            focusX = liveFocusX,
+                                            focusY = liveFocusY
+                                        )
+                                        drawImage(
+                                            image = previewBmp,
+                                            srcOffset = IntOffset(crop.left, crop.top),
+                                            srcSize = IntSize(crop.width, crop.height),
+                                            dstOffset = IntOffset.Zero,
+                                            dstSize = IntSize(dstW, dstH),
+                                            alpha = opacity
+                                        )
+                                        drawRect(
+                                            brush = Brush.verticalGradient(
+                                                colors = listOf(
+                                                    Color(previewPalette.bgStartArgb),
+                                                    Color(previewPalette.bgEndArgb)
+                                                )
+                                            )
+                                        )
+                                    }
+                                }
+
+                                // Simulated widget overlay (WYSIWYG readability & crop check)
+                                if (activeRatio.isSquare) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(previewPalette.playCircleArgb).copy(alpha = 0.28f))
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = "Snowflake",
+                                            maxLines = 1,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(previewPalette.titleArgb)
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = SkipPreviousFill,
+                                                contentDescription = null,
+                                                tint = Color(previewPalette.iconArgb),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(previewPalette.playCircleArgb)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.PlayArrow,
+                                                    contentDescription = null,
+                                                    tint = Color(previewPalette.playIconArgb),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = SkipNextFill,
+                                                contentDescription = null,
+                                                tint = Color(previewPalette.iconArgb),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(if (activeRatio == WidgetPreviewRatio.COMPACT_4X1) 42.dp else 64.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(Color(previewPalette.playCircleArgb).copy(alpha = 0.28f))
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "正在播放预览",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(previewPalette.titleArgb)
+                                            )
+                                            Text(
+                                                text = "Snowflake · 轻盈听歌",
+                                                maxLines = 1,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(previewPalette.subtitleArgb)
+                                            )
+                                        }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = SkipPreviousFill,
+                                                contentDescription = null,
+                                                tint = Color(previewPalette.iconArgb),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(previewPalette.playCircleArgb)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.PlayArrow,
+                                                    contentDescription = null,
+                                                    tint = Color(previewPalette.playIconArgb),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = SkipNextFill,
+                                                contentDescription = null,
+                                                tint = Color(previewPalette.iconArgb),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "双指缩放 · 单指拖动调整主角位置",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            SnowflakeSecondaryButton(
+                                onClick = {
+                                    liveScale = 1.0f
+                                    liveFocusX = 0.5f
+                                    liveFocusY = 0.5f
+                                    persistTransform(1.0f, 0.5f, 0.5f)
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "重置居中",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("重置居中", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+
+                        LabeledSlider(
+                            label = "图片缩放倍率",
+                            valueLabel = String.format(java.util.Locale.ROOT, "%.2f×", liveScale),
+                            value = liveScale,
+                            range = AppearanceSettings.MIN_WIDGET_BG_SCALE..AppearanceSettings.MAX_WIDGET_BG_SCALE,
+                            onValueChange = { next ->
+                                liveScale = next
+                                persistTransform(next, liveFocusX, liveFocusY)
+                            }
+                        )
+                    } else {
+                        Text(
+                            text = "尚未选择小组件图片，当前将自动回退为「跟随应用主题」效果。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            LabeledSlider(
+                label = "小组件不透明度",
+                valueLabel = "${(settings.widgetOpacity * 100).roundToInt()}%",
+                value = settings.widgetOpacity,
+                range = AppearanceSettings.MIN_WIDGET_OPACITY..AppearanceSettings.MAX_WIDGET_OPACITY,
+                onValueChange = { v ->
+                    SnowflakeWidgetUpdater.refreshStyleAndOpacity(
+                        context,
+                        settings.widgetStyle,
+                        v
+                    )
+                    scope.launch {
+                        AppearanceRepository.update(context) {
+                            it.copy(widgetOpacity = v)
+                        }
+                    }
+                }
+            )
         }
     }
 }
