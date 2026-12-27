@@ -107,6 +107,7 @@ import com.rcmiku.music.constants.alwaysSkipPreviousKey
 import com.rcmiku.music.constants.audioCacheMaxSizeKey
 import com.rcmiku.music.constants.audioQualityKey
 import com.rcmiku.music.constants.autoCheckUpdateKey
+import com.rcmiku.music.constants.autoResumeAfterExternalAudioKey
 import com.rcmiku.music.constants.autoSkipNextOnErrorKey
 import com.rcmiku.music.constants.biliAudioFallbackKey
 import com.rcmiku.music.constants.dynamicThemeColorKey
@@ -190,6 +191,7 @@ fun SettingsScreen(navController: NavHostController) {
     var floatingLyricShowTrans by rememberPreference(floatingLyricShowTranslationKey, true)
     var floatingLyricLocked by rememberPreference(floatingLyricLockedKey, false)
     var pauseOnOtherMediaAudio by rememberPreference(pauseOnOtherMediaAudioKey, true)
+    var autoResumeAfterExternalAudio by rememberPreference(autoResumeAfterExternalAudioKey, true)
     var audioCacheMaxSize by rememberPreference(
         audioCacheMaxSizeKey,
         AudioCache.DEFAULT_MAX_SIZE_BYTES,
@@ -407,13 +409,30 @@ fun SettingsScreen(navController: NavHostController) {
         ),
         SettingItemData(
             title = "其他软件播放视频/音频时自动暂停",
-            subtitle = "看视频等长期失焦自动暂停且不自播；微信语音等短打断结束自动恢复，手动暂停绝不自播",
+            subtitle = "刷 B 站、抖音、Telegram 等软件出声时礼貌暂停，不互相叠音",
             imageVector = PlayPause,
             trailingContent = {
                 SnowflakeSwitch(checked = pauseOnOtherMediaAudio, onCheckedChange = { pauseOnOtherMediaAudio = it })
                 Spacer(Modifier.width(12.dp))
             },
             onClick = { pauseOnOtherMediaAudio = !pauseOnOtherMediaAudio }
+        ),
+        SettingItemData(
+            title = "外部播完自动恢复播放",
+            subtitle = "仅在听歌中被打断时生效；看视频前手动暂停绝不自动续播",
+            imageVector = PlayPause,
+            enabled = pauseOnOtherMediaAudio,
+            trailingContent = {
+                SnowflakeSwitch(
+                    checked = autoResumeAfterExternalAudio,
+                    enabled = pauseOnOtherMediaAudio,
+                    onCheckedChange = { autoResumeAfterExternalAudio = it }
+                )
+                Spacer(Modifier.width(12.dp))
+            },
+            onClick = if (pauseOnOtherMediaAudio) {
+                { autoResumeAfterExternalAudio = !autoResumeAfterExternalAudio }
+            } else null
         ),
         SettingItemData(
             title = "通知栏按钮缩小适配",
@@ -877,6 +896,7 @@ fun SettingsScreen(navController: NavHostController) {
                     description = item.subtitle,
                     shape = getItemShape(playbackItems.getOrNull(index - 1), playbackItems.getOrNull(index + 1), SettingItemCorner, SettingItemSubCorner),
                     imageVector = item.imageVector,
+                    enabled = item.enabled,
                     onClick = item.onClick,
                     trailingContent = item.trailingContent
                 )
@@ -1167,6 +1187,7 @@ fun SettingCard(
     description: String? = null,
     imageVector: ImageVector,
     shape: Shape,
+    enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     trailingContent: @Composable (() -> Unit)? = null,
 ) {
@@ -1179,6 +1200,7 @@ fun SettingCard(
             imageVector = imageVector,
             title = title,
             description = description,
+            enabled = enabled,
             onClick = onClick,
             trailingContent = trailingContent
         )
@@ -1191,22 +1213,28 @@ fun SettingItem(
     imageVector: ImageVector,
     title: String,
     description: String? = null,
+    enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     trailingContent: @Composable (() -> Unit)? = null
 ) {
     val cardColors = rememberAdaptiveGlassContentColors(WallpaperZone.MID)
+    val contentAlpha = if (enabled) 1f else 0.45f
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = SettingItemHeight)
-            .combinedClickable(onClick = { onClick?.invoke() }),
+            .combinedClickable(
+                enabled = enabled && onClick != null,
+                onClick = { onClick?.invoke() }
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Image(
             imageVector = imageVector,
             contentDescription = null,
             colorFilter = ColorFilter.tint(
-                if (cardColors.isLightOnDark) Color(0xFFAAD8FF) else MaterialTheme.colorScheme.primary
+                (if (cardColors.isLightOnDark) Color(0xFFAAD8FF) else MaterialTheme.colorScheme.primary)
+                    .copy(alpha = contentAlpha)
             ),
             modifier = Modifier.padding(start = 12.dp)
         )
@@ -1218,7 +1246,7 @@ fun SettingItem(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = cardColors.primaryContent,
+                color = cardColors.primaryContent.copy(alpha = contentAlpha),
                 overflow = TextOverflow.Ellipsis,
                 maxLines = 1
             )
@@ -1226,7 +1254,7 @@ fun SettingItem(
                 Text(
                     text = description,
                     style = MaterialTheme.typography.titleSmall,
-                    color = cardColors.secondaryContent
+                    color = cardColors.secondaryContent.copy(alpha = contentAlpha)
                 )
             }
         }
@@ -1238,6 +1266,7 @@ data class SettingItemData(
     val title: String,
     val subtitle: String? = null,
     val imageVector: ImageVector,
+    val enabled: Boolean = true,
     val onClick: (() -> Unit)? = null,
     val trailingContent: @Composable (() -> Unit)? = null
 )

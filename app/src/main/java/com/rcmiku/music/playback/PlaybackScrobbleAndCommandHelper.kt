@@ -147,15 +147,25 @@ internal class PlaybackScrobbleAndCommandHelper(
 
     fun toggleBiliLike(currentItem: MediaItem, bvid: String) {
         val meta = currentItem.mediaMetadata
+        val extras = meta.extras
+        val cid = extras?.getLong(MediaSessionConstants.EXTRA_BILI_CID)?.takeIf { it > 0L }
+            ?: BiliMediaId.parseCid(currentItem.mediaId)
+        val pageIndex = extras?.getInt(MediaSessionConstants.EXTRA_BILI_PAGE_INDEX, 0) ?: 0
+        val partTitle = extras?.getString(MediaSessionConstants.EXTRA_BILI_PART_TITLE).orEmpty()
+        val totalPages = extras?.getInt(MediaSessionConstants.EXTRA_BILI_TOTAL_PAGES, 0) ?: 0
         val track = BiliFavoriteTrack(
             bvid = bvid,
             title = meta.title?.toString().orEmpty(),
-            author = meta.extras?.getString(MediaSessionConstants.EXTRA_BILI_AUTHOR)
+            author = extras?.getString(MediaSessionConstants.EXTRA_BILI_AUTHOR)
                 ?: meta.artist?.toString().orEmpty(),
-            coverUrl = meta.extras?.getString(MediaSessionConstants.EXTRA_BILI_COVER)
+            coverUrl = extras?.getString(MediaSessionConstants.EXTRA_BILI_COVER)
                 ?: meta.artworkUri?.toString().orEmpty(),
-            durationSec = ((meta.extras?.getLong(MediaSessionConstants.EXTRA_DURATION_MS) ?: 0L) / 1000L)
-                .toInt().coerceAtLeast(0)
+            durationSec = ((extras?.getLong(MediaSessionConstants.EXTRA_DURATION_MS) ?: 0L) / 1000L)
+                .toInt().coerceAtLeast(0),
+            cid = cid,
+            pageIndex = pageIndex,
+            partTitle = partTitle,
+            totalPages = totalPages
         )
         scope.launch {
             val liked = BiliFavoriteStore.toggle(context, track)
@@ -208,11 +218,16 @@ internal class PlaybackScrobbleAndCommandHelper(
                     val bvid = args.getString(MediaSessionConstants.EXTRA_BILI_BVID)?.trim()
                     val updatedMap = customSourcesRef.get().toMutableMap()
                     val newOverride = if (!bvid.isNullOrBlank()) {
+                        val cid = args.getLong(MediaSessionConstants.EXTRA_BILI_CID, 0L).takeIf { it > 0L }
                         BiliSourceOverride(
                             bvid = bvid,
                             title = args.getString(MediaSessionConstants.EXTRA_BILI_TITLE).orEmpty(),
                             author = args.getString(MediaSessionConstants.EXTRA_BILI_AUTHOR).orEmpty(),
-                            durationSec = args.getInt(MediaSessionConstants.EXTRA_BILI_DURATION_SEC, 0)
+                            durationSec = args.getInt(MediaSessionConstants.EXTRA_BILI_DURATION_SEC, 0),
+                            cid = cid,
+                            pageIndex = args.getInt(MediaSessionConstants.EXTRA_BILI_PAGE_INDEX, 0),
+                            partTitle = args.getString(MediaSessionConstants.EXTRA_BILI_PART_TITLE).orEmpty(),
+                            totalPages = args.getInt(MediaSessionConstants.EXTRA_BILI_TOTAL_PAGES, 0)
                         ).also { updatedMap[songId] = it }
                     } else {
                         updatedMap.remove(songId)
@@ -230,7 +245,8 @@ internal class PlaybackScrobbleAndCommandHelper(
                             cur,
                             newOverride?.bvid,
                             audioQualityProvider(),
-                            sourceReloadRev.incrementAndGet()
+                            sourceReloadRev.incrementAndGet(),
+                            overrideCid = newOverride?.cid
                         )
                         onSyncAudioOffload(player, reloaded)
                         player.replaceMediaItem(player.currentMediaItemIndex, reloaded)

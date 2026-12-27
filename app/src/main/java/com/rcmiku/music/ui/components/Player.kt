@@ -103,11 +103,16 @@ import com.rcmiku.music.data.CustomAudioSourceStore
 import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.DislikedTrackRepository
 import com.rcmiku.music.data.favoriteSongIdsDatastore
+import com.rcmiku.music.data.BiliFavoriteTrack
+import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.removeSongAndAdvance
 import com.rcmiku.music.extensions.toMediaItem
 import com.rcmiku.music.island.FloatingLyricOverlayController
 import com.rcmiku.music.local.LocalMediaId
+import com.rcmiku.music.playback.BiliAudioFallbackClient
+import com.rcmiku.music.playback.BiliCandidate
 import com.rcmiku.music.playback.BiliMediaId
+import com.rcmiku.music.playback.BiliVideoPage
 import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.playback.PlaybackOrderMode
 import com.rcmiku.music.playback.PlaybackOrderPolicy
@@ -173,8 +178,14 @@ fun Player(
         PlaybackOrderMode.REPEAT_ONE -> RepeatOne
     }
     val mediaId = playerState?.currentMediaItem?.mediaId
+    val currentExtras = playerState?.currentMediaItem?.mediaMetadata?.extras
     val isLocalTrack = LocalMediaId.isLocal(mediaId)
-    val biliBvid = BiliMediaId.parseBvid(mediaId)
+    val biliRef = BiliMediaId.parseRef(mediaId)
+    val biliBvid = biliRef?.bvid
+    val biliCid = currentExtras?.getLong(MediaSessionConstants.EXTRA_BILI_CID)?.takeIf { it > 0L }
+        ?: biliRef?.cid
+    val biliPageIndex = currentExtras?.getInt(MediaSessionConstants.EXTRA_BILI_PAGE_INDEX, 0) ?: 0
+    val biliTotalPages = currentExtras?.getInt(MediaSessionConstants.EXTRA_BILI_TOTAL_PAGES, 0) ?: 0
     val isBiliTrack = biliBvid != null
     val onlineSongId = LocalMediaId.parseOnlineSongId(mediaId)
     val isIntelligenceMode by IntelligenceModeState.active.collectAsState()
@@ -189,6 +200,9 @@ fun Player(
     var openPlayerBottomSheet by rememberSaveable { mutableStateOf(false) }
     var openAddToPlaylistSheet by rememberSaveable { mutableStateOf(false) }
     var openSourcePicker by rememberSaveable { mutableStateOf(false) }
+    var partPickerCandidate by remember { mutableStateOf<BiliCandidate?>(null) }
+    var partPickerPages by remember { mutableStateOf<List<BiliVideoPage>>(emptyList()) }
+    var isLoadingBiliParts by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val customSources by remember { CustomAudioSourceStore.observeAll(context) }
         .collectAsState(initial = emptyMap())
@@ -207,9 +221,38 @@ fun Player(
         context.favoriteSongIdsDatastore.data.map { it.songIdsList }
     }.collectAsState(emptyList())
     val isLiked = when {
-        biliBvid != null -> biliBvid.lowercase() in biliFavBvids
+        biliRef != null -> BiliMediaId.favoriteKey(biliRef.bvid, biliCid) in biliFavBvids
         onlineSongId != null -> songIds.contains(onlineSongId)
         else -> false
+    }
+
+    val openBiliPartSwitcher: () -> Unit = {
+        val targetBvid = biliBvid
+        if (targetBvid != null && !isLoadingBiliParts) {
+            isLoadingBiliParts = true
+            coroutineScope.launch {
+                val pages = BiliAudioFallbackClient.fetchVideoPages(targetBvid).getOrDefault(emptyList())
+                isLoadingBiliParts = false
+                if (pages.size > 1) {
+                    val rawTitle = mediaMetadata.title?.toString().orEmpty()
+                    val baseTitle = if (rawTitle.contains(" · ")) rawTitle.substringAfter(" · ") else rawTitle
+                    partPickerCandidate = BiliCandidate(
+                        bvid = targetBvid,
+                        title = baseTitle.ifBlank { targetBvid },
+                        author = currentExtras?.getString(MediaSessionConstants.EXTRA_BILI_AUTHOR)
+                            ?: mediaMetadata.artist?.toString().orEmpty(),
+                        coverUrl = currentExtras?.getString(MediaSessionConstants.EXTRA_BILI_COVER)
+                            ?: mediaMetadata.artworkUri?.toString().orEmpty(),
+                        durationSec = ((currentExtras?.getLong(MediaSessionConstants.EXTRA_DURATION_MS) ?: 0L) / 1000L)
+                            .toInt().coerceAtLeast(0),
+                        score = 0
+                    )
+                    partPickerPages = pages
+                } else {
+                    DislikeFeedbackBus.showMessage("当前视频仅有 1 个分 P")
+                }
+            }
+        }
     }
 
     val screenHeight = LocalConfiguration.current.screenHeightDp
@@ -360,6 +403,25 @@ fun Player(
                                 }
                             }
                             val usingBili = isBiliTrack || activeBiliOverride != null
+                            if (isBiliTrack && biliTotalPages > 1) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f),
+                                    border = subtleChromeBorder,
+                                    shadowElevation = 2.dp,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable(onClick = openBiliPartSwitcher)
+                                ) {
+                                    Text(
+                                        text = "P${if (biliPageIndex > 0) biliPageIndex else 1}/$biliTotalPages ▾",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
                             Surface(
                                 shape = RoundedCornerShape(50),
                                 color = if (usingBili) {
@@ -894,7 +956,8 @@ fun Player(
                     navController.navigate(AlbumNav(albumId = albumId))
                     onBackPressed()
                 }
-            }
+            },
+            onSwitchBiliPart = if (isBiliTrack && biliTotalPages > 1) openBiliPartSwitcher else null
         )
 
         if (!isLocalTrack && (onlineSongId != null || isBiliTrack)) {
@@ -908,11 +971,14 @@ fun Player(
                     ?: mediaMetadata.extras?.getLong(MediaSessionConstants.EXTRA_DURATION_MS)
                     ?: duration.coerceAtLeast(0L),
                 activeBiliBvid = biliBvid,
-                onPickBiliCandidate = if (isBiliTrack) { candidate ->
+                onPickBiliPage = if (isBiliTrack) { candidate, page, totalPages ->
                     mediaController?.let { controller ->
                         val idx = controller.currentMediaItemIndex
                         if (idx >= 0) {
-                            controller.replaceMediaItem(idx, candidate.toMediaItem())
+                            controller.replaceMediaItem(
+                                idx,
+                                candidate.toMediaItem(page = page, totalPages = totalPages)
+                            )
                             controller.seekTo(idx, 0L)
                             controller.prepare()
                             controller.play()
@@ -921,6 +987,62 @@ fun Player(
                 } else null,
                 openBottomSheet = openSourcePicker,
                 onDismiss = { openSourcePicker = false }
+            )
+        }
+
+        partPickerCandidate?.let { pickedCandidate ->
+            val total = partPickerPages.size
+            BiliPartPickerBottomSheet(
+                candidate = pickedCandidate,
+                pages = partPickerPages,
+                openBottomSheet = partPickerPages.isNotEmpty(),
+                mode = BiliPartPickerMode.SWITCH_CURRENT,
+                activeCid = biliCid,
+                favoriteKeys = biliFavBvids,
+                onPickPage = { page, pageIdx ->
+                    mediaController?.let { controller ->
+                        val targetId = BiliMediaId.fromBvidAndCid(pickedCandidate.bvid, page.cid)
+                        val existingIdx = (0 until controller.mediaItemCount).indexOfFirst {
+                            controller.getMediaItemAt(it).mediaId == targetId
+                        }
+                        if (existingIdx >= 0) {
+                            controller.seekTo(existingIdx, 0L)
+                            controller.prepare()
+                            controller.play()
+                        } else {
+                            val items = partPickerPages.map { p ->
+                                pickedCandidate.toMediaItem(page = p, totalPages = total)
+                            }
+                            controller.setMediaItems(items)
+                            controller.playMediaAt(pageIdx.coerceIn(0, items.lastIndex))
+                        }
+                    }
+                },
+                onToggleFavoritePage = { page ->
+                    coroutineScope.launch {
+                        val liked = BiliFavoriteStore.toggle(
+                            context = context,
+                            track = BiliFavoriteTrack(
+                                bvid = pickedCandidate.bvid,
+                                title = if (total > 1) "P${page.page} ${page.part} · ${pickedCandidate.title}" else pickedCandidate.title,
+                                author = pickedCandidate.author,
+                                coverUrl = pickedCandidate.coverUrl,
+                                durationSec = page.durationSec,
+                                cid = page.cid,
+                                pageIndex = page.page,
+                                partTitle = page.part,
+                                totalPages = total
+                            )
+                        )
+                        DislikeFeedbackBus.showMessage(
+                            if (liked) "已收藏 P${page.page} 至我喜欢的音乐（B站源）" else "已取消收藏 P${page.page}"
+                        )
+                    }
+                },
+                onDismiss = {
+                    partPickerCandidate = null
+                    partPickerPages = emptyList()
+                }
             )
         }
     }

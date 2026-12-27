@@ -64,6 +64,7 @@ fun PlayerMenuBottomSheet(
     onDismiss: () -> Unit,
     onOpenArtist: (() -> Unit)? = null,
     onOpenAlbum: (() -> Unit)? = null,
+    onSwitchBiliPart: (() -> Unit)? = null,
 ) {
     val bottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var timePicker by rememberSaveable { mutableStateOf(false) }
@@ -77,6 +78,8 @@ fun PlayerMenuBottomSheet(
     val controller = LocalPlayerController.current.controller
     val currentMediaItem = playerState?.currentMediaItem
     val currentMediaId = currentMediaItem?.mediaId
+    val biliPageIndex = currentMediaItem?.mediaMetadata?.extras?.getInt(MediaSessionConstants.EXTRA_BILI_PAGE_INDEX, 0) ?: 0
+    val biliTotalPages = currentMediaItem?.mediaMetadata?.extras?.getInt(MediaSessionConstants.EXTRA_BILI_TOTAL_PAGES, 0) ?: 0
     val isLocalTrack = LocalMediaId.isLocal(currentMediaId)
     val onlineSongId = if (isLocalTrack) null else (
         LocalMediaId.parseOnlineSongId(currentMediaId) ?: currentSong?.id
@@ -156,6 +159,33 @@ fun PlayerMenuBottomSheet(
                                         style = MaterialTheme.typography.titleMedium
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (onSwitchBiliPart != null && biliTotalPages > 1) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(8.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(64.dp)
+                                    .clickable { hideThen { onSwitchBiliPart() } },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Cloud,
+                                    contentDescription = null,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                                Text(
+                                    text = "切换分 P（P${if (biliPageIndex > 0) biliPageIndex else 1} / $biliTotalPages）",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
                             }
                         }
                     }

@@ -407,7 +407,7 @@ fun PlaylistScreen(
                                         selectedBiliBvids = emptySet()
                                     } else {
                                         multiSelect.toggleSelectAll(tracks.map { it.id })
-                                        selectedBiliBvids = biliFavorites.mapTo(HashSet()) { it.bvid }
+                                        selectedBiliBvids = biliFavorites.mapTo(HashSet()) { it.favoriteKey }
                                     }
                                 }
                             )
@@ -828,8 +828,9 @@ fun PlaylistScreen(
                                     when (entry) {
                                         is LikedPlaylistEntry.Bili -> {
                                             val biliTrack = entry.track
-                                            val isBiliChecked = biliTrack.bvid in selectedBiliBvids
-                                            val isBiliActive = currentRawMediaId == BiliMediaId.fromBvid(biliTrack.bvid)
+                                            val biliKey = biliTrack.favoriteKey
+                                            val isBiliChecked = biliKey in selectedBiliBvids
+                                            val isBiliActive = currentRawMediaId == biliTrack.mediaId
                                             BiliFavoriteRow(
                                                 track = biliTrack,
                                                 isActive = isBiliActive,
@@ -838,30 +839,30 @@ fun PlaylistScreen(
                                                 onClick = {
                                                     if (multiSelect.isActive) {
                                                         selectedBiliBvids = if (isBiliChecked) {
-                                                            selectedBiliBvids - biliTrack.bvid
+                                                            selectedBiliBvids - biliKey
                                                         } else {
-                                                            selectedBiliBvids + biliTrack.bvid
+                                                            selectedBiliBvids + biliKey
                                                         }
                                                     } else {
-                                                        playMergedLikedQueue(BiliMediaId.fromBvid(biliTrack.bvid))
+                                                        playMergedLikedQueue(biliTrack.mediaId)
                                                     }
                                                 },
                                                 onLongClick = {
                                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     if (!multiSelect.isActive) {
                                                         multiSelect.enter()
-                                                        selectedBiliBvids = setOf(biliTrack.bvid)
+                                                        selectedBiliBvids = setOf(biliKey)
                                                     } else {
                                                         selectedBiliBvids = if (isBiliChecked) {
-                                                            selectedBiliBvids - biliTrack.bvid
+                                                            selectedBiliBvids - biliKey
                                                         } else {
-                                                            selectedBiliBvids + biliTrack.bvid
+                                                            selectedBiliBvids + biliKey
                                                         }
                                                     }
                                                 },
                                                 onUnlike = {
                                                     coroutineScope.launch {
-                                                        BiliFavoriteStore.removeBvids(context, listOf(biliTrack.bvid))
+                                                        BiliFavoriteStore.removeBvids(context, listOf(biliKey))
                                                         Toast.makeText(context, "已取消收藏", Toast.LENGTH_SHORT).show()
                                                     }
                                                 }

@@ -110,11 +110,11 @@ internal class PlaybackWidgetAndSessionSync(
         val item = player.currentMediaItem
         val meta = item?.mediaMetadata
         val mediaId = item?.mediaId
-        val biliBvid = BiliMediaId.parseBvid(mediaId)
+        val biliRef = BiliMediaId.parseRef(mediaId)
         val onlineId = LocalMediaId.parseOnlineSongId(mediaId)
-        val showLike = biliBvid != null || onlineId != null
+        val showLike = biliRef != null || onlineId != null
         val isLiked = when {
-            biliBvid != null -> biliBvid.lowercase() in biliFavoriteBvids
+            biliRef != null -> BiliMediaId.favoriteKey(biliRef.bvid, biliRef.cid) in biliFavoriteBvids
             onlineId != null -> favoriteSongIds.contains(onlineId)
             else -> false
         }

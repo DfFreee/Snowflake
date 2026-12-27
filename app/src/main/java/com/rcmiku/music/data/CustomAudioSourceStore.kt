@@ -16,7 +16,11 @@ data class BiliSourceOverride(
     val bvid: String,
     val title: String,
     val author: String = "",
-    val durationSec: Int = 0
+    val durationSec: Int = 0,
+    val cid: Long? = null,
+    val pageIndex: Int = 0,
+    val partTitle: String = "",
+    val totalPages: Int = 0
 )
 
 /**

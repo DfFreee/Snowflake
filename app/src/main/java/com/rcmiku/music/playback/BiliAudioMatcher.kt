@@ -21,6 +21,14 @@ data class BiliCandidate(
     val score: Int
 )
 
+@Serializable
+data class BiliVideoPage(
+    val page: Int,
+    val cid: Long,
+    val part: String,
+    val durationSec: Int
+)
+
 /**
  * Pure Kotlin scorer ranking public Bilibili video search results as audio-only fallbacks.
  */

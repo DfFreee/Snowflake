@@ -101,8 +101,13 @@ import com.rcmiku.music.extensions.addSong
 import com.rcmiku.music.extensions.insertSongsNext
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.toBiliMediaItemList
+import com.rcmiku.music.extensions.toMediaItem
+import com.rcmiku.music.playback.BiliAudioFallbackClient
 import com.rcmiku.music.playback.BiliCandidate
 import com.rcmiku.music.playback.BiliMediaId
+import com.rcmiku.music.playback.BiliVideoPage
+import com.rcmiku.music.ui.components.BiliPartPickerBottomSheet
+import com.rcmiku.music.ui.components.BiliPartPickerMode
 import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.ui.components.AlbumListItem
 import com.rcmiku.music.ui.components.ArtistListItem
@@ -178,6 +183,9 @@ fun SearchScreen(
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }
     var selectSong by remember { mutableStateOf<Song?>(null) }
     var openBatchAddSheet by remember { mutableStateOf(false) }
+    var loadingPagesBvid by remember { mutableStateOf<String?>(null) }
+    var partPickerCandidate by remember { mutableStateOf<BiliCandidate?>(null) }
+    var partPickerPages by remember { mutableStateOf<List<BiliVideoPage>>(emptyList()) }
     val multiSelect = rememberSongMultiSelectState<Long>()
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
@@ -460,16 +468,29 @@ fun SearchScreen(
                             ) {
                                 itemsIndexed(biliResults, key = { _, it -> "bili_res_${it.bvid}" }) { idx, item ->
                                     val isLiked = item.bvid.lowercase() in biliFavBvids
-                                    val isActive = currentRawMediaId == BiliMediaId.fromBvid(item.bvid)
+                                    val isActive = BiliMediaId.parseBvid(currentRawMediaId)?.equals(item.bvid, ignoreCase = true) == true
                                     BiliSearchResultRow(
                                         item = item,
                                         isActive = isActive,
                                         isLiked = isLiked,
+                                        isLoadingPages = loadingPagesBvid == item.bvid,
                                         onPlay = {
-                                            IntelligenceModeState.setActive(false)
-                                            mediaController?.let { controller ->
-                                                controller.setMediaItems(biliResults.toBiliMediaItemList())
-                                                controller.playMediaAt(idx)
+                                            if (loadingPagesBvid != null) return@BiliSearchResultRow
+                                            loadingPagesBvid = item.bvid
+                                            scope.launch {
+                                                val pages = BiliAudioFallbackClient.fetchVideoPages(item.bvid)
+                                                    .getOrDefault(emptyList())
+                                                loadingPagesBvid = null
+                                                if (pages.size > 1) {
+                                                    partPickerCandidate = item
+                                                    partPickerPages = pages
+                                                } else {
+                                                    IntelligenceModeState.setActive(false)
+                                                    mediaController?.let { controller ->
+                                                        controller.setMediaItems(biliResults.toBiliMediaItemList())
+                                                        controller.playMediaAt(idx)
+                                                    }
+                                                }
                                             }
                                         },
                                         onToggleLike = {
@@ -746,6 +767,64 @@ fun SearchScreen(
         onDismiss = { openBatchAddSheet = false },
         onCompleted = { multiSelect.exit() }
     )
+
+    partPickerCandidate?.let { pickedCandidate ->
+        val total = partPickerPages.size
+        BiliPartPickerBottomSheet(
+            candidate = pickedCandidate,
+            pages = partPickerPages,
+            openBottomSheet = partPickerPages.isNotEmpty(),
+            mode = BiliPartPickerMode.SEARCH_PLAY,
+            favoriteKeys = biliFavBvids,
+            onPlayAll = {
+                IntelligenceModeState.setActive(false)
+                mediaController?.let { controller ->
+                    val items = partPickerPages.map { p ->
+                        pickedCandidate.toMediaItem(page = p, totalPages = total)
+                    }
+                    controller.setMediaItems(items)
+                    controller.playMediaAt(0)
+                }
+            },
+            onPickPage = { _, pageIdx ->
+                IntelligenceModeState.setActive(false)
+                mediaController?.let { controller ->
+                    val items = partPickerPages.map { p ->
+                        pickedCandidate.toMediaItem(page = p, totalPages = total)
+                    }
+                    controller.setMediaItems(items)
+                    controller.playMediaAt(pageIdx.coerceIn(0, items.lastIndex))
+                }
+            },
+            onToggleFavoritePage = { page ->
+                scope.launch {
+                    val liked = BiliFavoriteStore.toggle(
+                        context = context,
+                        track = BiliFavoriteTrack(
+                            bvid = pickedCandidate.bvid,
+                            title = if (total > 1) "P${page.page} ${page.part} · ${pickedCandidate.title}" else pickedCandidate.title,
+                            author = pickedCandidate.author,
+                            coverUrl = pickedCandidate.coverUrl,
+                            durationSec = page.durationSec,
+                            cid = page.cid,
+                            pageIndex = page.page,
+                            partTitle = page.part,
+                            totalPages = total
+                        )
+                    )
+                    Toast.makeText(
+                        context,
+                        if (liked) "已收藏 P${page.page} 至我喜欢的音乐（B站源）" else "已取消收藏 P${page.page}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onDismiss = {
+                partPickerCandidate = null
+                partPickerPages = emptyList()
+            }
+        )
+    }
 }
 
 
@@ -944,6 +1023,7 @@ private fun BiliSearchResultRow(
     item: BiliCandidate,
     isActive: Boolean,
     isLiked: Boolean,
+    isLoadingPages: Boolean = false,
     onPlay: () -> Unit,
     onToggleLike: () -> Unit
 ) {
@@ -1010,6 +1090,12 @@ private fun BiliSearchResultRow(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+            if (isLoadingPages) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp
+                )
             }
             IconButton(onClick = onToggleLike) {
                 Icon(

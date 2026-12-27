@@ -38,6 +38,7 @@ object BiliAudioFallbackClient {
     private val PREFERRED_AAC_IDS = listOf(30280, 30232, 30216)
 
     private data class CachedStream(val url: String, val expiresAtMs: Long)
+    private data class CachedPages(val pages: List<BiliVideoPage>, val expiresAtMs: Long)
 
     private val jsonParser = Json {
         ignoreUnknownKeys = true
@@ -48,6 +49,7 @@ object BiliAudioFallbackClient {
     @Volatile
     private var cachedBiliCookies: String? = null
     private val streamCache = ConcurrentHashMap<String, CachedStream>()
+    private val pagelistCache = ConcurrentHashMap<String, CachedPages>()
 
     fun buildStandardHeaders(cookie: String? = null): Map<String, String> = buildMap {
         put("User-Agent", DESKTOP_USER_AGENT)
@@ -74,17 +76,46 @@ object BiliAudioFallbackClient {
         return parts.values.takeIf { it.isNotEmpty() }?.joinToString("; ")
     }
 
-    fun parseCidFromPagelistJson(body: String): Long? = runCatching {
+    fun parsePagesFromPagelistJson(body: String): List<BiliVideoPage> = runCatching {
         val root = jsonParser.parseToJsonElement(body).jsonObject
-        if ((root["code"]?.jsonPrimitive?.intOrNull ?: -1) != 0) return@runCatching null
-        root["data"]?.jsonArray?.firstOrNull()?.jsonObject
-            ?.get("cid")?.jsonPrimitive?.longOrNull
-    }.getOrNull()
+        if ((root["code"]?.jsonPrimitive?.intOrNull ?: -1) != 0) return@runCatching emptyList()
+        root["data"]?.jsonArray.orEmpty().mapIndexedNotNull { index, el ->
+            val obj = el.jsonObject
+            val cid = obj["cid"]?.jsonPrimitive?.longOrNull ?: return@mapIndexedNotNull null
+            if (cid <= 0L) return@mapIndexedNotNull null
+            val pageNum = (obj["page"]?.jsonPrimitive?.intOrNull ?: (index + 1)).coerceAtLeast(1)
+            val part = BiliAudioMatcher.stripHtmlTags(
+                obj["part"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            ).ifBlank { "P$pageNum" }
+            val durationSec = (obj["duration"]?.jsonPrimitive?.intOrNull ?: 0).coerceAtLeast(0)
+            BiliVideoPage(page = pageNum, cid = cid, part = part, durationSec = durationSec)
+        }.sortedBy { it.page }
+    }.getOrDefault(emptyList())
+
+    fun parsePagesFromViewJson(body: String): List<BiliVideoPage> = runCatching {
+        val root = jsonParser.parseToJsonElement(body).jsonObject
+        if ((root["code"]?.jsonPrimitive?.intOrNull ?: -1) != 0) return@runCatching emptyList()
+        root["data"]?.jsonObject?.get("pages")?.jsonArray.orEmpty().mapIndexedNotNull { index, el ->
+            val obj = el.jsonObject
+            val cid = obj["cid"]?.jsonPrimitive?.longOrNull ?: return@mapIndexedNotNull null
+            if (cid <= 0L) return@mapIndexedNotNull null
+            val pageNum = (obj["page"]?.jsonPrimitive?.intOrNull ?: (index + 1)).coerceAtLeast(1)
+            val part = BiliAudioMatcher.stripHtmlTags(
+                obj["part"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            ).ifBlank { "P$pageNum" }
+            val durationSec = (obj["duration"]?.jsonPrimitive?.intOrNull ?: 0).coerceAtLeast(0)
+            BiliVideoPage(page = pageNum, cid = cid, part = part, durationSec = durationSec)
+        }.sortedBy { it.page }
+    }.getOrDefault(emptyList())
+
+    fun parseCidFromPagelistJson(body: String): Long? =
+        parsePagesFromPagelistJson(body).firstOrNull()?.cid
 
     fun parseCidFromViewJson(body: String): Long? = runCatching {
         val root = jsonParser.parseToJsonElement(body).jsonObject
         if ((root["code"]?.jsonPrimitive?.intOrNull ?: -1) != 0) return@runCatching null
         root["data"]?.jsonObject?.get("cid")?.jsonPrimitive?.longOrNull
+            ?: parsePagesFromViewJson(body).firstOrNull()?.cid
     }.getOrNull()
 
     fun parseDirectViewCandidate(body: String, fallbackBvid: String): BiliCandidate? = runCatching {
@@ -421,12 +452,56 @@ object BiliAudioFallbackClient {
         }.take(limit)
     }
 
-    suspend fun resolveAudioUrlByBvid(bvid: String): Result<String> = runCatching {
+    suspend fun fetchVideoPages(bvid: String): Result<List<BiliVideoPage>> = runCatching {
         val cleanBvid = bvid.trim()
         check(cleanBvid.startsWith("BV", ignoreCase = true)) { "无效的 B站 BV 号" }
+        val cacheKey = cleanBvid.lowercase()
+        val now = System.currentTimeMillis()
+        pagelistCache[cacheKey]?.takeIf { it.expiresAtMs > now }?.let {
+            return@runCatching it.pages
+        }
+
+        val cookies = ensureBiliCookies()
+        val encodedBvid = withContext(Dispatchers.IO) {
+            URLEncoder.encode(cleanBvid, Charsets.UTF_8.name())
+        }
+        val pages = runCatching {
+            val pagelistBody = httpGetText(
+                "https://api.bilibili.com/x/player/pagelist?bvid=$encodedBvid",
+                cookies
+            )
+            parsePagesFromPagelistJson(pagelistBody)
+        }.getOrDefault(emptyList()).ifEmpty {
+            val viewBody = httpGetText(
+                "https://api.bilibili.com/x/web-interface/view?bvid=$encodedBvid",
+                cookies
+            )
+            parsePagesFromViewJson(viewBody)
+        }
+        if (pages.isNotEmpty()) {
+            pagelistCache[cacheKey] = CachedPages(
+                pages = pages,
+                expiresAtMs = now + STREAM_CACHE_TTL_MS
+            )
+        }
+        pages
+    }
+
+    suspend fun resolveAudioUrlByBvid(
+        bvid: String,
+        preferredCid: Long? = null
+    ): Result<String> = runCatching {
+        val cleanBvid = bvid.trim()
+        check(cleanBvid.startsWith("BV", ignoreCase = true)) { "无效的 B站 BV 号" }
+        val explicitCid = preferredCid?.takeIf { it > 0L }
+        val cacheKey = if (explicitCid != null) {
+            "${cleanBvid.lowercase()}#$explicitCid"
+        } else {
+            cleanBvid.lowercase()
+        }
 
         val now = System.currentTimeMillis()
-        streamCache[cleanBvid]?.takeIf { it.expiresAtMs > now }?.let {
+        streamCache[cacheKey]?.takeIf { it.expiresAtMs > now }?.let {
             return@runCatching it.url
         }
 
@@ -434,14 +509,20 @@ object BiliAudioFallbackClient {
         val encodedBvid = withContext(Dispatchers.IO) {
             URLEncoder.encode(cleanBvid, Charsets.UTF_8.name())
         }
-        // Prefer lightweight pagelist endpoint (less prone to HTTP 412 risk control) and
-        // fall back to /x/web-interface/view if pagelist fails.
-        val cid = runCatching {
+        // When a specific part cid is chosen, skip pagelist lookup and query that exact cid.
+        val cid = explicitCid ?: runCatching {
             val pagelistBody = httpGetText(
                 "https://api.bilibili.com/x/player/pagelist?bvid=$encodedBvid",
                 cookies
             )
-            parseCidFromPagelistJson(pagelistBody)
+            val parsedPages = parsePagesFromPagelistJson(pagelistBody)
+            if (parsedPages.isNotEmpty()) {
+                pagelistCache[cleanBvid.lowercase()] = CachedPages(
+                    pages = parsedPages,
+                    expiresAtMs = now + STREAM_CACHE_TTL_MS
+                )
+            }
+            parsedPages.firstOrNull()?.cid
         }.getOrNull() ?: run {
             val viewBody = httpGetText(
                 "https://api.bilibili.com/x/web-interface/view?bvid=$encodedBvid",
@@ -462,7 +543,7 @@ object BiliAudioFallbackClient {
             probeUrlAlive(candidate, cookies)
         }
         if (!aliveDashUrl.isNullOrBlank()) {
-            streamCache[cleanBvid] = CachedStream(
+            streamCache[cacheKey] = CachedStream(
                 url = aliveDashUrl,
                 expiresAtMs = now + STREAM_CACHE_TTL_MS
             )
@@ -483,7 +564,7 @@ object BiliAudioFallbackClient {
             ?: dashCandidates.firstOrNull()
             ?: error("该视频不包含可用音频流")
 
-        streamCache[cleanBvid] = CachedStream(
+        streamCache[cacheKey] = CachedStream(
             url = aliveDurl,
             expiresAtMs = now + STREAM_CACHE_TTL_MS
         )

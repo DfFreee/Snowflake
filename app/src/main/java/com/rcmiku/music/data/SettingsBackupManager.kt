@@ -19,6 +19,7 @@ import com.rcmiku.music.constants.floatingLyricFontSizeSpKey
 import com.rcmiku.music.constants.floatingLyricLockedKey
 import com.rcmiku.music.constants.floatingLyricShowTranslationKey
 import com.rcmiku.music.constants.lyricFontScaleKey
+import com.rcmiku.music.constants.autoResumeAfterExternalAudioKey
 import com.rcmiku.music.constants.pauseOnOtherMediaAudioKey
 import com.rcmiku.music.constants.systemLyricPushKey
 import com.rcmiku.music.island.DynamicIslandOverlayController
@@ -80,6 +81,7 @@ data class SnowflakeBackupPayload(
     val floatingLyricShowTranslation: Boolean = true,
     val floatingLyricLocked: Boolean = false,
     val pauseOnOtherMediaAudio: Boolean = true,
+    val autoResumeAfterExternalAudio: Boolean = true,
     val localMusicFilter: LocalMusicFilterState = LocalMusicFilterState(),
     val playlistLastPlayed: Map<String, LastPlayedTrackRecord> = emptyMap()
 ) {
@@ -164,6 +166,7 @@ object SettingsBackupManager {
             floatingLyricShowTranslation = prefs[floatingLyricShowTranslationKey] ?: true,
             floatingLyricLocked = prefs[floatingLyricLockedKey] ?: false,
             pauseOnOtherMediaAudio = prefs[pauseOnOtherMediaAudioKey] ?: true,
+            autoResumeAfterExternalAudio = prefs[autoResumeAfterExternalAudioKey] ?: true,
             localMusicFilter = localMusicFilter,
             playlistLastPlayed = playlistLastPlayed
         )
@@ -220,6 +223,7 @@ object SettingsBackupManager {
             prefs[floatingLyricShowTranslationKey] = payload.floatingLyricShowTranslation
             prefs[floatingLyricLockedKey] = payload.floatingLyricLocked
             prefs[pauseOnOtherMediaAudioKey] = payload.pauseOnOtherMediaAudio
+            prefs[autoResumeAfterExternalAudioKey] = payload.autoResumeAfterExternalAudio
         }
         LyricOffsetStore.replaceAll(context, payload.lyricOffsets)
         CustomAudioSourceStore.replaceAll(context, payload.customAudioSources)

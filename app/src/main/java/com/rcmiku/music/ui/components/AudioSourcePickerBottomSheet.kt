@@ -62,6 +62,7 @@ import com.rcmiku.music.data.CustomAudioSourceStore
 import com.rcmiku.music.playback.BiliAudioFallbackClient
 import com.rcmiku.music.playback.BiliAudioMatcher
 import com.rcmiku.music.playback.BiliCandidate
+import com.rcmiku.music.playback.BiliVideoPage
 import com.rcmiku.ncmapi.model.Song
 import kotlinx.coroutines.launch
 
@@ -76,9 +77,10 @@ fun AudioSourcePickerBottomSheet(
     artistName: String = song?.ar?.joinToString(" / ") { it.name }.orEmpty(),
     durationMs: Long = song?.dt ?: 0L,
     activeBiliBvid: String? = null,
-    onPickBiliCandidate: ((BiliCandidate) -> Unit)? = null
+    onPickBiliCandidate: ((BiliCandidate) -> Unit)? = null,
+    onPickBiliPage: ((BiliCandidate, BiliVideoPage?, Int) -> Unit)? = null
 ) {
-    if (!openBottomSheet || (songId <= 0L && onPickBiliCandidate == null)) return
+    if (!openBottomSheet || (songId <= 0L && onPickBiliCandidate == null && onPickBiliPage == null)) return
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -105,6 +107,9 @@ fun AudioSourcePickerBottomSheet(
     var isLoadingMore by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var candidates by remember { mutableStateOf<List<BiliCandidate>>(emptyList()) }
+    var loadingPagesBvid by remember { mutableStateOf<String?>(null) }
+    var partPickerCandidate by remember { mutableStateOf<BiliCandidate?>(null) }
+    var partPickerPages by remember { mutableStateOf<List<BiliVideoPage>>(emptyList()) }
 
     val targetDurationSec = (durationMs / 1000L).toInt().coerceAtLeast(0)
 
@@ -174,10 +179,28 @@ fun AudioSourcePickerBottomSheet(
         runSearch(searchKeyword, 1, false)
     }
 
-    val applySource: (BiliCandidate?) -> Unit = { candidate ->
-        if (onPickBiliCandidate != null && candidate != null) {
-            onPickBiliCandidate(candidate)
-            Toast.makeText(context, "已切换 B 站版本：${candidate.author}", Toast.LENGTH_SHORT).show()
+    val commitSource: (BiliCandidate?, BiliVideoPage?, Int) -> Unit = { candidate, page, totalPages ->
+        if (onPickBiliPage != null && candidate != null) {
+            onPickBiliPage(candidate, page, totalPages)
+            Toast.makeText(
+                context,
+                if (page != null && totalPages > 1) "已切换至 P${page.page}：${page.part}" else "已切换 B 站版本：${candidate.author}",
+                Toast.LENGTH_SHORT
+            ).show()
+            onDismiss()
+        } else if (onPickBiliCandidate != null && candidate != null) {
+            val effectiveCandidate = if (page != null) {
+                candidate.copy(
+                    title = if (totalPages > 1) "P${page.page} ${page.part} · ${candidate.title}" else candidate.title,
+                    durationSec = page.durationSec
+                )
+            } else candidate
+            onPickBiliCandidate(effectiveCandidate)
+            Toast.makeText(
+                context,
+                if (page != null && totalPages > 1) "已切换至 P${page.page}：${page.part}" else "已切换 B 站版本：${candidate.author}",
+                Toast.LENGTH_SHORT
+            ).show()
             onDismiss()
         } else scope.launch {
             val activeController = controller
@@ -188,7 +211,13 @@ fun AudioSourcePickerBottomSheet(
                         putString(MediaSessionConstants.EXTRA_BILI_BVID, candidate.bvid)
                         putString(MediaSessionConstants.EXTRA_BILI_TITLE, candidate.title)
                         putString(MediaSessionConstants.EXTRA_BILI_AUTHOR, candidate.author)
-                        putInt(MediaSessionConstants.EXTRA_BILI_DURATION_SEC, candidate.durationSec)
+                        putInt(MediaSessionConstants.EXTRA_BILI_DURATION_SEC, page?.durationSec ?: candidate.durationSec)
+                        if (page != null) {
+                            putLong(MediaSessionConstants.EXTRA_BILI_CID, page.cid)
+                            putInt(MediaSessionConstants.EXTRA_BILI_PAGE_INDEX, page.page)
+                            putString(MediaSessionConstants.EXTRA_BILI_PART_TITLE, page.part)
+                            putInt(MediaSessionConstants.EXTRA_BILI_TOTAL_PAGES, totalPages)
+                        }
                     }
                 }
                 activeController.sendCustomCommand(MediaSessionConstants.CommandApplyAudioSource, args)
@@ -202,7 +231,11 @@ fun AudioSourcePickerBottomSheet(
                             bvid = candidate.bvid,
                             title = candidate.title,
                             author = candidate.author,
-                            durationSec = candidate.durationSec
+                            durationSec = page?.durationSec ?: candidate.durationSec,
+                            cid = page?.cid,
+                            pageIndex = page?.page ?: 0,
+                            partTitle = page?.part.orEmpty(),
+                            totalPages = if (page != null) totalPages else 0
                         )
                     )
                 } else {
@@ -217,6 +250,41 @@ fun AudioSourcePickerBottomSheet(
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             onDismiss()
         }
+    }
+
+    val applySource: (BiliCandidate?) -> Unit = { candidate ->
+        if (candidate == null) {
+            commitSource(null, null, 0)
+        } else if (loadingPagesBvid == null) {
+            loadingPagesBvid = candidate.bvid
+            scope.launch {
+                val pages = BiliAudioFallbackClient.fetchVideoPages(candidate.bvid).getOrDefault(emptyList())
+                loadingPagesBvid = null
+                if (pages.size > 1) {
+                    partPickerCandidate = candidate
+                    partPickerPages = pages
+                } else {
+                    commitSource(candidate, pages.firstOrNull(), pages.size)
+                }
+            }
+        }
+    }
+
+    partPickerCandidate?.let { pickedCandidate ->
+        BiliPartPickerBottomSheet(
+            candidate = pickedCandidate,
+            pages = partPickerPages,
+            openBottomSheet = partPickerPages.isNotEmpty(),
+            mode = BiliPartPickerMode.SOURCE_PICK,
+            activeCid = activeOverride?.takeIf { it.bvid.equals(pickedCandidate.bvid, ignoreCase = true) }?.cid,
+            onPickPage = { page, _ ->
+                commitSource(pickedCandidate, page, partPickerPages.size)
+            },
+            onDismiss = {
+                partPickerCandidate = null
+                partPickerPages = emptyList()
+            }
+        )
     }
 
     ModalBottomSheet(
@@ -444,7 +512,12 @@ fun AudioSourcePickerBottomSheet(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    if (isSelected) {
+                                    if (loadingPagesBvid == item.bvid) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else if (isSelected) {
                                         Text(
                                             text = "当前",
                                             style = MaterialTheme.typography.labelSmall,

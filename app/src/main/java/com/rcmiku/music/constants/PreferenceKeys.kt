@@ -43,3 +43,4 @@ val floatingLyricShowTranslationKey = booleanPreferencesKey("floating_lyric_show
 val floatingLyricLockedKey = booleanPreferencesKey("floating_lyric_locked")
 val floatingLyricYOffsetPxKey = androidx.datastore.preferences.core.intPreferencesKey("floating_lyric_y_offset_px")
 val pauseOnOtherMediaAudioKey = booleanPreferencesKey("pause_on_other_media_audio")
+val autoResumeAfterExternalAudioKey = booleanPreferencesKey("auto_resume_after_external_audio")

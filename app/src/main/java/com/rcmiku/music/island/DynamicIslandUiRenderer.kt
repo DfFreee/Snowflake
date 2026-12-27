@@ -400,9 +400,10 @@ internal fun TransientDynamicIslandContent(
     }
     val shape = RoundedCornerShape(targetCorner)
     val onlineId = LocalMediaId.parseOnlineSongId(mediaId)
-    val biliBvid = BiliMediaId.parseBvid(mediaId)
+    val biliRef = BiliMediaId.parseRef(mediaId)
+    val biliBvid = biliRef?.bvid
     val isLiked = when {
-        biliBvid != null -> biliBvid.lowercase() in biliFavBvids
+        biliRef != null -> BiliMediaId.favoriteKey(biliRef.bvid, biliRef.cid) in biliFavBvids
         onlineId != null -> favoriteIds.contains(onlineId)
         else -> false
     }

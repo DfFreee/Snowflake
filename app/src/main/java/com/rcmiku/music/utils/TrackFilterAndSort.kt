@@ -28,7 +28,7 @@ sealed interface LikedPlaylistEntry {
     data class Bili(
         val track: BiliFavoriteTrack
     ) : LikedPlaylistEntry {
-        override val stableKey: String get() = "bili_fav_${track.bvid}"
+        override val stableKey: String get() = "bili_fav_${track.favoriteKey}"
         override val sortTitle: String get() = track.title
         override val sortArtist: String get() = track.author
     }

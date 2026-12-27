@@ -35,6 +35,10 @@ data class SavedQueueItem(
     val biliBvid: String = "",
     val biliAuthor: String = "",
     val biliCover: String = "",
+    val biliCid: Long = 0L,
+    val biliPageIndex: Int = 0,
+    val biliPartTitle: String = "",
+    val biliTotalPages: Int = 0,
     val localPath: String = "",
     val localFormat: String = "",
     val songJson: String = ""
@@ -167,6 +171,11 @@ object PlaybackSessionStore {
                     ?: BiliMediaId.parseBvid(item.mediaId).orEmpty(),
                 biliAuthor = extras?.getString(MediaSessionConstants.EXTRA_BILI_AUTHOR).orEmpty(),
                 biliCover = extras?.getString(MediaSessionConstants.EXTRA_BILI_COVER).orEmpty(),
+                biliCid = extras?.getLong(MediaSessionConstants.EXTRA_BILI_CID, 0L)
+                    ?.takeIf { it > 0L } ?: (BiliMediaId.parseCid(item.mediaId) ?: 0L),
+                biliPageIndex = extras?.getInt(MediaSessionConstants.EXTRA_BILI_PAGE_INDEX, 0) ?: 0,
+                biliPartTitle = extras?.getString(MediaSessionConstants.EXTRA_BILI_PART_TITLE).orEmpty(),
+                biliTotalPages = extras?.getInt(MediaSessionConstants.EXTRA_BILI_TOTAL_PAGES, 0) ?: 0,
                 localPath = extras?.getString(MediaSessionConstants.EXTRA_LOCAL_PATH).orEmpty(),
                 localFormat = extras?.getString(MediaSessionConstants.EXTRA_LOCAL_FORMAT).orEmpty(),
                 songJson = extras?.getString("song").orEmpty()
@@ -196,6 +205,10 @@ object PlaybackSessionStore {
             if (biliBvid.isNotBlank()) putString(MediaSessionConstants.EXTRA_BILI_BVID, biliBvid)
             if (biliAuthor.isNotBlank()) putString(MediaSessionConstants.EXTRA_BILI_AUTHOR, biliAuthor)
             if (biliCover.isNotBlank()) putString(MediaSessionConstants.EXTRA_BILI_COVER, biliCover)
+            if (biliCid > 0L) putLong(MediaSessionConstants.EXTRA_BILI_CID, biliCid)
+            if (biliPageIndex > 0) putInt(MediaSessionConstants.EXTRA_BILI_PAGE_INDEX, biliPageIndex)
+            if (biliPartTitle.isNotBlank()) putString(MediaSessionConstants.EXTRA_BILI_PART_TITLE, biliPartTitle)
+            if (biliTotalPages > 0) putInt(MediaSessionConstants.EXTRA_BILI_TOTAL_PAGES, biliTotalPages)
             if (localPath.isNotBlank()) putString(MediaSessionConstants.EXTRA_LOCAL_PATH, localPath)
             if (localFormat.isNotBlank()) putString(MediaSessionConstants.EXTRA_LOCAL_FORMAT, localFormat)
             if (isLocal && uri.isNotBlank()) putString(MediaSessionConstants.EXTRA_LOCAL_URI, uri)

@@ -55,6 +55,7 @@ import com.rcmiku.music.R
 import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.constants.alwaysSkipPreviousKey
 import com.rcmiku.music.constants.audioQualityKey
+import com.rcmiku.music.constants.autoResumeAfterExternalAudioKey
 import com.rcmiku.music.constants.autoSkipNextOnErrorKey
 import com.rcmiku.music.constants.floatingLyricEnabledKey
 import com.rcmiku.music.constants.pauseOnOtherMediaAudioKey
@@ -119,6 +120,7 @@ class PlaybackService : MediaSessionService() {
     private val userId by preference(this, userIdKye, 0L)
     private val audioQuality by enumPreference(this, audioQualityKey, SongLevel.STANDARD)
     private val pauseOnOtherMediaAudio = AtomicBoolean(true)
+    private val autoResumeAfterExternalAudio = AtomicBoolean(true)
     private val suppressNextUserPauseClear = AtomicBoolean(false)
     private val suppressNextAutoResumeCoexist = AtomicBoolean(false)
     private val alwaysSkipPrevious = AtomicBoolean(true)
@@ -224,7 +226,11 @@ class PlaybackService : MediaSessionService() {
         val initialPause = runBlocking {
             runCatching { applicationContext.dataStore.data.first()[pauseOnOtherMediaAudioKey] ?: true }.getOrDefault(true)
         }
+        val initialAutoResume = runBlocking {
+            runCatching { applicationContext.dataStore.data.first()[autoResumeAfterExternalAudioKey] ?: true }.getOrDefault(true)
+        }
         pauseOnOtherMediaAudio.set(initialPause)
+        autoResumeAfterExternalAudio.set(initialAutoResume)
 
         val routingFactory = PlaybackMediaSourceResolver.buildRoutingDataSourceFactory(
             context = applicationContext,
@@ -268,6 +274,7 @@ class PlaybackService : MediaSessionService() {
         ExternalMediaAudioGuard.register(
             context = this,
             isEnabled = { pauseOnOtherMediaAudio.get() },
+            isAutoResumeEnabled = { autoResumeAfterExternalAudio.get() },
             isPlaying = { mediaSession?.player?.let { it.isPlaying || it.playWhenReady } == true },
             onPauseRequested = {
                 mainHandler.post {
@@ -382,7 +389,8 @@ class PlaybackService : MediaSessionService() {
         val currentMediaId = mediaSession?.player?.currentMediaItem?.mediaId
         when (PlaybackMediaSourceResolver.resolveCustomLayoutKind(currentMediaId)) {
             CustomLayoutKind.BILIBILI -> {
-                val liked = BiliMediaId.parseBvid(currentMediaId)?.lowercase() in biliFavoriteBvids
+                val liked = BiliMediaId.parseRef(currentMediaId)
+                    ?.let { BiliMediaId.favoriteKey(it.bvid, it.cid) in biliFavoriteBvids } == true
                 mediaSession?.setCustomLayout(ImmutableList.of(if (liked) favoriteButtonOn else favoriteButton))
             }
             CustomLayoutKind.LOCAL -> mediaSession?.setCustomLayout(ImmutableList.of())
@@ -616,6 +624,15 @@ class PlaybackService : MediaSessionService() {
                             requestAudioFocusIfNeeded()
                         }
                     }
+                }
+            }
+        }
+        scope.launch {
+            applicationContext.dataStore.data.map { it[autoResumeAfterExternalAudioKey] ?: true }.distinctUntilChanged().collect { enabled ->
+                autoResumeAfterExternalAudio.set(enabled)
+                if (!enabled) {
+                    suppressNextAutoResumeCoexist.set(false)
+                    ExternalMediaAudioGuard.clearPendingResume()
                 }
             }
         }

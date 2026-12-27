@@ -18,6 +18,7 @@ import com.rcmiku.music.local.LocalMediaId
 import com.rcmiku.music.playback.BiliAudioFallbackClient
 import com.rcmiku.music.playback.BiliCandidate
 import com.rcmiku.music.playback.BiliMediaId
+import com.rcmiku.music.playback.BiliVideoPage
 import com.rcmiku.music.playback.PlaybackQualityFallbackPolicy
 import com.rcmiku.music.utils.CoverImageSize
 import com.rcmiku.music.utils.dataStore
@@ -108,53 +109,79 @@ fun List<LocalAudioTrack>.toLocalMediaItemList() =
 
 @AndroidxOptIn(UnstableApi::class)
 fun BiliCandidate.toMediaItem(
-    sourceName: String = MediaSessionConstants.SOURCE_BILIBILI
-): MediaItem = MediaItem.Builder()
-    .setUri(BiliMediaId.fromUri(bvid))
-    .setMediaId(BiliMediaId.fromBvid(bvid))
-    .setCustomCacheKey("bili#${bvid.trim().lowercase()}#v4")
-    .setMediaMetadata(
-        MediaMetadata.Builder()
-            .setTitle(title)
-            .setArtist(author)
-            .setArtworkUri(coverUrl.takeIf { it.isNotBlank() }?.toUri())
-            .setExtras(Bundle().apply {
-                putBoolean(MediaSessionConstants.EXTRA_IS_BILI, true)
-                putBoolean(MediaSessionConstants.EXTRA_IS_LOCAL, false)
-                putString(MediaSessionConstants.EXTRA_SOURCE_NAME, sourceName)
-                putString(MediaSessionConstants.EXTRA_BILI_BVID, bvid.trim())
-                putString(MediaSessionConstants.EXTRA_BILI_AUTHOR, author)
-                putString(MediaSessionConstants.EXTRA_BILI_COVER, coverUrl)
-                putLong(MediaSessionConstants.EXTRA_DURATION_MS, durationSec.coerceAtLeast(0) * 1000L)
-            })
-            .build()
-    )
-    .build()
+    sourceName: String = MediaSessionConstants.SOURCE_BILIBILI,
+    page: BiliVideoPage? = null,
+    totalPages: Int = 1
+): MediaItem {
+    val cleanBvid = bvid.trim()
+    val partCid = page?.cid?.takeIf { it > 0L }
+    val safeTotal = if (totalPages > 1) totalPages else if (page != null) 1 else 0
+    val displayTitle = when {
+        page != null && safeTotal > 1 -> "P${page.page} ${page.part} · $title"
+        else -> title
+    }
+    val effectiveDurationSec = (page?.durationSec ?: durationSec).coerceAtLeast(0)
+    return MediaItem.Builder()
+        .setUri(BiliMediaId.fromUri(cleanBvid, partCid))
+        .setMediaId(BiliMediaId.fromBvidAndCid(cleanBvid, partCid))
+        .setCustomCacheKey(BiliMediaId.cacheKey(cleanBvid, partCid))
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(displayTitle)
+                .setArtist(author)
+                .setArtworkUri(coverUrl.takeIf { it.isNotBlank() }?.toUri())
+                .setExtras(Bundle().apply {
+                    putBoolean(MediaSessionConstants.EXTRA_IS_BILI, true)
+                    putBoolean(MediaSessionConstants.EXTRA_IS_LOCAL, false)
+                    putString(MediaSessionConstants.EXTRA_SOURCE_NAME, sourceName)
+                    putString(MediaSessionConstants.EXTRA_BILI_BVID, cleanBvid)
+                    putString(MediaSessionConstants.EXTRA_BILI_AUTHOR, author)
+                    putString(MediaSessionConstants.EXTRA_BILI_COVER, coverUrl)
+                    putLong(MediaSessionConstants.EXTRA_DURATION_MS, effectiveDurationSec * 1000L)
+                    if (partCid != null) putLong(MediaSessionConstants.EXTRA_BILI_CID, partCid)
+                    if (page != null) {
+                        putInt(MediaSessionConstants.EXTRA_BILI_PAGE_INDEX, page.page)
+                        putString(MediaSessionConstants.EXTRA_BILI_PART_TITLE, page.part)
+                    }
+                    if (safeTotal > 0) putInt(MediaSessionConstants.EXTRA_BILI_TOTAL_PAGES, safeTotal)
+                })
+                .build()
+        )
+        .build()
+}
 
 @AndroidxOptIn(UnstableApi::class)
 fun BiliFavoriteTrack.toMediaItem(
     sourceName: String = MediaSessionConstants.SOURCE_BILIBILI
-): MediaItem = MediaItem.Builder()
-    .setUri(BiliMediaId.fromUri(bvid))
-    .setMediaId(BiliMediaId.fromBvid(bvid))
-    .setCustomCacheKey("bili#${bvid.trim().lowercase()}#v4")
-    .setMediaMetadata(
-        MediaMetadata.Builder()
-            .setTitle(title)
-            .setArtist(author)
-            .setArtworkUri(coverUrl.takeIf { it.isNotBlank() }?.toUri())
-            .setExtras(Bundle().apply {
-                putBoolean(MediaSessionConstants.EXTRA_IS_BILI, true)
-                putBoolean(MediaSessionConstants.EXTRA_IS_LOCAL, false)
-                putString(MediaSessionConstants.EXTRA_SOURCE_NAME, sourceName)
-                putString(MediaSessionConstants.EXTRA_BILI_BVID, bvid.trim())
-                putString(MediaSessionConstants.EXTRA_BILI_AUTHOR, author)
-                putString(MediaSessionConstants.EXTRA_BILI_COVER, coverUrl)
-                putLong(MediaSessionConstants.EXTRA_DURATION_MS, durationSec.coerceAtLeast(0) * 1000L)
-            })
-            .build()
-    )
-    .build()
+): MediaItem {
+    val cleanBvid = bvid.trim()
+    val partCid = cid?.takeIf { it > 0L }
+    return MediaItem.Builder()
+        .setUri(BiliMediaId.fromUri(cleanBvid, partCid))
+        .setMediaId(BiliMediaId.fromBvidAndCid(cleanBvid, partCid))
+        .setCustomCacheKey(BiliMediaId.cacheKey(cleanBvid, partCid))
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(title)
+                .setArtist(author)
+                .setArtworkUri(coverUrl.takeIf { it.isNotBlank() }?.toUri())
+                .setExtras(Bundle().apply {
+                    putBoolean(MediaSessionConstants.EXTRA_IS_BILI, true)
+                    putBoolean(MediaSessionConstants.EXTRA_IS_LOCAL, false)
+                    putString(MediaSessionConstants.EXTRA_SOURCE_NAME, sourceName)
+                    putString(MediaSessionConstants.EXTRA_BILI_BVID, cleanBvid)
+                    putString(MediaSessionConstants.EXTRA_BILI_AUTHOR, author)
+                    putString(MediaSessionConstants.EXTRA_BILI_COVER, coverUrl)
+                    putLong(MediaSessionConstants.EXTRA_DURATION_MS, durationSec.coerceAtLeast(0) * 1000L)
+                    if (partCid != null) putLong(MediaSessionConstants.EXTRA_BILI_CID, partCid)
+                    if (pageIndex > 0) putInt(MediaSessionConstants.EXTRA_BILI_PAGE_INDEX, pageIndex)
+                    if (partTitle.isNotBlank()) putString(MediaSessionConstants.EXTRA_BILI_PART_TITLE, partTitle)
+                    if (totalPages > 0) putInt(MediaSessionConstants.EXTRA_BILI_TOTAL_PAGES, totalPages)
+                })
+                .build()
+        )
+        .build()
+}
 
 fun List<BiliCandidate>.toBiliMediaItemList(): List<MediaItem> =
     this.map { it.toMediaItem() }
@@ -243,7 +270,7 @@ suspend fun resolveSmartPlaybackUri(
         }
         if (override != null) {
             val overriddenUrl = SafeHttpsUrl.upgradeKnownMediaUrl(
-                BiliAudioFallbackClient.resolveAudioUrlByBvid(override.bvid).getOrNull()
+                BiliAudioFallbackClient.resolveAudioUrlByBvid(override.bvid, override.cid).getOrNull()
             )
             if (!overriddenUrl.isNullOrBlank()) {
                 return overriddenUrl.toUri()

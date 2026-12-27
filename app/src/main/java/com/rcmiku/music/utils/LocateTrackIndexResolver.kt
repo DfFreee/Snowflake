@@ -27,7 +27,7 @@ object LocateTrackIndexResolver {
         return entries.indexOfFirst { entry ->
             when (entry) {
                 is LikedPlaylistEntry.Netease -> currentOnlineId != null && entry.song.id == currentOnlineId
-                is LikedPlaylistEntry.Bili -> currentRawMediaId == BiliMediaId.fromBvid(entry.track.bvid)
+                is LikedPlaylistEntry.Bili -> currentRawMediaId == entry.track.mediaId
             }
         }
     }

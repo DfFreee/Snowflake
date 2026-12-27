@@ -3,6 +3,7 @@ package com.rcmiku.music.data
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.rcmiku.music.playback.BiliMediaId
 import com.rcmiku.music.utils.dataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -17,12 +18,20 @@ data class BiliFavoriteTrack(
     val author: String,
     val coverUrl: String = "",
     val durationSec: Int = 0,
-    val addedAtMs: Long = System.currentTimeMillis()
-)
+    val addedAtMs: Long = System.currentTimeMillis(),
+    val cid: Long? = null,
+    val pageIndex: Int = 0,
+    val partTitle: String = "",
+    val totalPages: Int = 0
+) {
+    val favoriteKey: String get() = BiliMediaId.favoriteKey(bvid, cid)
+    val mediaId: String get() = BiliMediaId.fromBvidAndCid(bvid, cid)
+}
 
 /**
  * Local DataStore JSON persistence for favorited Bilibili tracks blended into
- * "我喜欢的音乐" with a `B站源` badge. Zero sensitive credentials stored.
+ * "我喜欢的音乐" with a `B站源` badge. Supports both legacy `bili:<bvid>` and
+ * per-part `bili:<bvid>:<cid>` favorites independently without breaking old records.
  */
 object BiliFavoriteStore {
 
@@ -37,9 +46,11 @@ object BiliFavoriteStore {
         for (item in list) {
             val cleanBvid = item.bvid.trim()
             if (cleanBvid.isBlank()) continue
-            val normalizedKey = cleanBvid.lowercase()
+            val normalizedCid = item.cid?.takeIf { it > 0L }
+            val normalizedItem = item.copy(bvid = cleanBvid, cid = normalizedCid)
+            val normalizedKey = normalizedItem.favoriteKey
             if (normalizedKey !in seen) {
-                seen[normalizedKey] = item.copy(bvid = cleanBvid)
+                seen[normalizedKey] = normalizedItem
             }
         }
         return seen.values.sortedByDescending { it.addedAtMs }
@@ -51,13 +62,17 @@ object BiliFavoriteStore {
     ): Pair<List<BiliFavoriteTrack>, Boolean> {
         val cleanBvid = track.bvid.trim()
         if (cleanBvid.isBlank()) return current to false
-        val exists = current.any { it.bvid.equals(cleanBvid, ignoreCase = true) }
+        val normalizedTrack = track.copy(
+            bvid = cleanBvid,
+            cid = track.cid?.takeIf { it > 0L }
+        )
+        val targetKey = normalizedTrack.favoriteKey
+        val exists = current.any { it.favoriteKey == targetKey }
         return if (exists) {
-            current.filterNot { it.bvid.equals(cleanBvid, ignoreCase = true) } to false
+            current.filterNot { it.favoriteKey == targetKey } to false
         } else {
-            val added = track.copy(
-                bvid = cleanBvid,
-                addedAtMs = if (track.addedAtMs > 0L) track.addedAtMs else System.currentTimeMillis()
+            val added = normalizedTrack.copy(
+                addedAtMs = if (normalizedTrack.addedAtMs > 0L) normalizedTrack.addedAtMs else System.currentTimeMillis()
             )
             dedupeFavorites(listOf(added) + current) to true
         }
@@ -76,8 +91,12 @@ object BiliFavoriteStore {
     fun observeAll(context: Context): Flow<List<BiliFavoriteTrack>> =
         context.dataStore.data.map { prefs -> decode(prefs[favoritesKey]) }
 
+    /**
+     * Emits normalized favorite keys (`bvid` lowercase for legacy/single-part,
+     * `bvid:cid` lowercase for per-part favorites).
+     */
     fun observeBvids(context: Context): Flow<Set<String>> =
-        observeAll(context).map { list -> list.mapTo(HashSet()) { it.bvid.lowercase() } }
+        observeAll(context).map { list -> list.mapTo(HashSet()) { it.favoriteKey } }
 
     suspend fun getAll(context: Context): List<BiliFavoriteTrack> =
         observeAll(context).first()
@@ -93,12 +112,12 @@ object BiliFavoriteStore {
         return added
     }
 
-    suspend fun removeBvids(context: Context, bvids: Collection<String>) {
-        if (bvids.isEmpty()) return
-        val targets = bvids.map { it.trim().lowercase() }.toSet()
+    suspend fun removeBvids(context: Context, keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        val targets = keys.map { it.trim().lowercase() }.toSet()
         context.dataStore.edit { prefs ->
             val updated = decode(prefs[favoritesKey])
-                .filterNot { it.bvid.lowercase() in targets }
+                .filterNot { it.favoriteKey in targets || it.bvid.lowercase() in targets }
             prefs[favoritesKey] = encode(updated)
         }
     }

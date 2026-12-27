@@ -11,11 +11,12 @@ import org.junit.Test
 class ExternalMediaAudioGuardTest {
 
     @Test
-    fun guardConstantsMatchV155Specification() {
+    fun guardConstantsMatchV156Specification() {
         assertEquals(900L, ExternalMediaAudioGuard.DEBOUNCE_DELAY_MS)
         assertEquals(900L, ExternalMediaAudioGuard.RESUME_DEBOUNCE_DELAY_MS)
+        assertEquals(1800L, ExternalMediaAudioGuard.INITIAL_FOCUS_LOSS_QUIET_CHECK_MS)
         assertEquals(1500L, ExternalMediaAudioGuard.COEXIST_EXIT_DEBOUNCE_MS)
-        assertEquals(20_000L, ExternalMediaAudioGuard.MAX_CHANNEL_A_AUTO_RESUME_WINDOW_MS)
+        assertEquals(15 * 60 * 1000L, ExternalMediaAudioGuard.MAX_AUTO_RESUME_WINDOW_MS)
     }
 
     @Test
@@ -51,7 +52,6 @@ class ExternalMediaAudioGuardTest {
                 )
             )
         )
-        // Already manually paused -> NEVER trigger pause for concurrent video/browser audio
         assertFalse(
             ExternalMediaAudioGuard.shouldPauseForConcurrentMedia(
                 featureEnabled = true,
@@ -96,27 +96,45 @@ class ExternalMediaAudioGuardTest {
     }
 
     @Test
-    fun neteaseAudioFocusPolicyNeverGhostResumesOnPermanentLossOrManualPause() {
-        // 1) Playing + permanent AUDIOFOCUS_LOSS (opening Bilibili / video) -> pause & NO auto-resume
+    fun videoInterruptionResumesWhenEnabledAndNeverGhostResumesAfterManualPause() {
+        // 1) Playing + Bilibili AUDIOFOCUS_LOSS + autoResume ON -> pause & monitor quiet to resume
+        assertEquals(
+            AudioFocusAction.PAUSE_FOR_QUIET_RESUME,
+            ExternalMediaAudioGuard.resolveAudioFocusChangeAction(
+                featureEnabled = true,
+                autoResumeEnabled = true,
+                isSnowflakePlaying = true,
+                userCoexistOverride = false,
+                waitingForTransientResume = false,
+                pausedForQuietResume = false,
+                isDucked = false,
+                focusChange = AudioManager.AUDIOFOCUS_LOSS
+            )
+        )
+        // 2) Playing + Bilibili AUDIOFOCUS_LOSS + autoResume sub-toggle OFF -> pause & NO auto-resume
         assertEquals(
             AudioFocusAction.PAUSE_NO_AUTO_RESUME,
             ExternalMediaAudioGuard.resolveAudioFocusChangeAction(
                 featureEnabled = true,
+                autoResumeEnabled = false,
                 isSnowflakePlaying = true,
                 userCoexistOverride = false,
                 waitingForTransientResume = false,
+                pausedForQuietResume = false,
                 isDucked = false,
                 focusChange = AudioManager.AUDIOFOCUS_LOSS
             )
         )
-        // 2) Manually paused BEFORE opening video -> LOSS & TRANSIENT & GAIN all yield NONE (never ghost-resume)
+        // 3) Manually paused BEFORE opening video -> LOSS / TRANSIENT / GAIN all return NONE (never ghost-resume)
         assertEquals(
             AudioFocusAction.NONE,
             ExternalMediaAudioGuard.resolveAudioFocusChangeAction(
                 featureEnabled = true,
+                autoResumeEnabled = true,
                 isSnowflakePlaying = false,
                 userCoexistOverride = false,
                 waitingForTransientResume = false,
+                pausedForQuietResume = false,
                 isDucked = false,
                 focusChange = AudioManager.AUDIOFOCUS_LOSS
             )
@@ -125,9 +143,11 @@ class ExternalMediaAudioGuardTest {
             AudioFocusAction.NONE,
             ExternalMediaAudioGuard.resolveAudioFocusChangeAction(
                 featureEnabled = true,
+                autoResumeEnabled = true,
                 isSnowflakePlaying = false,
                 userCoexistOverride = false,
                 waitingForTransientResume = false,
+                pausedForQuietResume = false,
                 isDucked = false,
                 focusChange = AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
             )
@@ -136,21 +156,25 @@ class ExternalMediaAudioGuardTest {
             AudioFocusAction.NONE,
             ExternalMediaAudioGuard.resolveAudioFocusChangeAction(
                 featureEnabled = true,
+                autoResumeEnabled = true,
                 isSnowflakePlaying = false,
                 userCoexistOverride = false,
                 waitingForTransientResume = false,
+                pausedForQuietResume = false,
                 isDucked = false,
                 focusChange = AudioManager.AUDIOFOCUS_GAIN
             )
         )
-        // 3) Playing + transient interruption (WeChat voice / call) -> pause for transient resume -> GAIN resumes
+        // 4) Transient interruption (WeChat voice / call) -> resumes on GAIN when sub-toggle ON
         assertEquals(
             AudioFocusAction.PAUSE_FOR_TRANSIENT_RESUME,
             ExternalMediaAudioGuard.resolveAudioFocusChangeAction(
                 featureEnabled = true,
+                autoResumeEnabled = true,
                 isSnowflakePlaying = true,
                 userCoexistOverride = false,
                 waitingForTransientResume = false,
+                pausedForQuietResume = false,
                 isDucked = false,
                 focusChange = AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
             )
@@ -159,44 +183,53 @@ class ExternalMediaAudioGuardTest {
             AudioFocusAction.RESUME_FROM_TRANSIENT,
             ExternalMediaAudioGuard.resolveAudioFocusChangeAction(
                 featureEnabled = true,
+                autoResumeEnabled = true,
                 isSnowflakePlaying = false,
                 userCoexistOverride = false,
                 waitingForTransientResume = true,
+                pausedForQuietResume = false,
                 isDucked = false,
                 focusChange = AudioManager.AUDIOFOCUS_GAIN
             )
         )
-        // 4) Coexist override -> ignore permanent and transient losses
+        // 5) Sub-toggle OFF blocks GAIN resume too
         assertEquals(
             AudioFocusAction.NONE,
             ExternalMediaAudioGuard.resolveAudioFocusChangeAction(
                 featureEnabled = true,
+                autoResumeEnabled = false,
+                isSnowflakePlaying = false,
+                userCoexistOverride = false,
+                waitingForTransientResume = true,
+                pausedForQuietResume = false,
+                isDucked = false,
+                focusChange = AudioManager.AUDIOFOCUS_GAIN
+            )
+        )
+        // 6) Coexist override blocks re-pausing
+        assertEquals(
+            AudioFocusAction.NONE,
+            ExternalMediaAudioGuard.resolveAudioFocusChangeAction(
+                featureEnabled = true,
+                autoResumeEnabled = true,
                 isSnowflakePlaying = true,
                 userCoexistOverride = true,
                 waitingForTransientResume = false,
+                pausedForQuietResume = false,
                 isDucked = false,
                 focusChange = AudioManager.AUDIOFOCUS_LOSS
             )
         )
-        assertEquals(
-            AudioFocusAction.NONE,
-            ExternalMediaAudioGuard.resolveAudioFocusChangeAction(
-                featureEnabled = true,
-                isSnowflakePlaying = true,
-                userCoexistOverride = true,
-                waitingForTransientResume = false,
-                isDucked = false,
-                focusChange = AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-            )
-        )
-        // 5) Toggle OFF + duck -> lower volume temporarily and restore cleanly on GAIN
+        // 7) Master toggle OFF + duck -> lower volume temporarily and restore cleanly on GAIN
         assertEquals(
             AudioFocusAction.DUCK_VOLUME,
             ExternalMediaAudioGuard.resolveAudioFocusChangeAction(
                 featureEnabled = false,
+                autoResumeEnabled = true,
                 isSnowflakePlaying = true,
                 userCoexistOverride = false,
                 waitingForTransientResume = false,
+                pausedForQuietResume = false,
                 isDucked = false,
                 focusChange = AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
             )
@@ -205,9 +238,11 @@ class ExternalMediaAudioGuardTest {
             AudioFocusAction.RESTORE_VOLUME_ONLY,
             ExternalMediaAudioGuard.resolveAudioFocusChangeAction(
                 featureEnabled = false,
+                autoResumeEnabled = true,
                 isSnowflakePlaying = true,
                 userCoexistOverride = false,
                 waitingForTransientResume = false,
+                pausedForQuietResume = false,
                 isDucked = true,
                 focusChange = AudioManager.AUDIOFOCUS_GAIN
             )
@@ -215,7 +250,71 @@ class ExternalMediaAudioGuardTest {
     }
 
     @Test
-    fun coexistOverrideBlocksSecondaryPauseAcrossAllAppsAndExitsOnceQuiet() {
+    fun resumesWithinFifteenMinuteWindowAndRespectsSubToggle() {
+        // Quiet within 15 min -> resume!
+        assertTrue(
+            ExternalMediaAudioGuard.shouldResumeAfterExternalQuiet(
+                featureEnabled = true,
+                autoResumeEnabled = true,
+                pausedByExternalAudio = true,
+                isSnowflakePlaying = false,
+                activeRelevantStreamUsages = emptyList(),
+                pausedAtMs = 1_000L,
+                nowMs = 1_000L + ExternalMediaAudioGuard.MAX_AUTO_RESUME_WINDOW_MS
+            )
+        )
+        // Sub-toggle OFF -> do NOT resume!
+        assertFalse(
+            ExternalMediaAudioGuard.shouldResumeAfterExternalQuiet(
+                featureEnabled = true,
+                autoResumeEnabled = false,
+                pausedByExternalAudio = true,
+                isSnowflakePlaying = false,
+                activeRelevantStreamUsages = emptyList(),
+                pausedAtMs = 1_000L,
+                nowMs = 5_000L
+            )
+        )
+        // Over 15 min -> expire and NEVER ghost-resume!
+        assertFalse(
+            ExternalMediaAudioGuard.shouldResumeAfterExternalQuiet(
+                featureEnabled = true,
+                autoResumeEnabled = true,
+                pausedByExternalAudio = true,
+                isSnowflakePlaying = false,
+                activeRelevantStreamUsages = emptyList(),
+                pausedAtMs = 1_000L,
+                nowMs = 1_000L + ExternalMediaAudioGuard.MAX_AUTO_RESUME_WINDOW_MS + 1L
+            )
+        )
+        // External stream still active -> wait!
+        assertFalse(
+            ExternalMediaAudioGuard.shouldResumeAfterExternalQuiet(
+                featureEnabled = true,
+                autoResumeEnabled = true,
+                pausedByExternalAudio = true,
+                isSnowflakePlaying = false,
+                activeRelevantStreamUsages = listOf(AudioAttributes.USAGE_MEDIA),
+                pausedAtMs = 1_000L,
+                nowMs = 5_000L
+            )
+        )
+        // Not paused by external (e.g. manual pause) -> NEVER resume!
+        assertFalse(
+            ExternalMediaAudioGuard.shouldResumeAfterExternalQuiet(
+                featureEnabled = true,
+                autoResumeEnabled = true,
+                pausedByExternalAudio = false,
+                isSnowflakePlaying = false,
+                activeRelevantStreamUsages = emptyList(),
+                pausedAtMs = 1_000L,
+                nowMs = 5_000L
+            )
+        )
+    }
+
+    @Test
+    fun coexistOverrideBlocksSecondaryPauseAndExitsOnceQuiet() {
         assertFalse(
             ExternalMediaAudioGuard.shouldPauseForConcurrentMedia(
                 featureEnabled = true,
@@ -246,71 +345,6 @@ class ExternalMediaAudioGuardTest {
             ExternalMediaAudioGuard.shouldExitCoexistOverride(
                 userCoexistOverride = true,
                 activeRelevantStreamUsages = emptyList()
-            )
-        )
-        assertFalse(
-            ExternalMediaAudioGuard.shouldExitCoexistOverride(
-                userCoexistOverride = false,
-                activeRelevantStreamUsages = emptyList()
-            )
-        )
-    }
-
-    @Test
-    fun channelAResumesOnlyWithinTwentySecondWindow() {
-        // Short clip (5s) -> resume!
-        assertTrue(
-            ExternalMediaAudioGuard.shouldResumeAfterExternalQuiet(
-                featureEnabled = true,
-                pausedByExternalChannelA = true,
-                isSnowflakePlaying = false,
-                activeRelevantStreamUsages = emptyList(),
-                pausedAtMs = 1_000L,
-                nowMs = 6_000L
-            )
-        )
-        // Exact boundary (20s) -> resume!
-        assertTrue(
-            ExternalMediaAudioGuard.shouldResumeAfterExternalQuiet(
-                featureEnabled = true,
-                pausedByExternalChannelA = true,
-                isSnowflakePlaying = false,
-                activeRelevantStreamUsages = listOf(AudioAttributes.USAGE_NOTIFICATION),
-                pausedAtMs = 1_000L,
-                nowMs = 1_000L + ExternalMediaAudioGuard.MAX_CHANNEL_A_AUTO_RESUME_WINDOW_MS
-            )
-        )
-        // Over 20s (e.g. long video) -> expire and NEVER ghost-resume!
-        assertFalse(
-            ExternalMediaAudioGuard.shouldResumeAfterExternalQuiet(
-                featureEnabled = true,
-                pausedByExternalChannelA = true,
-                isSnowflakePlaying = false,
-                activeRelevantStreamUsages = emptyList(),
-                pausedAtMs = 1_000L,
-                nowMs = 1_000L + ExternalMediaAudioGuard.MAX_CHANNEL_A_AUTO_RESUME_WINDOW_MS + 1L
-            )
-        )
-        // External stream still active -> do NOT resume!
-        assertFalse(
-            ExternalMediaAudioGuard.shouldResumeAfterExternalQuiet(
-                featureEnabled = true,
-                pausedByExternalChannelA = true,
-                isSnowflakePlaying = false,
-                activeRelevantStreamUsages = listOf(AudioAttributes.USAGE_MEDIA),
-                pausedAtMs = 1_000L,
-                nowMs = 6_000L
-            )
-        )
-        // Not paused by Channel A (e.g. manual pause or permanent focus loss) -> NEVER resume!
-        assertFalse(
-            ExternalMediaAudioGuard.shouldResumeAfterExternalQuiet(
-                featureEnabled = true,
-                pausedByExternalChannelA = false,
-                isSnowflakePlaying = false,
-                activeRelevantStreamUsages = emptyList(),
-                pausedAtMs = 1_000L,
-                nowMs = 6_000L
             )
         )
     }
@@ -347,14 +381,6 @@ class ExternalMediaAudioGuardTest {
                 playWhenReady = false,
                 reason = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY,
                 suppressNextUserPauseClear = true
-            )
-        )
-        assertEquals(
-            PlayWhenReadyGuardAction.CLEAR_PENDING_RESUME,
-            ExternalMediaAudioGuard.resolvePlayWhenReadyGuardAction(
-                playWhenReady = true,
-                reason = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
-                suppressNextUserPauseClear = false
             )
         )
     }

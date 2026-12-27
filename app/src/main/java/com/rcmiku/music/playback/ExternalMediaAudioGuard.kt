@@ -18,11 +18,13 @@ enum class PlayWhenReadyGuardAction {
 }
 
 /**
- * NetEase-style explicit AudioFocus decision result.
+ * Explicit AudioFocus transition result balancing Bilibili/Douyin auto-resume
+ * with strict zero-ghost-resume protection when manually paused.
  */
 enum class AudioFocusAction {
     NONE,
     PAUSE_NO_AUTO_RESUME,
+    PAUSE_FOR_QUIET_RESUME,
     PAUSE_FOR_TRANSIENT_RESUME,
     DUCK_VOLUME,
     RESUME_FROM_TRANSIENT,
@@ -32,25 +34,30 @@ enum class AudioFocusAction {
 /**
  * Universal third-party media audio pause & smart resume guard (zero sensitive permissions).
  *
- * NetEase-style policy:
- * - Permanent focus loss ([AudioManager.AUDIOFOCUS_LOSS], e.g. Bilibili / Douyin / video apps):
- *   politely pause ONLY if Snowflake was actively playing, and NEVER auto-resume when exiting the video.
- * - Transient interruption ([AudioManager.AUDIOFOCUS_LOSS_TRANSIENT], e.g. WeChat voice / phone call):
- *   pause if actively playing, and resume ONLY on [AudioManager.AUDIOFOCUS_GAIN] if not manually paused.
- * - Channel A no-focus concurrent streams (e.g. Telegram short video/voice):
- *   debounce 900ms (filters brief browser AudioTrack initialization such as PRTS Wiki),
- *   and auto-resume ONLY when the external stream finishes within 20 seconds.
- * - Manual pause ALWAYS has highest priority: clears every pending resume flag immediately,
- *   so pausing before watching a video can NEVER ghost-resume after closing it.
+ * V1.5.6 policy:
+ * - Iron Rule 1 (manual pause always wins): ONLY interruptions that happened while Snowflake
+ *   was actively playing may arm auto-resume. Manually pausing before opening a video (or during
+ *   playback via app / notification / lock screen / headset / headphone unplug) clears all resume
+ *   flags immediately and NEVER ghost-resumes.
+ * - Permanent focus loss ([AudioManager.AUDIOFOCUS_LOSS], e.g. Bilibili / Douyin):
+ *   when both master pause toggle AND auto-resume sub-toggle are enabled and Snowflake was playing,
+ *   monitors external audio streams and resumes once all relevant external streams stay quiet
+ *   (1800ms initial check + 900ms quiet debounce, 15-minute expiration window).
+ * - Transient interruption ([AudioManager.AUDIOFOCUS_LOSS_TRANSIENT], e.g. WeChat voice / call):
+ *   resumes immediately on [AudioManager.AUDIOFOCUS_GAIN] when auto-resume is enabled.
+ * - Channel A no-focus concurrent streams (e.g. Telegram):
+ *   keeps 900ms debounce to block transient silent web AudioTracks (e.g. PRTS Wiki),
+ *   and resumes within the same 15-minute window when auto-resume is enabled.
  * - Manual replay while an external stream is active (or right after being paused by external audio)
- *   still activates temporary coexist override so games/videos will not repeatedly kill music.
+ *   still activates temporary coexist override without miscounting Snowflake's own single stream.
  */
 object ExternalMediaAudioGuard {
 
     const val DEBOUNCE_DELAY_MS = 900L
     const val RESUME_DEBOUNCE_DELAY_MS = 900L
+    const val INITIAL_FOCUS_LOSS_QUIET_CHECK_MS = 1800L
     const val COEXIST_EXIT_DEBOUNCE_MS = 1500L
-    const val MAX_CHANNEL_A_AUTO_RESUME_WINDOW_MS = 20_000L
+    const val MAX_AUTO_RESUME_WINDOW_MS = 15 * 60 * 1000L
 
     private val relevantUsages = setOf(
         AudioAttributes.USAGE_MEDIA,
@@ -80,8 +87,6 @@ object ExternalMediaAudioGuard {
 
     /**
      * Pure JVM-testable Channel A concurrent-stream pause decision.
-     * Requires at least 2 active relevant streams (Snowflake itself + another app),
-     * and yields immediately when user explicitly resumed playback to coexist.
      */
     fun shouldPauseForConcurrentMedia(
         featureEnabled: Boolean,
@@ -96,7 +101,7 @@ object ExternalMediaAudioGuard {
 
     /**
      * Pure JVM-testable decision for entering coexist override on manual Play.
-     * Fixes the bug where Snowflake's own single active stream was miscounted as an external app.
+     * Avoids miscounting Snowflake's own single active stream as an external app.
      */
     fun shouldActivateCoexistOnManualPlay(
         recentlyPausedByExternal: Boolean,
@@ -108,7 +113,7 @@ object ExternalMediaAudioGuard {
 
     /**
      * Pure JVM-testable check for leaving manual coexist override once external
-     * media/voice streams have completely gone quiet (<= 1 active stream).
+     * media/voice streams have gone quiet (<= 1 active stream).
      */
     fun shouldExitCoexistOverride(
         userCoexistOverride: Boolean,
@@ -119,13 +124,15 @@ object ExternalMediaAudioGuard {
     }
 
     /**
-     * Pure JVM-testable NetEase-style AudioFocus transition resolver.
+     * Pure JVM-testable explicit AudioFocus transition resolver.
      */
     fun resolveAudioFocusChangeAction(
         featureEnabled: Boolean,
+        autoResumeEnabled: Boolean = true,
         isSnowflakePlaying: Boolean,
         userCoexistOverride: Boolean,
         waitingForTransientResume: Boolean,
+        pausedForQuietResume: Boolean = false,
         isDucked: Boolean,
         focusChange: Int
     ): AudioFocusAction {
@@ -133,30 +140,36 @@ object ExternalMediaAudioGuard {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 if (!featureEnabled || userCoexistOverride || !isSnowflakePlaying) {
                     AudioFocusAction.NONE
+                } else if (autoResumeEnabled) {
+                    AudioFocusAction.PAUSE_FOR_QUIET_RESUME
                 } else {
-                    // Permanent focus loss (e.g., opening a video app): pause and NEVER auto-resume.
                     AudioFocusAction.PAUSE_NO_AUTO_RESUME
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 if (!featureEnabled || userCoexistOverride || !isSnowflakePlaying) {
                     AudioFocusAction.NONE
-                } else {
+                } else if (autoResumeEnabled) {
                     AudioFocusAction.PAUSE_FOR_TRANSIENT_RESUME
+                } else {
+                    AudioFocusAction.PAUSE_NO_AUTO_RESUME
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 if (userCoexistOverride || !isSnowflakePlaying) {
                     AudioFocusAction.NONE
-                } else if (featureEnabled) {
+                } else if (!featureEnabled) {
+                    AudioFocusAction.DUCK_VOLUME
+                } else if (autoResumeEnabled) {
                     AudioFocusAction.PAUSE_FOR_TRANSIENT_RESUME
                 } else {
-                    AudioFocusAction.DUCK_VOLUME
+                    AudioFocusAction.PAUSE_NO_AUTO_RESUME
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 when {
-                    waitingForTransientResume && featureEnabled && !isSnowflakePlaying ->
+                    (waitingForTransientResume || pausedForQuietResume) &&
+                        featureEnabled && autoResumeEnabled && !isSnowflakePlaying ->
                         AudioFocusAction.RESUME_FROM_TRANSIENT
                     isDucked -> AudioFocusAction.RESTORE_VOLUME_ONLY
                     else -> AudioFocusAction.NONE
@@ -166,32 +179,22 @@ object ExternalMediaAudioGuard {
         }
     }
 
-    fun shouldPauseOnDuckFocusLoss(
-        featureEnabled: Boolean,
-        isSnowflakePlaying: Boolean,
-        focusChange: Int
-    ): Boolean {
-        if (!featureEnabled || !isSnowflakePlaying) return false
-        return focusChange == AudioManager.AUDIOFOCUS_LOSS ||
-            focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
-            focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
-    }
-
     /**
-     * Pure JVM-testable Channel A short-clip auto-resume gate (<= 20s window).
+     * Pure JVM-testable quiet-monitor auto-resume gate (15-minute window).
      */
     fun shouldResumeAfterExternalQuiet(
         featureEnabled: Boolean,
-        pausedByExternalChannelA: Boolean,
+        autoResumeEnabled: Boolean = true,
+        pausedByExternalAudio: Boolean,
         isSnowflakePlaying: Boolean,
         activeRelevantStreamUsages: List<Int>,
         pausedAtMs: Long,
         nowMs: Long
     ): Boolean {
-        if (!featureEnabled || !pausedByExternalChannelA || isSnowflakePlaying) return false
+        if (!featureEnabled || !autoResumeEnabled || !pausedByExternalAudio || isSnowflakePlaying) return false
         if (activeRelevantStreamUsages.any { it in relevantUsages }) return false
         val elapsedMs = nowMs - pausedAtMs
-        return elapsedMs in 0..MAX_CHANNEL_A_AUTO_RESUME_WINDOW_MS
+        return elapsedMs in 0..MAX_AUTO_RESUME_WINDOW_MS
     }
 
     /**
@@ -223,9 +226,11 @@ object ExternalMediaAudioGuard {
     private var mainHandler: Handler? = null
     private var pendingPauseRunnable: Runnable? = null
     private var pendingResumeRunnable: Runnable? = null
+    private var pendingInitialQuietCheckRunnable: Runnable? = null
     private var pendingCoexistExitRunnable: Runnable? = null
 
     private var isEnabledFn: (() -> Boolean)? = null
+    private var isAutoResumeEnabledFn: (() -> Boolean)? = null
     private var isPlayingFn: (() -> Boolean)? = null
     private var onPauseRequestedFn: (() -> Unit)? = null
     private var onResumeRequestedFn: (() -> Unit)? = null
@@ -233,11 +238,13 @@ object ExternalMediaAudioGuard {
     private var onCoexistModeChangedFn: ((Boolean) -> Unit)? = null
 
     @Volatile
-    private var pausedByExternalChannelA = false
+    private var pausedByExternalAudio = false
     @Volatile
     private var waitingForTransientResume = false
     @Volatile
     private var recentlyPausedByExternalForCoexist = false
+    @Volatile
+    private var sawExternalActiveSincePause = false
     @Volatile
     private var isDucked = false
     @Volatile
@@ -247,11 +254,10 @@ object ExternalMediaAudioGuard {
 
     fun isCoexistOverrideActive(): Boolean = userCoexistOverride
 
-    fun isWaitingForTransientResume(): Boolean = waitingForTransientResume
-
     fun register(
         context: Context,
         isEnabled: () -> Boolean,
+        isAutoResumeEnabled: () -> Boolean = { true },
         isPlaying: () -> Boolean,
         onPauseRequested: () -> Unit,
         onResumeRequested: () -> Unit = {},
@@ -265,6 +271,7 @@ object ExternalMediaAudioGuard {
         audioManager = am
         mainHandler = handler
         isEnabledFn = isEnabled
+        isAutoResumeEnabledFn = isAutoResumeEnabled
         isPlayingFn = isPlaying
         onPauseRequestedFn = onPauseRequested
         onResumeRequestedFn = onResumeRequested
@@ -283,59 +290,76 @@ object ExternalMediaAudioGuard {
 
     /**
      * Handles an explicit system AudioFocus callback on the main thread.
-     * Enforces NetEase-style rules: permanent loss never auto-resumes, manual pause never ghosts.
      */
     fun handleAudioFocusChange(focusChange: Int, isSnowflakeActivelyPlaying: Boolean): AudioFocusAction {
         val enabled = isEnabledFn?.invoke() == true
+        val autoResume = isAutoResumeEnabledFn?.invoke() == true
         val action = resolveAudioFocusChangeAction(
             featureEnabled = enabled,
+            autoResumeEnabled = autoResume,
             isSnowflakePlaying = isSnowflakeActivelyPlaying,
             userCoexistOverride = userCoexistOverride,
             waitingForTransientResume = waitingForTransientResume,
+            pausedForQuietResume = pausedByExternalAudio,
             isDucked = isDucked,
             focusChange = focusChange
         )
-        mainHandler?.let { handler ->
-            runOnMain(handler) {
-                when (action) {
-                    AudioFocusAction.PAUSE_NO_AUTO_RESUME -> {
-                        cancelPendingRunnables(handler)
-                        pausedByExternalChannelA = false
-                        waitingForTransientResume = false
-                        pausedAtMs = 0L
-                        recentlyPausedByExternalForCoexist = true
-                        setDucked(false)
-                        onPauseRequestedFn?.invoke()
-                    }
-                    AudioFocusAction.PAUSE_FOR_TRANSIENT_RESUME -> {
-                        cancelPendingRunnables(handler)
-                        pausedByExternalChannelA = false
-                        waitingForTransientResume = true
-                        pausedAtMs = SystemClock.elapsedRealtime()
-                        recentlyPausedByExternalForCoexist = true
-                        setDucked(false)
-                        onPauseRequestedFn?.invoke()
-                    }
-                    AudioFocusAction.DUCK_VOLUME -> {
-                        setDucked(true)
-                    }
-                    AudioFocusAction.RESUME_FROM_TRANSIENT -> {
-                        cancelPendingRunnables(handler)
-                        pausedByExternalChannelA = false
-                        waitingForTransientResume = false
-                        pausedAtMs = 0L
-                        recentlyPausedByExternalForCoexist = false
-                        setDucked(false)
-                        onResumeRequestedFn?.invoke()
-                    }
-                    AudioFocusAction.RESTORE_VOLUME_ONLY -> {
-                        setDucked(false)
-                    }
-                    AudioFocusAction.NONE -> {
-                        if (focusChange == AudioManager.AUDIOFOCUS_LOSS && !isSnowflakeActivelyPlaying) {
-                            // Explicitly keep manual pause sticky if a video starts after manual pause.
-                            pausedByExternalChannelA = false
-                            waitingForTransientResume = false
+        val handler = mainHandler ?: return action
+        val am = audioManager ?: return action
+        runOnMain(handler) {
+            when (action) {
+                AudioFocusAction.PAUSE_NO_AUTO_RESUME -> {
+                    cancelPendingRunnables(handler)
+                    pausedByExternalAudio = false
+                    waitingForTransientResume = false
+                    sawExternalActiveSincePause = false
+                    pausedAtMs = 0L
+                    recentlyPausedByExternalForCoexist = true
+                    setDucked(false)
+                    onPauseRequestedFn?.invoke()
+                }
+                AudioFocusAction.PAUSE_FOR_QUIET_RESUME -> {
+                    cancelPendingRunnables(handler)
+                    pausedByExternalAudio = true
+                    waitingForTransientResume = false
+                    sawExternalActiveSincePause = false
+                    pausedAtMs = SystemClock.elapsedRealtime()
+                    recentlyPausedByExternalForCoexist = true
+                    setDucked(false)
+                    onPauseRequestedFn?.invoke()
+                    scheduleInitialQuietCheckOnMain(handler, am)
+                }
+                AudioFocusAction.PAUSE_FOR_TRANSIENT_RESUME -> {
+                    cancelPendingRunnables(handler)
+                    pausedByExternalAudio = false
+                    waitingForTransientResume = true
+                    sawExternalActiveSincePause = false
+                    pausedAtMs = SystemClock.elapsedRealtime()
+                    recentlyPausedByExternalForCoexist = true
+                    setDucked(false)
+                    onPauseRequestedFn?.invoke()
+                }
+                AudioFocusAction.DUCK_VOLUME -> {
+                    setDucked(true)
+                }
+                AudioFocusAction.RESUME_FROM_TRANSIENT -> {
+                    cancelPendingRunnables(handler)
+                    pausedByExternalAudio = false
+                    waitingForTransientResume = false
+                    sawExternalActiveSincePause = false
+                    pausedAtMs = 0L
+                    recentlyPausedByExternalForCoexist = false
+                    setDucked(false)
+                    onResumeRequestedFn?.invoke()
+                }
+                AudioFocusAction.RESTORE_VOLUME_ONLY -> {
+                    setDucked(false)
+                }
+                AudioFocusAction.NONE -> {
+                    if (focusChange == AudioManager.AUDIOFOCUS_LOSS && !isSnowflakeActivelyPlaying) {
+                        // Iron Rule 1: keep manual pause sticky if a video starts after manual pause.
+                        if (!pausedByExternalAudio && !waitingForTransientResume) {
+                            sawExternalActiveSincePause = false
                             pausedAtMs = 0L
                         }
                     }
@@ -343,6 +367,30 @@ object ExternalMediaAudioGuard {
             }
         }
         return action
+    }
+
+    private fun scheduleInitialQuietCheckOnMain(handler: Handler, am: AudioManager) {
+        pendingInitialQuietCheckRunnable?.let(handler::removeCallbacks)
+        val quietCheck = Runnable {
+            pendingInitialQuietCheckRunnable = null
+            if (!pausedByExternalAudio) return@Runnable
+            if (isAutoResumeEnabledFn?.invoke() != true || isEnabledFn?.invoke() != true) {
+                pausedByExternalAudio = false
+                pausedAtMs = 0L
+                return@Runnable
+            }
+            val activeUsages = runCatching {
+                extractActiveUsages(am.activePlaybackConfigurations)
+            }.getOrDefault(emptyList())
+            val relevantCount = activeUsages.count { it in relevantUsages }
+            if (relevantCount >= 1) {
+                sawExternalActiveSincePause = true
+            } else {
+                scheduleResumeCheckOnMain(handler, am, activeUsages)
+            }
+        }
+        pendingInitialQuietCheckRunnable = quietCheck
+        handler.postDelayed(quietCheck, INITIAL_FOCUS_LOSS_QUIET_CHECK_MS)
     }
 
     /**
@@ -360,9 +408,10 @@ object ExternalMediaAudioGuard {
             recentlyPausedByExternal = recentlyPausedByExternalForCoexist,
             activeRelevantStreamUsages = activeUsages
         )
-        pausedByExternalChannelA = false
+        pausedByExternalAudio = false
         waitingForTransientResume = false
         recentlyPausedByExternalForCoexist = false
+        sawExternalActiveSincePause = false
         pausedAtMs = 0L
         setDucked(false)
         cancelPendingRunnables(handler)
@@ -375,9 +424,10 @@ object ExternalMediaAudioGuard {
      * Highest priority: wipes all auto-resume flags and timers unconditionally.
      */
     fun markUserManualPause() {
-        pausedByExternalChannelA = false
+        pausedByExternalAudio = false
         waitingForTransientResume = false
         recentlyPausedByExternalForCoexist = false
+        sawExternalActiveSincePause = false
         pausedAtMs = 0L
         val handler = mainHandler ?: run {
             userCoexistOverride = false
@@ -392,20 +442,19 @@ object ExternalMediaAudioGuard {
     }
 
     /**
-     * Clears any pending auto-resume state (e.g., setting disabled, resume executed, timeout).
+     * Clears pending auto-resume timers without disturbing coexist override (e.g., sub-toggle turned off).
      */
     fun clearPendingResume() {
-        pausedByExternalChannelA = false
+        pausedByExternalAudio = false
         waitingForTransientResume = false
+        sawExternalActiveSincePause = false
         pausedAtMs = 0L
         val handler = mainHandler ?: return
         runOnMain(handler) {
             pendingResumeRunnable?.let(handler::removeCallbacks)
             pendingResumeRunnable = null
-            pendingCoexistExitRunnable?.let(handler::removeCallbacks)
-            pendingCoexistExitRunnable = null
-            setDucked(false)
-            setCoexistOverride(false)
+            pendingInitialQuietCheckRunnable?.let(handler::removeCallbacks)
+            pendingInitialQuietCheckRunnable = null
         }
     }
 
@@ -422,9 +471,10 @@ object ExternalMediaAudioGuard {
     }
 
     fun unregister() {
-        pausedByExternalChannelA = false
+        pausedByExternalAudio = false
         waitingForTransientResume = false
         recentlyPausedByExternalForCoexist = false
+        sawExternalActiveSincePause = false
         isDucked = false
         pausedAtMs = 0L
         userCoexistOverride = false
@@ -437,6 +487,7 @@ object ExternalMediaAudioGuard {
         audioManager = null
         mainHandler = null
         isEnabledFn = null
+        isAutoResumeEnabledFn = null
         isPlayingFn = null
         onPauseRequestedFn = null
         onResumeRequestedFn = null
@@ -447,12 +498,10 @@ object ExternalMediaAudioGuard {
     private fun handlePlaybackConfigChangedOnMain(am: AudioManager, usages: List<Int>) {
         val handler = mainHandler ?: return
         val enabled = isEnabledFn?.invoke() == true
+        val autoResume = isAutoResumeEnabledFn?.invoke() == true
         val playing = isPlayingFn?.invoke() == true
         if (!enabled) {
-            clearPendingResume()
-            recentlyPausedByExternalForCoexist = false
-            pendingPauseRunnable?.let(handler::removeCallbacks)
-            pendingPauseRunnable = null
+            markUserManualPause()
             return
         }
 
@@ -499,11 +548,13 @@ object ExternalMediaAudioGuard {
                         userCoexistOverride = userCoexistOverride
                     )
                 ) {
+                    val resumeAllowed = isAutoResumeEnabledFn?.invoke() == true
                     cancelPendingRunnables(handler)
-                    pausedByExternalChannelA = true
+                    pausedByExternalAudio = resumeAllowed
                     waitingForTransientResume = false
                     recentlyPausedByExternalForCoexist = true
-                    pausedAtMs = SystemClock.elapsedRealtime()
+                    sawExternalActiveSincePause = true
+                    pausedAtMs = if (resumeAllowed) SystemClock.elapsedRealtime() else 0L
                     onPauseRequestedFn?.invoke()
                 }
             }
@@ -512,26 +563,29 @@ object ExternalMediaAudioGuard {
             return
         }
 
-        // Channel A auto-resume applies ONLY when Channel A itself paused active playback (<= 20s).
-        if (!pausedByExternalChannelA) return
+        // Quiet-monitor auto-resume applies ONLY when active playback was interrupted and sub-toggle is ON.
+        if (!pausedByExternalAudio || !autoResume) return
 
         val nowMs = SystemClock.elapsedRealtime()
-        if (nowMs - pausedAtMs > MAX_CHANNEL_A_AUTO_RESUME_WINDOW_MS) {
-            pausedByExternalChannelA = false
-            pausedAtMs = 0L
-            pendingResumeRunnable?.let(handler::removeCallbacks)
-            pendingResumeRunnable = null
+        if (nowMs - pausedAtMs > MAX_AUTO_RESUME_WINDOW_MS) {
+            clearPendingResume()
             return
         }
 
         val relevantCount = usages.count { it in relevantUsages }
         if (relevantCount >= 1) {
+            sawExternalActiveSincePause = true
             pendingResumeRunnable?.let(handler::removeCallbacks)
             pendingResumeRunnable = null
+            pendingInitialQuietCheckRunnable?.let(handler::removeCallbacks)
+            pendingInitialQuietCheckRunnable = null
             return
         }
 
-        scheduleResumeCheckOnMain(handler, am, usages)
+        val quietWindowElapsed = (nowMs - pausedAtMs) >= INITIAL_FOCUS_LOSS_QUIET_CHECK_MS
+        if (sawExternalActiveSincePause || quietWindowElapsed) {
+            scheduleResumeCheckOnMain(handler, am, usages)
+        }
     }
 
     private fun scheduleResumeCheckOnMain(
@@ -548,20 +602,22 @@ object ExternalMediaAudioGuard {
             val nowMs = SystemClock.elapsedRealtime()
             val shouldResume = shouldResumeAfterExternalQuiet(
                 featureEnabled = isEnabledFn?.invoke() == true,
-                pausedByExternalChannelA = pausedByExternalChannelA,
+                autoResumeEnabled = isAutoResumeEnabledFn?.invoke() == true,
+                pausedByExternalAudio = pausedByExternalAudio,
                 isSnowflakePlaying = isPlayingFn?.invoke() == true,
                 activeRelevantStreamUsages = activeUsages,
                 pausedAtMs = pausedAtMs,
                 nowMs = nowMs
             )
             if (shouldResume) {
-                pausedByExternalChannelA = false
+                pausedByExternalAudio = false
+                waitingForTransientResume = false
                 recentlyPausedByExternalForCoexist = false
+                sawExternalActiveSincePause = false
                 pausedAtMs = 0L
                 onResumeRequestedFn?.invoke()
-            } else if (nowMs - pausedAtMs > MAX_CHANNEL_A_AUTO_RESUME_WINDOW_MS) {
-                pausedByExternalChannelA = false
-                pausedAtMs = 0L
+            } else if (nowMs - pausedAtMs > MAX_AUTO_RESUME_WINDOW_MS) {
+                clearPendingResume()
             }
         }
         pendingResumeRunnable = resumeRunnable
@@ -573,6 +629,8 @@ object ExternalMediaAudioGuard {
         pendingPauseRunnable = null
         pendingResumeRunnable?.let(handler::removeCallbacks)
         pendingResumeRunnable = null
+        pendingInitialQuietCheckRunnable?.let(handler::removeCallbacks)
+        pendingInitialQuietCheckRunnable = null
         pendingCoexistExitRunnable?.let(handler::removeCallbacks)
         pendingCoexistExitRunnable = null
     }

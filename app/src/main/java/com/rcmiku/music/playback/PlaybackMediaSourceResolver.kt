@@ -71,34 +71,38 @@ internal object PlaybackMediaSourceResolver {
         uriPath: String?,
         explicitKey: String?,
         audioQualityValue: String,
-        overrideBvid: String?
+        overrideBvid: String?,
+        overrideCid: Long? = null
     ): String {
         if (uriScheme.equals(BiliMediaId.URI_SCHEME, ignoreCase = true)) {
-            val bvid = uriHost?.takeIf { it.isNotBlank() }
-                ?: uriPath?.trimStart('/').orEmpty()
-            return "bili#${bvid.lowercase()}#v4"
+            val ref = BiliMediaId.parseUriRef(uriHost, uriPath)
+            val bvid = ref?.bvid.orEmpty()
+            return BiliMediaId.cacheKey(bvid, ref?.cid)
         }
         if (!explicitKey.isNullOrBlank()) {
             return explicitKey
         }
         val tag = overrideBvid?.takeIf { it.isNotBlank() } ?: "ncm"
-        return "${uriPath.orEmpty()}#$audioQualityValue#$tag#v4"
+        val cidSuffix = if (overrideCid != null && overrideCid > 0L) "#$overrideCid" else ""
+        return "${uriPath.orEmpty()}#$audioQualityValue#$tag$cidSuffix#v4"
     }
 
     fun buildReloadedSourceMediaItem(
         currentItem: MediaItem,
         overrideBvid: String?,
         audioQuality: SongLevel,
-        rev: Long
+        rev: Long,
+        overrideCid: Long? = null
     ): MediaItem {
         val rawUri = currentItem.localConfiguration?.uri?.toString()
             ?: currentItem.mediaId
         val newUriStr = SourceReloadUriBuilder.buildReloadedSourceUriString(rawUri, overrideBvid, rev)
         val songKey = currentItem.mediaId.trimStart('/').substringBefore('?')
         val tag = overrideBvid?.trim()?.takeIf { it.isNotEmpty() } ?: "ncm"
+        val cidSuffix = if (overrideCid != null && overrideCid > 0L) "#$overrideCid" else ""
         return currentItem.buildUpon()
             .setUri(Uri.parse(newUriStr))
-            .setCustomCacheKey("$songKey#${audioQuality.value}#$tag#v4")
+            .setCustomCacheKey("$songKey#${audioQuality.value}#$tag$cidSuffix#v4")
             .build()
     }
 
@@ -119,10 +123,14 @@ internal object PlaybackMediaSourceResolver {
                 )
             }
             if (dataSpec.uri.scheme.equals(BiliMediaId.URI_SCHEME, ignoreCase = true)) {
-                val bvid = dataSpec.uri.host?.takeIf { it.isNotBlank() }
-                    ?: dataSpec.uri.path?.trimStart('/').orEmpty()
+                val ref = BiliMediaId.parseUriRef(dataSpec.uri.host, dataSpec.uri.path)
+                    ?: throw PlaybackException(
+                        "B 站音频解析失败",
+                        null,
+                        PlaybackException.ERROR_CODE_REMOTE_ERROR
+                    )
                 val biliUrl = SafeHttpsUrl.upgradeKnownMediaUrl(
-                    runBlocking { BiliAudioFallbackClient.resolveAudioUrlByBvid(bvid) }.getOrNull()
+                    runBlocking { BiliAudioFallbackClient.resolveAudioUrlByBvid(ref.bvid, ref.cid) }.getOrNull()
                 ) ?: throw PlaybackException(
                     "B 站音频解析失败",
                     null,
@@ -173,13 +181,15 @@ internal object PlaybackMediaSourceResolver {
             .setUpstreamDataSourceFactory(resolvingDataSourceFactory)
             .setCacheKeyFactory { dataSpec ->
                 val songId = dataSpec.uri.path.orEmpty().trimStart('/').substringBefore('?').toLongOrNull()
+                val override = songId?.let { customSourcesProvider()[it] }
                 computeCacheKey(
                     uriScheme = dataSpec.uri.scheme,
                     uriHost = dataSpec.uri.host,
                     uriPath = dataSpec.uri.path,
                     explicitKey = dataSpec.key,
                     audioQualityValue = audioQualityProvider().value,
-                    overrideBvid = songId?.let { customSourcesProvider()[it]?.bvid }
+                    overrideBvid = override?.bvid,
+                    overrideCid = override?.cid
                 )
             }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
