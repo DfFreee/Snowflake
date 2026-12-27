@@ -95,6 +95,7 @@ import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.navigation.AlbumNav
 import com.rcmiku.music.ui.navigation.LocalBottomContentPadding
 import com.rcmiku.music.utils.CoverImageSize
+import com.rcmiku.music.utils.DisplayTextSanitizer
 import com.rcmiku.music.utils.toCoverImageUrl
 import com.rcmiku.music.viewModel.ArtistScreenViewModel
 import com.rcmiku.ncmapi.model.Song
@@ -124,9 +125,9 @@ fun ArtistScreen(
     val multiSelect = rememberSongMultiSelectState<Long>()
 
     val artist = artistHeadInfoState?.data?.artist
-    val artistName = artist?.name.orEmpty()
+    val artistName = remember(artist?.name) { DisplayTextSanitizer.sanitize(artist?.name) }
     val artistCover = artist?.cover.toCoverImageUrl(CoverImageSize.DETAIL)
-    val briefDesc = artist?.briefDesc?.trim().orEmpty()
+    val briefDesc = remember(artist?.briefDesc) { DisplayTextSanitizer.sanitize(artist?.briefDesc) }
     val topSongs = artistTopSongState?.songs.orEmpty()
     val selectedSongs = remember(topSongs, multiSelect.selectedKeys) {
         topSongs.filter { it.id in multiSelect.selectedKeys }

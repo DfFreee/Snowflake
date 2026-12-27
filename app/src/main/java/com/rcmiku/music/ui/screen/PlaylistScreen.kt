@@ -99,6 +99,7 @@ import com.rcmiku.music.ui.components.pulseOverlayBackground
 import com.rcmiku.music.ui.components.rememberRowPulseAlpha
 import com.rcmiku.music.ui.glass.SnowflakeGlassSurface
 import com.rcmiku.music.ui.navigation.Screen
+import com.rcmiku.music.utils.DisplayTextSanitizer
 import com.rcmiku.music.utils.LocateCrossPlaylistResolver
 import com.rcmiku.music.utils.LocateJumpTarget
 import com.rcmiku.music.utils.PendingLocateBus
@@ -225,7 +226,8 @@ fun PlaylistScreen(
             kotlinx.coroutines.flow.flowOf(null)
         }
     }.collectAsState(initial = null)
-    val playlistTitle = detail?.name.orEmpty()
+    val playlistTitle = remember(detail?.name) { DisplayTextSanitizer.sanitize(detail?.name) }
+    val playlistDescription = remember(detail?.description) { DisplayTextSanitizer.sanitize(detail?.description) }
     val isLikedPlaylist = remember(detail, currentUserId, playlistScreenViewModel.isNoCacheLiked) {
         isLikedMusicPlaylist(
             noCache = playlistScreenViewModel.isNoCacheLiked,
@@ -610,10 +612,14 @@ fun PlaylistScreen(
                                         )
                                     )
                                     Spacer(Modifier.height(12.dp))
+                                    val headerTitleBare = rememberAdaptiveBareTextStyle(WallpaperZone.TOP)
+                                    val headerDescBare = rememberAdaptiveBareTextStyle(WallpaperZone.MID)
                                     Text(
-                                        text = detail.name,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        text = playlistTitle,
+                                        style = MaterialTheme.typography.titleLarge.let {
+                                            if (headerTitleBare != null) it.copy(shadow = headerTitleBare.shadow) else it
+                                        },
+                                        color = headerTitleBare?.color ?: MaterialTheme.colorScheme.primary,
                                         textAlign = TextAlign.Center,
                                         overflow = TextOverflow.Ellipsis,
                                         maxLines = 2,
@@ -653,11 +659,14 @@ fun PlaylistScreen(
                                         )
                                     }
                                     Spacer(Modifier.height(6.dp))
-                                    if (detail.description.isNotBlank()) {
+                                    if (playlistDescription.isNotBlank()) {
                                         Text(
-                                            text = detail.description,
+                                            text = playlistDescription,
                                             textAlign = TextAlign.Center,
-                                            style = MaterialTheme.typography.labelMedium,
+                                            color = headerDescBare?.color ?: Color.Unspecified,
+                                            style = MaterialTheme.typography.labelMedium.let {
+                                                if (headerDescBare != null) it.copy(shadow = headerDescBare.shadow) else it
+                                            },
                                             overflow = TextOverflow.Ellipsis,
                                             maxLines = 4,
                                             modifier = Modifier.padding(horizontal = 20.dp)
@@ -1107,7 +1116,7 @@ fun PlaylistScreen(
         AlertDialog(
             onDismissRequest = { showDeletePlaylistConfirm = false },
             title = { Text("删除歌单") },
-            text = { Text("确定要删除自建歌单「${detail.name}」吗？此操作无法撤销。") },
+            text = { Text("确定要删除自建歌单「$playlistTitle」吗？此操作无法撤销。") },
             dismissButton = {
                 TextButton(onClick = { showDeletePlaylistConfirm = false }) {
                     Text(stringResource(R.string.cancel))

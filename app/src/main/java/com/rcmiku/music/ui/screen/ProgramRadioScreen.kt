@@ -41,6 +41,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,7 +59,10 @@ import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
 import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
+import com.rcmiku.music.appearance.WallpaperZone
+import com.rcmiku.music.appearance.rememberAdaptiveBareTextStyle
 import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
+import com.rcmiku.music.utils.DisplayTextSanitizer
 import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.playMediaAtId
@@ -201,10 +205,16 @@ fun ProgramRadioScreen(
                                 }
 
                                 Spacer(Modifier.height(12.dp))
+                                val headerTitleBare = rememberAdaptiveBareTextStyle(WallpaperZone.TOP)
+                                val headerDescBare = rememberAdaptiveBareTextStyle(WallpaperZone.MID)
+                                val radioTitle = remember(info.data.name) { DisplayTextSanitizer.sanitize(info.data.name) }
+                                val radioDesc = remember(info.data.desc) { DisplayTextSanitizer.sanitize(info.data.desc) }
                                 Text(
-                                    text = info.data.name,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    text = radioTitle,
+                                    style = MaterialTheme.typography.titleLarge.let {
+                                        if (headerTitleBare != null) it.copy(shadow = headerTitleBare.shadow) else it
+                                    },
+                                    color = headerTitleBare?.color ?: MaterialTheme.colorScheme.primary,
                                     textAlign = TextAlign.Center,
                                     overflow = TextOverflow.Ellipsis,
                                     maxLines = 2,
@@ -238,11 +248,14 @@ fun ProgramRadioScreen(
                                     )
                                 }
                                 Spacer(Modifier.height(6.dp))
-                                info.data.desc?.takeIf { it.isNotBlank() }?.let { description ->
+                                if (radioDesc.isNotBlank()) {
                                     Text(
-                                        text = description,
+                                        text = radioDesc,
                                         textAlign = TextAlign.Center,
-                                        style = MaterialTheme.typography.labelMedium,
+                                        color = headerDescBare?.color ?: Color.Unspecified,
+                                        style = MaterialTheme.typography.labelMedium.let {
+                                            if (headerDescBare != null) it.copy(shadow = headerDescBare.shadow) else it
+                                        },
                                         overflow = TextOverflow.Ellipsis,
                                         maxLines = 4,
                                         modifier = Modifier.padding(horizontal = 20.dp)

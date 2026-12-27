@@ -79,7 +79,10 @@ import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
 import com.rcmiku.music.appearance.AdaptiveTopAppBarTitle
+import com.rcmiku.music.appearance.WallpaperZone
+import com.rcmiku.music.appearance.rememberAdaptiveBareTextStyle
 import com.rcmiku.music.appearance.rememberAdaptiveTopAppBarColors
+import com.rcmiku.music.utils.DisplayTextSanitizer
 import com.rcmiku.music.ui.designsystem.SnowflakeSecondaryButton
 import com.rcmiku.music.constants.ThumbnailCornerRadius
 import com.rcmiku.music.data.favoriteSongIdsDatastore
@@ -136,7 +139,8 @@ fun AlbumScreen(
 
     val detail = albumDetailState?.getOrNull()
     val songs = detail?.songs.orEmpty()
-    val albumTitle = detail?.album?.name.orEmpty()
+    val albumTitle = remember(detail?.album?.name) { DisplayTextSanitizer.sanitize(detail?.album?.name) }
+    val albumArtistName = remember(detail?.album?.artist?.name) { DisplayTextSanitizer.sanitize(detail?.album?.artist?.name) }
     val selectedSongs = remember(songs, multiSelect.selectedKeys) {
         songs.filter { it.id in multiSelect.selectedKeys }
     }
@@ -233,19 +237,25 @@ fun AlbumScreen(
                                     )
                                 }
                                 Spacer(Modifier.height(12.dp))
+                                val headerTitleBare = rememberAdaptiveBareTextStyle(WallpaperZone.TOP)
+                                val headerSubBare = rememberAdaptiveBareTextStyle(WallpaperZone.MID)
                                 Text(
-                                    text = detail.album.name,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    text = albumTitle,
+                                    style = MaterialTheme.typography.titleLarge.let {
+                                        if (headerTitleBare != null) it.copy(shadow = headerTitleBare.shadow) else it
+                                    },
+                                    color = headerTitleBare?.color ?: MaterialTheme.colorScheme.primary,
                                     textAlign = TextAlign.Center,
                                     overflow = TextOverflow.Ellipsis,
                                     maxLines = 2,
                                     modifier = Modifier.padding(horizontal = 10.dp)
                                 )
                                 Text(
-                                    text = detail.album.artist.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.secondary,
+                                    text = albumArtistName,
+                                    style = MaterialTheme.typography.titleMedium.let {
+                                        if (headerSubBare != null) it.copy(shadow = headerSubBare.shadow) else it
+                                    },
+                                    color = headerSubBare?.color ?: MaterialTheme.colorScheme.secondary,
                                     textAlign = TextAlign.Center,
                                     overflow = TextOverflow.Ellipsis,
                                     maxLines = 2,
