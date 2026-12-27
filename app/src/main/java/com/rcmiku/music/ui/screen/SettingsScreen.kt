@@ -129,6 +129,7 @@ import com.rcmiku.music.diagnostics.CrashLogStore
 import com.rcmiku.music.island.DynamicIslandOverlayController
 import com.rcmiku.music.island.FloatingLyricOverlayController
 import com.rcmiku.music.playback.AudioCache
+import com.rcmiku.music.playback.CacheLimitPolicy
 import com.rcmiku.music.ui.components.AppUpdateDialog
 import com.rcmiku.music.ui.components.CacheManagementDialog
 import com.rcmiku.music.ui.components.Dialog
@@ -194,6 +195,7 @@ fun SettingsScreen(navController: NavHostController) {
         AudioCache.DEFAULT_MAX_SIZE_BYTES,
     )
     var audioCacheSpace by remember { mutableStateOf(0L) }
+    var availableStorageBytes by remember { mutableStateOf<Long?>(null) }
 
     val appearance by remember { AppearanceRepository.observe(context) }
         .collectAsState(initial = AppearanceSettings())
@@ -325,9 +327,12 @@ fun SettingsScreen(navController: NavHostController) {
     }
 
     suspend fun refreshCacheSpace() {
-        audioCacheSpace = withContext(Dispatchers.IO) {
-            AudioCache.cacheSpace(context.applicationContext)
+        val (used, free) = withContext(Dispatchers.IO) {
+            AudioCache.cacheSpace(context.applicationContext) to
+                CacheLimitPolicy.queryAvailableStorageBytes(context.applicationContext.cacheDir)
         }
+        audioCacheSpace = used
+        availableStorageBytes = free
     }
 
     LaunchedEffect(Unit) {
@@ -402,7 +407,7 @@ fun SettingsScreen(navController: NavHostController) {
         ),
         SettingItemData(
             title = "其他软件播放视频/音频时自动暂停",
-            subtitle = "刷 B 站、Telegram 等软件出声时自动暂停，播完后自动恢复，不互相叠音",
+            subtitle = "看视频等长期失焦自动暂停且不自播；微信语音等短打断结束自动恢复，手动暂停绝不自播",
             imageVector = PlayPause,
             trailingContent = {
                 SnowflakeSwitch(checked = pauseOnOtherMediaAudio, onCheckedChange = { pauseOnOtherMediaAudio = it })
@@ -1013,6 +1018,7 @@ fun SettingsScreen(navController: NavHostController) {
         CacheManagementDialog(
             cacheSpaceBytes = audioCacheSpace,
             currentMaxBytes = audioCacheMaxSize,
+            availableStorageBytes = availableStorageBytes,
             onMaxSizeSelected = { maxSizeBytes ->
                 audioCacheMaxSize = maxSizeBytes
                 coroutineScope.launch {

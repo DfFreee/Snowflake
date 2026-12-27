@@ -27,10 +27,11 @@ object AudioCache {
 
         return synchronized(lock) {
             cache ?: run {
-                val maxSize = context.dataStore.get(
+                val storedMaxSize = context.dataStore.get(
                     audioCacheMaxSizeKey,
                     DEFAULT_MAX_SIZE_BYTES,
                 )
+                val maxSize = if (storedMaxSize > 0L) storedMaxSize else DEFAULT_MAX_SIZE_BYTES
                 val cacheEvictor = AdjustableCacheEvictor(maxSize)
                 SimpleCache(
                     context.cacheDir.resolve("audio"),

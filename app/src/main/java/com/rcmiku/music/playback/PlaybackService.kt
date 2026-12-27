@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
@@ -127,6 +128,7 @@ class PlaybackService : MediaSessionService() {
     private val trackMetaCache = ConcurrentHashMap<String, Triple<String, String, Long>>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
     private var noisyReceiverRegistered = false
     private var consecutiveFailures = 0
     @Volatile private var lastOfflineToastElapsedMs = 0L
@@ -137,12 +139,24 @@ class PlaybackService : MediaSessionService() {
     private lateinit var widgetAndSessionSync: PlaybackWidgetAndSessionSync
     private lateinit var commandHelper: PlaybackScrobbleAndCommandHelper
 
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        mainHandler.post {
+            val p = mediaSession?.player ?: return@post
+            val wasActivelyPlaying = p.isPlaying || p.playWhenReady
+            ExternalMediaAudioGuard.handleAudioFocusChange(focusChange, wasActivelyPlaying)
+            if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                abandonAudioFocus()
+            }
+        }
+    }
+
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 mainHandler.post {
                     suppressNextUserPauseClear.set(false)
-                    ExternalMediaAudioGuard.clearPendingResume()
+                    ExternalMediaAudioGuard.markUserManualPause()
+                    abandonAudioFocus()
                     mediaSession?.player?.pause()
                 }
             }
@@ -156,7 +170,8 @@ class PlaybackService : MediaSessionService() {
             val remaining = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.mapTo(HashSet()) { it.type } ?: emptySet()
             if (AudioOutputDisconnectGuard.shouldPauseOnDevicesRemoved(removed, remaining, player.isPlaying)) {
                 suppressNextUserPauseClear.set(false)
-                ExternalMediaAudioGuard.clearPendingResume()
+                ExternalMediaAudioGuard.markUserManualPause()
+                abandonAudioFocus()
                 player.pause()
             }
         }
@@ -217,8 +232,10 @@ class PlaybackService : MediaSessionService() {
             customSourcesProvider = { customSourcesRef.get() },
             metaLookup = { id -> trackMetaCache[id] ?: lookupTrackMetaOnMain(id) }
         )
+        // Explicit AudioFocusRequest replaces ExoPlayer's opaque internal focus handler
+        // so permanent AUDIOFOCUS_LOSS never ghost-resumes (NetEase Cloud Music behavior).
         val player = ExoPlayer.Builder(this, audioOnlyRenderersFactory)
-            .setAudioAttributes(musicAudioAttributes, initialPause)
+            .setAudioAttributes(musicAudioAttributes, false)
             .setHandleAudioBecomingNoisy(true)
             .setMediaSourceFactory(DefaultMediaSourceFactory(routingFactory))
             .build()
@@ -251,11 +268,14 @@ class PlaybackService : MediaSessionService() {
         ExternalMediaAudioGuard.register(
             context = this,
             isEnabled = { pauseOnOtherMediaAudio.get() },
-            isPlaying = { mediaSession?.player?.isPlaying == true },
+            isPlaying = { mediaSession?.player?.let { it.isPlaying || it.playWhenReady } == true },
             onPauseRequested = {
                 mainHandler.post {
                     val p = mediaSession?.player ?: return@post
-                    if (p.playWhenReady) { suppressNextUserPauseClear.set(true); p.pause() }
+                    if (p.playWhenReady || p.isPlaying) {
+                        suppressNextUserPauseClear.set(true)
+                        p.pause()
+                    }
                 }
             },
             onResumeRequested = {
@@ -268,10 +288,18 @@ class PlaybackService : MediaSessionService() {
                     }
                 }
             },
+            onDuckVolumeChanged = { ducked ->
+                mainHandler.post {
+                    boundExoPlayer?.volume = if (ducked) 0.2f else 1.0f
+                }
+            },
             onCoexistModeChanged = { coexist ->
                 mainHandler.post {
-                    val handleFocus = !coexist && pauseOnOtherMediaAudio.get()
-                    boundExoPlayer?.setAudioAttributes(musicAudioAttributes, handleFocus)
+                    if (coexist) {
+                        abandonAudioFocus()
+                    } else if (mediaSession?.player?.playWhenReady == true && pauseOnOtherMediaAudio.get()) {
+                        requestAudioFocusIfNeeded()
+                    }
                 }
             }
         )
@@ -324,6 +352,7 @@ class PlaybackService : MediaSessionService() {
         DynamicIslandOverlayController.unbindPlaybackHost(this)
         FloatingLyricOverlayController.release()
         ExternalMediaAudioGuard.unregister()
+        abandonAudioFocus()
         SystemLyricBridge.clearLyric(this)
         unregisterOutputDisconnectGuards()
         widgetAndSessionSync.flushListeningStatsAsync()
@@ -386,6 +415,32 @@ class PlaybackService : MediaSessionService() {
         audioManager = null
     }
 
+    private fun requestAudioFocusIfNeeded(): Boolean {
+        if (ExternalMediaAudioGuard.isCoexistOverrideActive()) return true
+        if (!pauseOnOtherMediaAudio.get()) return true
+        val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }
+            ?: return true
+        val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            .setWillPauseWhenDucked(false)
+            .setAcceptsDelayedFocusGain(false)
+            .setOnAudioFocusChangeListener(audioFocusChangeListener, mainHandler)
+            .build()
+            .also { audioFocusRequest = it }
+        val result = runCatching { am.requestAudioFocus(req) }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+
+    private fun abandonAudioFocus() {
+        val req = audioFocusRequest ?: return
+        runCatching { audioManager?.abandonAudioFocusRequest(req) }
+    }
+
     private fun attachPlayerListener(player: Player) {
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -439,22 +494,33 @@ class PlaybackService : MediaSessionService() {
                 if (playWhenReady) {
                     suppressNextUserPauseClear.set(false)
                     if (suppressNextAutoResumeCoexist.getAndSet(false)) {
-                        ExternalMediaAudioGuard.clearPendingResume()
+                        requestAudioFocusIfNeeded()
                     } else {
-                        ExternalMediaAudioGuard.markUserManualPlay()
+                        val coexist = ExternalMediaAudioGuard.markUserManualPlay()
+                        if (!coexist) {
+                            val granted = requestAudioFocusIfNeeded()
+                            if (!granted && pauseOnOtherMediaAudio.get()) {
+                                suppressNextUserPauseClear.set(false)
+                                ExternalMediaAudioGuard.markUserManualPause()
+                                player.pause()
+                            }
+                        }
                     }
                     return
                 }
                 suppressNextAutoResumeCoexist.set(false)
                 when (ExternalMediaAudioGuard.resolvePlayWhenReadyGuardAction(playWhenReady, reason, suppressNextUserPauseClear.get())) {
-                    PlayWhenReadyGuardAction.CONSUME_SUPPRESSED_SELF_PAUSE -> suppressNextUserPauseClear.set(false)
+                    PlayWhenReadyGuardAction.CONSUME_SUPPRESSED_SELF_PAUSE -> {
+                        suppressNextUserPauseClear.set(false)
+                    }
                     PlayWhenReadyGuardAction.MARK_AUDIO_FOCUS_LOSS -> {
                         suppressNextUserPauseClear.set(false)
-                        if (pauseOnOtherMediaAudio.get()) ExternalMediaAudioGuard.markPausedByAudioFocusLoss()
+                        abandonAudioFocus()
                     }
                     PlayWhenReadyGuardAction.CLEAR_PENDING_RESUME -> {
                         suppressNextUserPauseClear.set(false)
-                        ExternalMediaAudioGuard.clearPendingResume()
+                        ExternalMediaAudioGuard.markUserManualPause()
+                        abandonAudioFocus()
                     }
                     PlayWhenReadyGuardAction.NONE -> Unit
                 }
@@ -536,8 +602,21 @@ class PlaybackService : MediaSessionService() {
         scope.launch {
             applicationContext.dataStore.data.map { it[pauseOnOtherMediaAudioKey] ?: true }.distinctUntilChanged().collect { enabled ->
                 pauseOnOtherMediaAudio.set(enabled)
-                if (!enabled) { suppressNextUserPauseClear.set(false); suppressNextAutoResumeCoexist.set(false); ExternalMediaAudioGuard.clearPendingResume() }
-                mainHandler.post { boundExoPlayer?.setAudioAttributes(musicAudioAttributes, enabled && !ExternalMediaAudioGuard.isCoexistOverrideActive()) }
+                if (!enabled) {
+                    suppressNextUserPauseClear.set(false)
+                    suppressNextAutoResumeCoexist.set(false)
+                    ExternalMediaAudioGuard.markUserManualPause()
+                    mainHandler.post {
+                        boundExoPlayer?.volume = 1.0f
+                        abandonAudioFocus()
+                    }
+                } else {
+                    mainHandler.post {
+                        if (mediaSession?.player?.playWhenReady == true && !ExternalMediaAudioGuard.isCoexistOverrideActive()) {
+                            requestAudioFocusIfNeeded()
+                        }
+                    }
+                }
             }
         }
     }

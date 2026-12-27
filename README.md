@@ -10,7 +10,7 @@
 
 **Snowflake** 是一款轻量化（~6 MB）、零社交臃肿的 Android 原生音乐播放器（基于 [Mooic](https://github.com/kid-depress/Mooic) 与 [JetMelo](https://github.com/rcmiku/JetMelo) · GNU GPLv3 二开演进），提供 **纯净 Material 3 / 完整液态玻璃** 双纯粹 UI，直连网易云接口（无需自建 Node.js 服务），目标适配 Android 16（`targetSdk 36`），主力在 120Hz 高刷真机自测维护。
 
-当前版本：**v1.5.4** · [![Android CI](https://github.com/DfFreee/Snowflake/actions/workflows/android-ci.yml/badge.svg)](https://github.com/DfFreee/Snowflake/actions/workflows/android-ci.yml)
+当前版本：**v1.5.5** · [![Android CI](https://github.com/DfFreee/Snowflake/actions/workflows/android-ci.yml/badge.svg)](https://github.com/DfFreee/Snowflake/actions/workflows/android-ci.yml)
 
 ---
 
@@ -117,7 +117,7 @@
 4. **灵动岛、悬浮歌词与自定义字体**：前往 **设置 → 灵动岛与歌词**，按需授权悬浮窗权限并开启灵动岛或桌面悬浮歌词；可直接导入 `.ttf` / `.otf` / `.ttc` 歌词字体（全屏歌词页底部「调整」面板也可随时换字体与调字号/校准）。
 5. **播放与音源**：前往 **设置 → 播放与音源**，管理音质、B 站无版权兜底、点上一首直切、其他软件出声自动暂停以及可选的自建解灰接口（开源版默认留空不启用）。
 6. **听歌识曲与本地音乐**：从首页快捷区进入「听歌识曲」（切换麦克风 / 手机内录）；从曲库进入「本地音乐」授予读取音频权限即可扫描混播，支持「继续播放上次位置」、定位目标行脉冲高亮与跨歌单跳转、自定义封面、文件夹屏蔽管理，以及独立高速「提取音轨」工具页（可视化双端分段轴、截当前画面作封面、多段无损合并/试听、后台保活可取消）。
-7. **备份、排错与更新**：在 **设置 → 备份与排错** 一键导出/恢复 JSON 配置或查看闪退日志；在 **设置 → 更新与关于** 检查新版本或点击 **本版更新内容（v1.5.4）** 回看亮点。
+7. **备份、排错与更新**：在 **设置 → 备份与排错** 一键导出/恢复 JSON 配置或查看闪退日志；在 **设置 → 更新与关于** 检查新版本或点击 **本版更新内容（v1.5.5）** 回看亮点。
 
 </details>
 
@@ -188,7 +188,7 @@ cp local.properties.example local.properties
 官方正式 Release 包使用固定签名证书构建，下载后可通过 Android SDK `apksigner` 核验签名指纹：
 
 ```bash
-apksigner verify --print-certs Snowflake-v1.5.4-release.apk
+apksigner verify --print-certs Snowflake-v1.5.5-release.apk
 ```
 
 预期签名证书 SHA-256 指纹：

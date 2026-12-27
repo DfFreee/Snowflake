@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -72,6 +73,7 @@ fun PlayerMenuBottomSheet(
     var cancelSleepTimer by rememberSaveable { mutableStateOf(false) }
     var openSongListBottomSheet by rememberSaveable { mutableStateOf(false) }
     var openSourcePicker by rememberSaveable { mutableStateOf(false) }
+    var openSongInfoSheet by rememberSaveable { mutableStateOf(false) }
     val controller = LocalPlayerController.current.controller
     val currentMediaItem = playerState?.currentMediaItem
     val currentMediaId = currentMediaItem?.mediaId
@@ -251,6 +253,31 @@ fun PlayerMenuBottomSheet(
                         shape = RoundedCornerShape(8.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
                     ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(64.dp)
+                                .clickable { hideThen { openSongInfoSheet = true } },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = null,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                            Text(
+                                text = "歌曲信息",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    Card(
+                        shape = RoundedCornerShape(8.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                    ) {
                         androidx.compose.foundation.layout.Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -407,6 +434,12 @@ fun PlayerMenuBottomSheet(
         song = currentSong,
         onDismiss = { openSongListBottomSheet = false },
         openBottomSheet = openSongListBottomSheet
+    )
+
+    SongInfoBottomSheet(
+        currentSong = currentSong,
+        openBottomSheet = openSongInfoSheet,
+        onDismiss = { openSongInfoSheet = false }
     )
 
     if (onlineSongId != null) {
