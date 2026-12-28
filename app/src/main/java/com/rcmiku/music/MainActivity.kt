@@ -19,11 +19,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.media3.common.util.UnstableApi
 import com.rcmiku.music.extensions.init
 import com.rcmiku.music.island.FloatingLyricOverlayController
+import com.rcmiku.music.playback.PlaybackService
 import com.rcmiku.music.playback.PlayerController
 import com.rcmiku.music.playback.PlayerState
 import com.rcmiku.music.playback.state
 import com.rcmiku.music.ui.screen.MainScreen
 import com.rcmiku.music.ui.theme.SnowflakeTheme
+import com.rcmiku.music.widget.WidgetColdStartPolicy
 import dagger.hilt.android.AndroidEntryPoint
 
 @UnstableApi
@@ -46,6 +48,7 @@ class MainActivity : ComponentActivity() {
         if (handleShortcutIntentIfNeeded(intent, coldStart = true)) {
             return
         }
+        forwardPendingWidgetActionIfNeeded(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -77,7 +80,24 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleShortcutIntentIfNeeded(intent, coldStart = false)
+        if (!handleShortcutIntentIfNeeded(intent, coldStart = false)) {
+            forwardPendingWidgetActionIfNeeded(intent)
+        }
+    }
+
+    private fun forwardPendingWidgetActionIfNeeded(incomingIntent: Intent?) {
+        val pendingAction = incomingIntent?.getStringExtra(WidgetColdStartPolicy.EXTRA_PENDING_WIDGET_ACTION)
+            ?.takeIf { WidgetColdStartPolicy.isWidgetAction(it) } ?: return
+        incomingIntent.removeExtra(WidgetColdStartPolicy.EXTRA_PENDING_WIDGET_ACTION)
+        runCatching {
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, PlaybackService::class.java).apply {
+                    action = pendingAction
+                    putExtra(WidgetColdStartPolicy.EXTRA_FROM_WIDGET, true)
+                }
+            )
+        }
     }
 
     private fun handleShortcutIntentIfNeeded(incomingIntent: Intent?, coldStart: Boolean): Boolean {

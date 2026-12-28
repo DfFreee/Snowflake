@@ -1,15 +1,19 @@
 package com.rcmiku.music.playback
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -18,6 +22,8 @@ import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -79,7 +85,11 @@ import com.rcmiku.music.network.NetworkConnectivityMonitor
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.music.utils.enumPreference
 import com.rcmiku.music.utils.preference
+import com.rcmiku.music.widget.SnowflakeWidgetUpdater
 import com.rcmiku.music.widget.WidgetActions
+import com.rcmiku.music.widget.WidgetColdStartOutcome
+import com.rcmiku.music.widget.WidgetColdStartPolicy
+import com.rcmiku.music.widget.WidgetControlAction
 import com.rcmiku.ncmapi.api.UNBLOCK_BASE_URL
 import com.rcmiku.ncmapi.api.player.SongLevel
 import com.rcmiku.ncmapi.model.Song
@@ -113,7 +123,15 @@ import java.util.concurrent.atomic.AtomicReference
 @UnstableApi
 class PlaybackService : MediaSessionService() {
 
+    companion object {
+        private const val MEDIA_NOTIFICATION_ID = 2000
+        @Volatile
+        var isServiceAlive: Boolean = false
+            private set
+    }
+
     private var mediaSession: MediaSession? = null
+    private var wasRestoredPausedInCurrentCreate = false
     private var favoriteSongIds: List<Long> by mutableStateOf(emptyList())
     private var biliFavoriteBvids: Set<String> = emptySet()
     private val use40DpIcon by preference(this, use40DpIconKey, false)
@@ -201,6 +219,7 @@ class PlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        isServiceAlive = true
         lyricCoordinator = PlaybackLyricCoordinator(applicationContext, scope, mainHandler) { mediaSession?.player }
         widgetAndSessionSync = PlaybackWidgetAndSessionSync(applicationContext, scope)
         commandHelper = PlaybackScrobbleAndCommandHelper(
@@ -311,7 +330,7 @@ class PlaybackService : MediaSessionService() {
             }
         )
         FloatingLyricOverlayController.init(this)
-        widgetAndSessionSync.restorePlaybackSessionIfEmpty(sessionPlayer)
+        wasRestoredPausedInCurrentCreate = widgetAndSessionSync.restorePlaybackSessionIfEmpty(sessionPlayer)
         pushWidgetUpdate(sessionPlayer)
         DynamicIslandOverlayController.bindPlaybackHost(
             service = this,
@@ -329,24 +348,103 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action
+        val fromWidget = intent?.getBooleanExtra(WidgetColdStartPolicy.EXTRA_FROM_WIDGET, false) == true ||
+            WidgetColdStartPolicy.isWidgetAction(action)
+        if (fromWidget) {
+            ensureForegroundStartedForWidget()
+        }
+        val controlAction = WidgetColdStartPolicy.parseAction(action)
         val player = mediaSession?.player
-        when (intent?.action) {
-            WidgetActions.ACTION_PLAY_PAUSE -> if (player != null) {
-                if (player.isPlaying) player.pause() else {
-                    if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) player.prepare()
+        if (controlAction != WidgetControlAction.NONE && player != null) {
+            val restoredOnDemand = if (player.mediaItemCount == 0) {
+                widgetAndSessionSync.restorePlaybackSessionIfEmpty(player)
+            } else false
+            val isColdStart = wasRestoredPausedInCurrentCreate || restoredOnDemand
+            val outcome = WidgetColdStartPolicy.resolveOutcome(
+                action = controlAction,
+                hasLiveQueue = player.mediaItemCount > 0 && !isColdStart,
+                isColdStartRestore = isColdStart,
+                isCurrentlyPlaying = player.isPlaying,
+                hasSavedSession = player.mediaItemCount > 0
+            )
+            wasRestoredPausedInCurrentCreate = false
+            when (outcome) {
+                WidgetColdStartOutcome.OPEN_APP_EMPTY_SESSION -> {
+                    runCatching {
+                        startActivity(
+                            Intent(this, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            }
+                        )
+                    }
+                    if (fromWidget && !player.isPlaying) {
+                        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                        stopSelf(startId)
+                    }
+                }
+                WidgetColdStartOutcome.RESUME_IN_PLACE -> {
+                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
                     player.play()
                 }
-            }
-            WidgetActions.ACTION_PREV -> player?.seekToPrevious()
-            WidgetActions.ACTION_NEXT -> player?.seekToNextMediaItem()
-            WidgetActions.ACTION_LIKE -> if (player != null) {
-                val item = player.currentMediaItem
-                val bvid = BiliMediaId.parseBvid(item?.mediaId)
-                if (item != null && bvid != null) commandHelper.toggleBiliLike(item, bvid)
-                else LocalMediaId.parseOnlineSongId(item?.mediaId)?.let { commandHelper.toggleLike(it !in favoriteSongIds, it) }
+                WidgetColdStartOutcome.TOGGLE_PAUSE_OR_PLAY -> {
+                    if (player.isPlaying) player.pause() else {
+                        if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) player.prepare()
+                        player.play()
+                    }
+                }
+                WidgetColdStartOutcome.SKIP_NEXT_AND_PLAY -> {
+                    player.seekToNextMediaItem()
+                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                    player.play()
+                }
+                WidgetColdStartOutcome.SKIP_NEXT -> player.seekToNextMediaItem()
+                WidgetColdStartOutcome.SKIP_PREV_AND_PLAY -> {
+                    player.seekToPrevious()
+                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                    player.play()
+                }
+                WidgetColdStartOutcome.SKIP_PREV -> player.seekToPrevious()
+                WidgetColdStartOutcome.TOGGLE_LIKE -> {
+                    val item = player.currentMediaItem
+                    val bvid = BiliMediaId.parseBvid(item?.mediaId)
+                    if (item != null && bvid != null) commandHelper.toggleBiliLike(item, bvid)
+                    else LocalMediaId.parseOnlineSongId(item?.mediaId)?.let { commandHelper.toggleLike(it !in favoriteSongIds, it) }
+                }
+                WidgetColdStartOutcome.IGNORE -> Unit
             }
         }
         return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun ensureForegroundStartedForWidget() {
+        runCatching {
+            val channelId = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            if (nm != null && nm.getNotificationChannel(channelId) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        channelId,
+                        getString(R.string.playback_notification_channel_name),
+                        NotificationManager.IMPORTANCE_LOW
+                    ).apply { setShowBadge(false) }
+                )
+            }
+            val currentTitle = mediaSession?.player?.currentMediaItem?.mediaMetadata?.title?.toString()
+                ?.takeIf { it.isNotBlank() } ?: "Snowflake"
+            val notification = NotificationCompat.Builder(this, channelId)
+                .setSmallIcon(R.drawable.ic_music_note)
+                .setContentTitle(currentTitle)
+                .setContentText("正在恢复播放…")
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+            val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            } else 0
+            ServiceCompat.startForeground(this, MEDIA_NOTIFICATION_ID, notification, fgType)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -355,7 +453,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        isServiceAlive = false
         widgetAndSessionSync.savePlaybackSessionAsync(mediaSession?.player)
+        SnowflakeWidgetUpdater.markPausedPreserveVisuals(applicationContext)
         DynamicIslandOverlayController.unbindPlaybackHost(this)
         FloatingLyricOverlayController.release()
         ExternalMediaAudioGuard.unregister()
@@ -374,7 +474,9 @@ class PlaybackService : MediaSessionService() {
 
     @OptIn(UnstableApi::class)
     override fun onTaskRemoved(rootIntent: Intent?) {
+        isServiceAlive = false
         widgetAndSessionSync.savePlaybackSessionAsync(mediaSession?.player)
+        SnowflakeWidgetUpdater.markPausedPreserveVisuals(applicationContext)
         pauseAllPlayersAndStopSelf()
     }
 
@@ -500,6 +602,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (playWhenReady) {
+                    wasRestoredPausedInCurrentCreate = false
                     suppressNextUserPauseClear.set(false)
                     if (suppressNextAutoResumeCoexist.getAndSet(false)) {
                         requestAudioFocusIfNeeded()

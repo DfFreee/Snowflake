@@ -40,6 +40,7 @@ import com.rcmiku.music.appearance.WidgetStyle
 import com.rcmiku.music.constants.dynamicThemeColorKey
 import com.rcmiku.music.constants.themeSeedColorKey
 import com.rcmiku.music.playback.PlaybackService
+import com.rcmiku.music.playback.PlaybackSessionStore
 import com.rcmiku.music.ui.theme.AppThemeSeed
 import com.rcmiku.music.utils.dataStore
 import kotlinx.coroutines.CoroutineScope
@@ -331,7 +332,38 @@ object WidgetStyling {
     }
 }
 
+@OptIn(UnstableApi::class)
+private fun dispatchWidgetControlClick(context: Context, action: String) {
+    val serviceIntent = Intent(context, PlaybackService::class.java).apply {
+        this.action = action
+        putExtra(WidgetColdStartPolicy.EXTRA_FROM_WIDGET, true)
+    }
+    val started = runCatching {
+        ContextCompat.startForegroundService(context, serviceIntent)
+    }.isSuccess
+    if (!started) {
+        // Fallback for extreme OEM battery savers that reject background FGS starts:
+        // open MainActivity carrying the pending widget action so playback still resumes cleanly.
+        runCatching {
+            val activityIntent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra(WidgetColdStartPolicy.EXTRA_PENDING_WIDGET_ACTION, action)
+            }
+            context.startActivity(activityIntent)
+        }
+    }
+}
+
 class SnowflakeCompactWidgetProvider : AppWidgetProvider() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action
+        if (WidgetColdStartPolicy.isWidgetAction(action)) {
+            dispatchWidgetControlClick(context, action!!)
+            return
+        }
+        super.onReceive(context, intent)
+    }
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
@@ -352,6 +384,15 @@ class SnowflakeCompactWidgetProvider : AppWidgetProvider() {
 }
 
 class SnowflakeCardWidgetProvider : AppWidgetProvider() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action
+        if (WidgetColdStartPolicy.isWidgetAction(action)) {
+            dispatchWidgetControlClick(context, action!!)
+            return
+        }
+        super.onReceive(context, intent)
+    }
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
@@ -426,12 +467,65 @@ object SnowflakeWidgetUpdater {
         pushLastSnapshot(ctx)
     }
 
+    /**
+     * Preserves title, artist, cover, background and theme while forcing the play/pause
+     * button to show "play" when the playback service stops or is removed.
+     */
+    fun markPausedPreserveVisuals(context: Context) {
+        val ctx = context.applicationContext
+        val pausedSnap = lastSnapshot.copy(isPlaying = false)
+        lastSnapshot = pausedSnap
+        val immediateArt = if (pausedSnap.artworkUri == cachedArtworkUri) cachedArtworkBitmap else null
+        renderAll(ctx, pausedSnap, immediateArt, cachedDominantArgb)
+    }
+
+    @OptIn(UnstableApi::class)
     fun pushLastSnapshot(context: Context) {
         val ctx = context.applicationContext
         ioScope.launch {
             loadThemePrefs(ctx)
             ensureCustomBgLoaded(ctx, lastAppearance)
-            renderAll(ctx, lastSnapshot, cachedArtworkBitmap, cachedDominantArgb)
+            val serviceAlive = PlaybackService.isServiceAlive
+            if (WidgetColdStartPolicy.shouldHydrateSnapshotFromSession(
+                    lastSnapshot.title,
+                    lastSnapshot.artworkUri
+                )
+            ) {
+                val saved = runCatching { PlaybackSessionStore.loadSync(ctx) }.getOrNull()
+                val activeItem = saved?.items?.getOrNull(saved.currentIndex)
+                if (activeItem != null && activeItem.title.isNotBlank()) {
+                    val durMs = activeItem.durationMs.coerceAtLeast(0L)
+                    val pct = if (durMs > 0L) {
+                        ((saved.positionMs.coerceAtLeast(0L) * 100L) / durMs).toInt().coerceIn(0, 100)
+                    } else 0
+                    lastSnapshot = Snapshot(
+                        title = activeItem.title,
+                        artist = activeItem.artist.ifBlank { "未知歌手" },
+                        isPlaying = false,
+                        isLiked = false,
+                        showLike = !activeItem.isLocal,
+                        artworkUri = activeItem.artworkUri.takeIf { it.isNotBlank() },
+                        progressPercent = pct
+                    )
+                }
+            }
+            val correctedSnap = lastSnapshot.copy(
+                isPlaying = WidgetColdStartPolicy.resolveWidgetIsPlaying(
+                    serviceAlive = serviceAlive,
+                    playerIsPlaying = lastSnapshot.isPlaying
+                )
+            )
+            lastSnapshot = correctedSnap
+            val targetUri = correctedSnap.artworkUri
+            if (targetUri != null && targetUri != cachedArtworkUri) {
+                val loaded = loadBoundedRoundedBitmapAndColor(ctx, targetUri, targetPx = 192, cornerPx = 30f)
+                if (loaded != null) {
+                    cachedArtworkUri = targetUri
+                    cachedArtworkBitmap = loaded.first
+                    cachedDominantArgb = loaded.second
+                }
+            }
+            renderAll(ctx, correctedSnap, cachedArtworkBitmap, cachedDominantArgb)
         }
     }
 
@@ -635,11 +729,11 @@ object SnowflakeWidgetUpdater {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        fun servicePi(action: String, reqCode: Int): PendingIntent {
-            val intent = Intent(context, PlaybackService::class.java).apply {
+        fun controlPi(providerClass: Class<out AppWidgetProvider>, action: String, reqCode: Int): PendingIntent {
+            val intent = Intent(context, providerClass).apply {
                 this.action = action
             }
-            return PendingIntent.getService(
+            return PendingIntent.getBroadcast(
                 context,
                 reqCode,
                 intent,
@@ -687,6 +781,7 @@ object SnowflakeWidgetUpdater {
         }
 
         fun buildForTier(
+            providerClass: Class<out AppWidgetProvider>,
             tier: WidgetLayoutTier,
             reqBase: Int,
             overrideDims: Pair<Int, Int>? = null
@@ -733,7 +828,7 @@ object SnowflakeWidgetUpdater {
                         "setColorFilter",
                         if (snap.isLiked) palette.likedHeartArgb else palette.iconArgb
                     )
-                    setOnClickPendingIntent(R.id.widget_like, servicePi(WidgetActions.ACTION_LIKE, reqBase + 4))
+                    setOnClickPendingIntent(R.id.widget_like, controlPi(providerClass, WidgetActions.ACTION_LIKE, reqBase + 4))
                 }
                 if (tier == WidgetLayoutTier.LARGE_4X3) {
                     setProgressBar(R.id.widget_progress, 100, snap.progressPercent, false)
@@ -748,9 +843,9 @@ object SnowflakeWidgetUpdater {
 
                 setOnClickPendingIntent(R.id.widget_cover, openAppPi)
                 setOnClickPendingIntent(R.id.widget_text_area, openAppPi)
-                setOnClickPendingIntent(R.id.widget_prev, servicePi(WidgetActions.ACTION_PREV, reqBase + 1))
-                setOnClickPendingIntent(R.id.widget_play_pause, servicePi(WidgetActions.ACTION_PLAY_PAUSE, reqBase + 2))
-                setOnClickPendingIntent(R.id.widget_next, servicePi(WidgetActions.ACTION_NEXT, reqBase + 3))
+                setOnClickPendingIntent(R.id.widget_prev, controlPi(providerClass, WidgetActions.ACTION_PREV, reqBase + 1))
+                setOnClickPendingIntent(R.id.widget_play_pause, controlPi(providerClass, WidgetActions.ACTION_PLAY_PAUSE, reqBase + 2))
+                setOnClickPendingIntent(R.id.widget_next, controlPi(providerClass, WidgetActions.ACTION_NEXT, reqBase + 3))
             }
         }
 
@@ -760,10 +855,10 @@ object SnowflakeWidgetUpdater {
             for (widgetId in ids) {
                 val rv = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     val sizeMap = mapOf(
-                        SizeF(110f, 110f) to buildForTier(WidgetLayoutTier.SQUARE_2X2, reqBase),
-                        SizeF(220f, 52f) to buildForTier(WidgetLayoutTier.COMPACT_4X1, reqBase),
-                        SizeF(250f, 110f) to buildForTier(WidgetLayoutTier.CARD_4X2, reqBase),
-                        SizeF(250f, 180f) to buildForTier(WidgetLayoutTier.LARGE_4X3, reqBase)
+                        SizeF(110f, 110f) to buildForTier(providerClass, WidgetLayoutTier.SQUARE_2X2, reqBase),
+                        SizeF(220f, 52f) to buildForTier(providerClass, WidgetLayoutTier.COMPACT_4X1, reqBase),
+                        SizeF(250f, 110f) to buildForTier(providerClass, WidgetLayoutTier.CARD_4X2, reqBase),
+                        SizeF(250f, 180f) to buildForTier(providerClass, WidgetLayoutTier.LARGE_4X3, reqBase)
                     )
                     RemoteViews(sizeMap)
                 } else {
@@ -773,7 +868,7 @@ object SnowflakeWidgetUpdater {
                     val dims = if (usableCustomBg != null) {
                         WidgetImageCropMath.computeBoundedOutputSize(w, h)
                     } else null
-                    buildForTier(WidgetStyling.resolveLayoutTier(w, h), reqBase, overrideDims = dims)
+                    buildForTier(providerClass, WidgetStyling.resolveLayoutTier(w, h), reqBase, overrideDims = dims)
                 }
                 manager.updateAppWidget(widgetId, rv)
             }

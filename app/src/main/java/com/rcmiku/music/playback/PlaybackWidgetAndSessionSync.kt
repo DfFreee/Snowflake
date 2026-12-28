@@ -41,10 +41,10 @@ internal class PlaybackWidgetAndSessionSync(
     private var statsSession: ListeningStatsSession? = null
     private var sessionSaveTickCounter = 0
 
-    fun restorePlaybackSessionIfEmpty(player: Player) {
-        if (player.mediaItemCount > 0) return
-        val snapshot = PlaybackSessionStore.loadSync(context) ?: return
-        if (snapshot.items.isEmpty()) return
+    fun restorePlaybackSessionIfEmpty(player: Player): Boolean {
+        if (player.mediaItemCount > 0) return false
+        val snapshot = PlaybackSessionStore.loadSync(context) ?: return false
+        if (snapshot.items.isEmpty()) return false
         val items = with(PlaybackSessionStore) { snapshot.items.map { it.toMediaItem() } }
         val safeIdx = snapshot.currentIndex.coerceIn(0, items.lastIndex)
         player.setMediaItems(items, safeIdx, snapshot.positionMs.coerceAtLeast(0L))
@@ -53,6 +53,7 @@ internal class PlaybackWidgetAndSessionSync(
         player.setPlaybackSpeed(snapshot.playbackSpeed.coerceIn(0.5f, 3.0f))
         player.playWhenReady = false
         PlaybackSessionStore.setPendingRestoredProgress(items[safeIdx].mediaId, snapshot.positionMs)
+        return true
     }
 
     fun recordLastPlayedForItem(mediaItem: MediaItem?) {
