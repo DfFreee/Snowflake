@@ -75,9 +75,11 @@ import com.rcmiku.music.data.CustomLyricBinding
 import com.rcmiku.music.data.CustomLyricBindingStore
 import com.rcmiku.music.data.DislikeFeedbackBus
 import com.rcmiku.music.data.DislikedTrackRepository
+import com.rcmiku.music.data.IntelligenceHistoryStore
 import com.rcmiku.music.data.LyricOffsetStore
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.removeSongAndAdvance
+import com.rcmiku.music.extensions.toMediaItemList
 import com.rcmiku.music.island.DynamicIslandOverlayController
 import com.rcmiku.music.island.FloatingLyricOverlayController
 import com.rcmiku.music.local.LocalMediaId
@@ -97,6 +99,7 @@ import com.rcmiku.ncmapi.utils.DebugLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.debounce
@@ -106,6 +109,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -151,6 +155,9 @@ class PlaybackService : MediaSessionService() {
     private var audioFocusRequest: AudioFocusRequest? = null
     private var noisyReceiverRegistered = false
     private var consecutiveFailures = 0
+    private var intelligenceAppendJob: Job? = null
+    private var intelLastAppendElapsedMs = 0L
+    private var intelConsecutiveFailures = 0
     @Volatile private var lastOfflineToastElapsedMs = 0L
     @Volatile private var boundExoPlayer: ExoPlayer? = null
 
@@ -290,6 +297,9 @@ class PlaybackService : MediaSessionService() {
         observePreferences()
         attachPlayerListener(player)
         registerOutputDisconnectGuards()
+        IntelligenceModeState.setOnExitListener {
+            mainHandler.post { cancelIntelligenceAppendAndReset() }
+        }
         ExternalMediaAudioGuard.register(
             context = this,
             isEnabled = { pauseOnOtherMediaAudio.get() },
@@ -457,6 +467,8 @@ class PlaybackService : MediaSessionService() {
         widgetAndSessionSync.savePlaybackSessionAsync(mediaSession?.player)
         SnowflakeWidgetUpdater.markPausedPreserveVisuals(applicationContext)
         DynamicIslandOverlayController.unbindPlaybackHost(this)
+        IntelligenceModeState.setOnExitListener(null)
+        cancelIntelligenceAppendAndReset()
         FloatingLyricOverlayController.release()
         ExternalMediaAudioGuard.unregister()
         abandonAudioFocus()
@@ -581,7 +593,10 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) consecutiveFailures = 0
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
+                    consecutiveFailures = 0
+                    intelConsecutiveFailures = 0
+                }
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && mediaItem?.mediaId != PlaybackSessionStore.pendingRestoredProgress.value?.first) {
                     PlaybackSessionStore.clearPendingRestoredProgress()
                 }
@@ -593,6 +608,7 @@ class PlaybackService : MediaSessionService() {
                 updateCustomLayout()
                 lyricCoordinator.loadLyricsForOverlay(mediaItem)
                 widgetAndSessionSync.savePlaybackSessionAsync(player)
+                handleIntelligenceTrackTransition(player, mediaItem)
                 if (player.isPlaying) {
                     commandHelper.startScrobbleTicker(player)
                     widgetAndSessionSync.startStatsTicker(player, ::hasBiliOverride)
@@ -661,6 +677,83 @@ class PlaybackService : MediaSessionService() {
                 if (playbackState == Player.STATE_ENDED) { commandHelper.stopScrobbleTicker(); widgetAndSessionSync.stopStatsTickerAndFlush() }
             }
         })
+    }
+
+    private fun cancelIntelligenceAppendAndReset() {
+        intelligenceAppendJob?.cancel()
+        intelligenceAppendJob = null
+        intelLastAppendElapsedMs = 0L
+        intelConsecutiveFailures = 0
+    }
+
+    private fun handleIntelligenceTrackTransition(player: Player, mediaItem: MediaItem?) {
+        if (!IntelligenceModeState.active.value) return
+        val onlineId = LocalMediaId.parseOnlineSongId(mediaItem?.mediaId)
+        if (onlineId != null) {
+            scope.launch(Dispatchers.IO) {
+                IntelligenceHistoryStore.recordPlayed(applicationContext, onlineId)
+            }
+        }
+        val pid = IntelligenceModeState.playlistId ?: return
+        val nowMs = SystemClock.elapsedRealtime()
+        val shouldAppend = IntelligenceQueuePlanner.shouldTriggerAutoAppend(
+            isActive = true,
+            playlistId = pid,
+            mediaItemCount = player.mediaItemCount,
+            currentIndex = player.currentMediaItemIndex,
+            inFlight = intelligenceAppendJob?.isActive == true,
+            lastAttemptElapsedMs = intelLastAppendElapsedMs,
+            nowElapsedMs = nowMs,
+            consecutiveFailures = intelConsecutiveFailures
+        )
+        if (!shouldAppend) return
+
+        intelLastAppendElapsedMs = nowMs
+        val existingQueueIds = (0 until player.mediaItemCount)
+            .mapNotNull { LocalMediaId.parseOnlineSongId(player.getMediaItemAt(it).mediaId) }
+            .toSet()
+        val seedPool = IntelligenceModeState.seedPoolTracks
+        intelligenceAppendJob = scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                IntelligenceModeCoordinator.fetchAppendBatch(
+                    context = applicationContext,
+                    playlistId = pid,
+                    seedPoolTracks = seedPool,
+                    existingQueueIds = existingQueueIds
+                )
+            }
+            intelligenceAppendJob = null
+            if (!IntelligenceModeState.active.value || IntelligenceModeState.playlistId != pid) {
+                return@launch
+            }
+            result.onSuccess { nextSongs ->
+                intelConsecutiveFailures = 0
+                if (nextSongs.isNotEmpty()) {
+                    val liveIds = (0 until player.mediaItemCount)
+                        .mapNotNull { LocalMediaId.parseOnlineSongId(player.getMediaItemAt(it).mediaId) }
+                        .toSet()
+                    val deduped = nextSongs.filterNot { it.id in liveIds }
+                    if (deduped.isNotEmpty()) {
+                        player.addMediaItems(
+                            deduped.toMediaItemList(
+                                sourceId = pid,
+                                sourceName = MediaSessionConstants.SOURCE_INTELLIGENCE
+                            )
+                        )
+                    }
+                    IntelligenceQueuePlanner.computeTrimRange(
+                        mediaItemCount = player.mediaItemCount,
+                        currentIndex = player.currentMediaItemIndex
+                    )?.let { range ->
+                        player.removeMediaItems(range.first, range.last + 1)
+                    }
+                    widgetAndSessionSync.savePlaybackSessionAsync(player)
+                }
+            }.onFailure { err ->
+                intelConsecutiveFailures += 1
+                DebugLog.append("intelligence auto-append failed (#$intelConsecutiveFailures): ${err.message}")
+            }
+        }
     }
 
     private fun lookupTrackMetaOnMain(songIdStr: String): Triple<String, String, Long>? {

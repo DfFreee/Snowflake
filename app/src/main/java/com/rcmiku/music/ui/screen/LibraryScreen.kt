@@ -96,6 +96,7 @@ import com.rcmiku.music.data.LocalListeningStats
 import com.rcmiku.music.data.LocalListeningStatsStore
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.playMediaAt
+import com.rcmiku.music.extensions.setIntelligencePlaylist
 import com.rcmiku.music.extensions.setPlaylist
 import com.rcmiku.music.playback.IntelligenceModeState
 import com.rcmiku.music.ui.components.CreatePlaylistDialog
@@ -372,11 +373,14 @@ fun LibraryScreen(
                                                 currentSongId = currentSongId
                                             )
                                             isStartingIntel = false
-                                            result.onSuccess { songs ->
-                                                IntelligenceModeState.setActive(true)
-                                                mediaController?.setPlaylist(songs)
+                                            result.onSuccess { launch ->
+                                                mediaController?.setIntelligencePlaylist(
+                                                    songs = launch.songs,
+                                                    sourceId = launch.playlistId,
+                                                    seedPoolTracks = launch.seedPoolTracks
+                                                )
                                                 mediaController?.playMediaAt(0)
-                                                DislikeFeedbackBus.showMessage("已开启心动模式（${songs.size} 首）")
+                                                DislikeFeedbackBus.showMessage("已开启心动模式（${launch.songs.size} 首）")
                                             }.onFailure { err ->
                                                 DislikeFeedbackBus.showMessage(err.message ?: "开启心动模式失败")
                                             }

@@ -12,7 +12,8 @@ import com.rcmiku.music.utils.dataStore
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.api.account.UserPlaylistType
 import com.rcmiku.ncmapi.api.playlist.PlaylistApi
-import com.rcmiku.ncmapi.api.recommend.RecommendApi
+import com.rcmiku.music.playback.IntelligenceLaunchResult
+import com.rcmiku.music.playback.IntelligenceModeCoordinator
 import com.rcmiku.ncmapi.model.FavoriteSongResponse
 import com.rcmiku.ncmapi.model.Playlist
 import com.rcmiku.ncmapi.model.Song
@@ -132,24 +133,12 @@ class LibraryScreenViewModel @Inject constructor(
         }
     }
 
-    suspend fun loadIntelligenceFromFavorite(playlist: Playlist, currentSongId: Long?): Result<List<Song>> =
-        runCatching {
-            val tracks = PlaylistApi.playlistV6Detail(playlist.id)
-                .getOrThrow().playlist.getAllTracks()
-            if (tracks.isEmpty()) error("「我喜欢的音乐」中还没有歌曲")
-            val blocked = DislikedTrackRepository.observeIds(context).first()
-            val blockedArtists = DislikedTrackRepository.observeArtistIds(context).first()
-            val seed = tracks.firstOrNull { it.id == currentSongId }
-                ?: tracks.filterNot { it.id in blocked || it.ar.any { a -> a.id in blockedArtists } }.randomOrNull()
-                ?: tracks.first()
-            val intel = RecommendApi.intelligenceList(
-                songId = seed.id,
-                playlistId = playlist.id,
-                startMusicId = seed.id,
-                count = 50
-            ).getOrThrow()
-            DislikedTrackFilter.filterSongs(intel, blocked, blockedArtists).ifEmpty { listOf(seed) }
-        }
+    suspend fun loadIntelligenceFromFavorite(playlist: Playlist, currentSongId: Long?): Result<IntelligenceLaunchResult> =
+        IntelligenceModeCoordinator.launchFromPlaylistId(
+            context = context,
+            playlistId = playlist.id,
+            currentOnlineSongId = currentSongId
+        )
 
     suspend fun createPlaylist(name: String, isPrivate: Boolean): Result<Long> =
         AccountApi.playlistCreate(name = name, isPrivate = isPrivate)

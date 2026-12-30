@@ -13,7 +13,8 @@ import com.rcmiku.music.utils.FavoriteSongIdsUtil
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.api.account.PlayManipulateType
 import com.rcmiku.ncmapi.api.playlist.PlaylistApi
-import com.rcmiku.ncmapi.api.recommend.RecommendApi
+import com.rcmiku.music.playback.IntelligenceLaunchResult
+import com.rcmiku.music.playback.IntelligenceModeCoordinator
 import com.rcmiku.ncmapi.model.PlaylistDetailResponse
 import com.rcmiku.ncmapi.model.PlaylistInfoResponse
 import com.rcmiku.ncmapi.model.Song
@@ -188,21 +189,15 @@ class PlaylistScreenViewModel @Inject constructor(
             .onSuccess { LibraryRefreshBus.notifyChanged() }
     }
 
-    suspend fun loadIntelligenceSongs(seedSongId: Long?): Result<List<Song>> = runCatching {
+    suspend fun loadIntelligenceSongs(seedSongId: Long?): Result<IntelligenceLaunchResult> = runCatching {
         val pid = playlistId ?: error("歌单 ID 无效")
         val tracks = _playlistDetail.value?.playlist?.getAllTracks().orEmpty()
         if (tracks.isEmpty()) error("歌单暂无歌曲")
-        val blocked = DislikedTrackRepository.observeIds(context).first()
-        val blockedArtists = DislikedTrackRepository.observeArtistIds(context).first()
-        val seed = tracks.firstOrNull { it.id == seedSongId }
-            ?: tracks.filterNot { it.id in blocked || it.ar.any { a -> a.id in blockedArtists } }.randomOrNull()
-            ?: tracks.first()
-        val list = RecommendApi.intelligenceList(
-            songId = seed.id,
+        IntelligenceModeCoordinator.launchFromTracks(
+            context = context,
             playlistId = pid,
-            startMusicId = seed.id,
-            count = 50
+            likedTracks = tracks,
+            currentOnlineSongId = seedSongId
         ).getOrThrow()
-        DislikedTrackFilter.filterSongs(list, blocked, blockedArtists).ifEmpty { listOf(seed) }
     }
 }

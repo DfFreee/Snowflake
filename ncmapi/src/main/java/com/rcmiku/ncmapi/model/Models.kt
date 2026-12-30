@@ -617,5 +617,11 @@ data class IntelligenceListResponse(
 data class IntelligenceItem(
     val id: Long = 0,
     val type: String = "",
+    @SerialName("recommended") val recommended: Boolean = false,
     val songInfo: Song? = null
+)
+
+data class IntelligenceTrack(
+    val song: Song,
+    val recommended: Boolean = false
 )

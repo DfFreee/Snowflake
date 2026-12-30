@@ -27,12 +27,12 @@ object RecommendApi {
     suspend fun newAlbum(): Result<NewAlbumResponse> =
         apiGet("/album/new", mapOf("limit" to 10))
 
-    suspend fun intelligenceList(
+    suspend fun intelligenceTracks(
         songId: Long,
         playlistId: Long,
         startMusicId: Long = songId,
         count: Int = 50
-    ): Result<List<Song>> =
+    ): Result<List<IntelligenceTrack>> =
         apiGet<IntelligenceListResponse>(
             "/playmode/intelligence/list",
             mapOf(
@@ -42,8 +42,24 @@ object RecommendApi {
                 "count" to count
             )
         ).map { response ->
-            response.data.mapNotNull { it.songInfo }.filter { it.id > 0 }
+            response.data.mapNotNull { item ->
+                val song = item.songInfo ?: return@mapNotNull null
+                if (song.id <= 0L) null else IntelligenceTrack(song = song, recommended = item.recommended)
+            }
         }
+
+    suspend fun intelligenceList(
+        songId: Long,
+        playlistId: Long,
+        startMusicId: Long = songId,
+        count: Int = 50
+    ): Result<List<Song>> =
+        intelligenceTracks(
+            songId = songId,
+            playlistId = playlistId,
+            startMusicId = startMusicId,
+            count = count
+        ).map { tracks -> tracks.map { it.song } }
 
     suspend fun recommendDislike(songId: Long): Result<ApiCodeResponse> =
         apiPost("/recommend/dislike", mapOf("songId" to songId))

@@ -735,10 +735,11 @@ fun PlaylistScreen(
                                                 loadingIntelligence = true
                                                 coroutineScope.launch {
                                                     playlistScreenViewModel.loadIntelligenceSongs(currentMediaId)
-                                                        .onSuccess { songs ->
+                                                        .onSuccess { launch ->
                                                             mediaController?.setIntelligencePlaylist(
-                                                                songs = songs,
-                                                                sourceId = detail.id
+                                                                songs = launch.songs,
+                                                                sourceId = launch.playlistId,
+                                                                seedPoolTracks = launch.seedPoolTracks
                                                             )
                                                             mediaController?.playMediaAt(0)
                                                         }

@@ -49,13 +49,22 @@ fun Player.setPlaylist(
         cacheSongs.value = songs
         cacheSourceId = sourceId
         cacheSourceName = sourceName
-        IntelligenceModeState.setActive(isIntelligence)
+        if (isIntelligence) {
+            IntelligenceModeState.enterSession(sourceId)
+        } else {
+            IntelligenceModeState.exitSession()
+        }
         setMediaItems(songs.toMediaItemList(sourceId = sourceId, sourceName = sourceName))
         SongListUtil.saveSongList(songs)
     }
 }
 
-fun Player.setIntelligencePlaylist(songs: List<Song>, sourceId: Long) {
+fun Player.setIntelligencePlaylist(
+    songs: List<Song>,
+    sourceId: Long,
+    seedPoolTracks: List<Song> = emptyList()
+) {
+    IntelligenceModeState.enterSession(sourceId, seedPoolTracks)
     setPlaylist(
         songs = songs,
         sourceId = sourceId,

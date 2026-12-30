@@ -19,6 +19,8 @@ import com.rcmiku.ncmapi.model.RecommendPlaylistResponse
 import com.rcmiku.ncmapi.model.Song
 import com.rcmiku.ncmapi.utils.CookieProvider
 import com.rcmiku.ncmapi.utils.json
+import com.rcmiku.music.playback.IntelligenceLaunchResult
+import com.rcmiku.music.playback.IntelligenceModeCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,11 +32,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-
-data class IntelligenceLaunchResult(
-    val playlistId: Long,
-    val songs: List<Song>
-)
 
 @HiltViewModel
 class HomeScreenViewModel @Inject constructor(@ApplicationContext private val context: Context) :
@@ -126,41 +123,10 @@ class HomeScreenViewModel @Inject constructor(@ApplicationContext private val co
     }
 
     suspend fun loadIntelligenceQueue(currentOnlineSongId: Long?): Result<IntelligenceLaunchResult> =
-        runCatching {
-            if (!CookieProvider.isLoggedIn()) {
-                error("请先登录网易云账号")
-            }
-            val account = AccountApi.accountInfo().getOrThrow()
-            val uid = account.profile.userId.takeIf { it > 0L } ?: account.account.id
-            if (uid <= 0L) error("未获取到用户信息")
-
-            val playlists = AccountApi.userPlaylist(uid, UserPlaylistType.CREATE)
-                .getOrThrow().data.playlist
-            val likedPlaylist = playlists.firstOrNull { it.specialType == 5 }
-                ?: playlists.firstOrNull()
-                ?: error("未找到「我喜欢的音乐」歌单")
-
-            val tracks = PlaylistApi.playlistV6Detail(likedPlaylist.id)
-                .getOrThrow().playlist.getAllTracks()
-            if (tracks.isEmpty()) error("「我喜欢的音乐」中还没有歌曲")
-
-            val blocked = DislikedTrackRepository.observeIds(context).first()
-            val blockedArtists = DislikedTrackRepository.observeArtistIds(context).first()
-            val seedSong = tracks.firstOrNull { it.id == currentOnlineSongId }
-                ?: tracks.filterNot { it.id in blocked || it.ar.any { a -> a.id in blockedArtists } }.randomOrNull()
-                ?: tracks.first()
-
-            val intelligenceSongs = RecommendApi.intelligenceList(
-                songId = seedSong.id,
-                playlistId = likedPlaylist.id,
-                startMusicId = seedSong.id,
-                count = 50
-            ).getOrThrow()
-
-            val filtered = DislikedTrackFilter.filterSongs(intelligenceSongs, blocked, blockedArtists)
-            val finalSongs = if (filtered.isNotEmpty()) filtered else listOf(seedSong)
-            IntelligenceLaunchResult(playlistId = likedPlaylist.id, songs = finalSongs)
-        }
+        IntelligenceModeCoordinator.launchFromHome(
+            context = context,
+            currentOnlineSongId = currentOnlineSongId
+        )
 
     init {
         viewModelScope.launch {

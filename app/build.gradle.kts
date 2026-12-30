@@ -28,8 +28,8 @@ android {
         applicationId = "com.snowflake.music"
         minSdk = 26
         targetSdk = 36
-        versionCode = 29
-        versionName = "1.5.6"
+        versionCode = 30
+        versionName = "1.5.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

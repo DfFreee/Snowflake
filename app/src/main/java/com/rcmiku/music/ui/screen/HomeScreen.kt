@@ -221,7 +221,8 @@ fun HomeScreen(
                                             .onSuccess { launch ->
                                                 mediaController?.setIntelligencePlaylist(
                                                     songs = launch.songs,
-                                                    sourceId = launch.playlistId
+                                                    sourceId = launch.playlistId,
+                                                    seedPoolTracks = launch.seedPoolTracks
                                                 )
                                                 mediaController?.playMediaAt(0)
                                             }
