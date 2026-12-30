@@ -43,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +63,7 @@ import androidx.navigation.NavHostController
 import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.data.BiliFavoriteTrack
+import com.rcmiku.music.data.ListeningStatsSortBy
 import com.rcmiku.music.data.ListeningTrackStat
 import com.rcmiku.music.data.LocalListeningStatsStore
 import com.rcmiku.music.extensions.addSong
@@ -90,6 +92,11 @@ fun ListeningStatsScreen(
     val stats by remember { LocalListeningStatsStore.observe(context) }
         .collectAsState(initial = com.rcmiku.music.data.LocalListeningStats())
     var showClearConfirm by remember { mutableStateOf(false) }
+    var sortByName by rememberSaveable { mutableStateOf(ListeningStatsSortBy.DURATION.name) }
+    val sortBy = remember(sortByName) {
+        runCatching { ListeningStatsSortBy.valueOf(sortByName) }
+            .getOrDefault(ListeningStatsSortBy.DURATION)
+    }
 
     val todayKey = LocalListeningStatsStore.todayDateKey()
     val todaySeconds = stats.dailySeconds[todayKey] ?: 0L
@@ -97,13 +104,8 @@ fun ListeningStatsScreen(
         LocalListeningStatsStore.last7DaysSeries(stats, todayKey)
     }
     val weekSeconds = remember(sevenDaySeries) { sevenDaySeries.sumOf { it.second } }
-    val topTracks = remember(stats) {
-        stats.tracks.values
-            .sortedWith(
-                compareByDescending<ListeningTrackStat> { it.totalSeconds }
-                    .thenByDescending { it.playCount }
-            )
-            .take(20)
+    val topTracks = remember(stats, sortBy) {
+        LocalListeningStatsStore.topTracks(stats, sortBy = sortBy, limit = 20)
     }
 
     val ncmSec = stats.sourceSeconds[LocalListeningStatsStore.SOURCE_NETEASE] ?: 0L
@@ -373,12 +375,40 @@ fun ListeningStatsScreen(
             }
 
             item(key = "top_header") {
-                Text(
-                    text = "本地最常听 Top 20",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "本地最常听 Top 20",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    SnowflakeGlassSurface(
+                        shape = RoundedCornerShape(14.dp),
+                        borderWidth = 0.5.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SortModeChip(
+                                label = "按时长",
+                                selected = sortBy == ListeningStatsSortBy.DURATION,
+                                onClick = { sortByName = ListeningStatsSortBy.DURATION.name }
+                            )
+                            SortModeChip(
+                                label = "按次数",
+                                selected = sortBy == ListeningStatsSortBy.PLAY_COUNT,
+                                onClick = { sortByName = ListeningStatsSortBy.PLAY_COUNT.name }
+                            )
+                        }
+                    }
+                }
             }
 
             if (topTracks.isEmpty()) {
@@ -400,17 +430,20 @@ fun ListeningStatsScreen(
                     TopTrackStatRow(
                         rank = idx + 1,
                         track = track,
+                        sortBy = sortBy,
                         onClick = {
-                            val bvid = BiliMediaId.parseBvid(track.mediaId)
-                            val onlineId = LocalMediaId.parseOnlineSongId(track.mediaId)
+                            val playTargetId = track.rawMediaId.ifBlank { track.mediaId }
+                            val biliRef = BiliMediaId.parseRef(playTargetId)
+                            val onlineId = LocalMediaId.parseOnlineSongId(playTargetId)
                             when {
-                                bvid != null -> {
+                                biliRef != null -> {
                                     IntelligenceModeState.setActive(false)
                                     val item = BiliFavoriteTrack(
-                                        bvid = bvid,
+                                        bvid = biliRef.bvid,
                                         title = track.title,
                                         author = track.artist,
-                                        coverUrl = track.coverUrl
+                                        coverUrl = track.coverUrl,
+                                        cid = biliRef.cid
                                     ).toMediaItem()
                                     mediaController?.let { c ->
                                         c.setMediaItems(listOf(item))
@@ -585,9 +618,40 @@ private fun SourceLegendRow(
 }
 
 @Composable
+private fun SortModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val bgColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+    val fgColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(11.dp))
+            .background(bgColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = fgColor,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun TopTrackStatRow(
     rank: Int,
     track: ListeningTrackStat,
+    sortBy: ListeningStatsSortBy,
     onClick: () -> Unit
 ) {
     SnowflakeGlassSurface(
@@ -655,8 +719,13 @@ private fun TopTrackStatRow(
                             )
                         }
                     }
+                    val durationText = LocalListeningStatsStore.formatTrackDurationZh(track.totalSeconds)
+                    val statsText = when (sortBy) {
+                        ListeningStatsSortBy.DURATION -> "$durationText · ${track.playCount} 次"
+                        ListeningStatsSortBy.PLAY_COUNT -> "${track.playCount} 次 · $durationText"
+                    }
                     Text(
-                        text = "${track.artist.ifBlank { "未知" }} · ${track.playCount} 次 · ${LocalListeningStatsStore.formatDurationZh(track.totalSeconds)}",
+                        text = "${track.artist.ifBlank { "未知" }} · $statsText",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

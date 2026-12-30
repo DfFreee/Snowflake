@@ -1,6 +1,8 @@
 package com.rcmiku.music.playback
 
 import android.content.Context
+import android.media.AudioManager
+import android.os.SystemClock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import com.rcmiku.music.constants.MediaSessionConstants
@@ -13,6 +15,7 @@ import com.rcmiku.music.widget.SnowflakeWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -25,20 +28,15 @@ internal class PlaybackWidgetAndSessionSync(
     private val context: Context,
     private val scope: CoroutineScope
 ) {
-    private data class ListeningStatsSession(
-        val mediaId: String,
-        val title: String,
-        val artist: String,
-        val coverUrl: String,
-        val sourceType: String,
-        var pendingSeconds: Long = 0L,
-        var sessionSeconds: Long = 0L,
-        var playCountRecorded: Boolean = false,
-        var pendingNewPlay: Boolean = false
-    )
+    private val appContext: Context = context.applicationContext
+    private val audioManager: AudioManager? by lazy {
+        appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    // Independent short-lived IO scope so onDestroy's final stats flush is never cancelled by service scope cancellation.
+    private val statsPersistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val statsAccumulator = ListeningDurationAccumulator()
 
     private var statsJob: Job? = null
-    private var statsSession: ListeningStatsSession? = null
     private var sessionSaveTickCounter = 0
 
     fun restorePlaybackSessionIfEmpty(player: Player): Boolean {
@@ -140,15 +138,18 @@ internal class PlaybackWidgetAndSessionSync(
         )
     }
 
-    fun onMediaItemTransition(mediaItem: MediaItem?, hasBiliOverride: (Long) -> Boolean) {
-        flushListeningStatsAsync()
-        statsSession = mediaItem?.let { buildListeningSession(it, hasBiliOverride) }
+    private fun isAudible(player: Player): Boolean {
+        if (player.volume <= 0f) return false
+        val streamVol = runCatching {
+            audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1
+        }.getOrDefault(1)
+        return streamVol > 0
     }
 
-    private fun buildListeningSession(
+    private fun buildTrackMeta(
         mediaItem: MediaItem,
         hasBiliOverride: (Long) -> Boolean
-    ): ListeningStatsSession {
+    ): ListeningTrackMeta {
         val mediaId = mediaItem.mediaId
         val meta = mediaItem.mediaMetadata
         val onlineId = LocalMediaId.parseOnlineSongId(mediaId)
@@ -156,7 +157,7 @@ internal class PlaybackWidgetAndSessionSync(
             mediaId = mediaId,
             hasBiliOverride = onlineId != null && hasBiliOverride(onlineId)
         )
-        return ListeningStatsSession(
+        return ListeningTrackMeta(
             mediaId = mediaId,
             title = meta.title?.toString().orEmpty(),
             artist = meta.artist?.toString().orEmpty(),
@@ -165,29 +166,45 @@ internal class PlaybackWidgetAndSessionSync(
         )
     }
 
+    fun onMediaItemTransition(
+        player: Player?,
+        mediaItem: MediaItem?,
+        hasBiliOverride: (Long) -> Boolean
+    ) {
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val audible = player != null && isAudible(player)
+        val nextMeta = mediaItem?.let { buildTrackMeta(it, hasBiliOverride) }
+        statsAccumulator.onTrackTransition(
+            nowElapsedMs = nowElapsedMs,
+            newMeta = nextMeta,
+            settlePreviousElapsed = audible && statsAccumulator.isSegmentRunning
+        )?.let(::persistFlushPayload)
+    }
+
     fun startStatsTicker(player: Player, hasBiliOverride: (Long) -> Boolean) {
         val item = player.currentMediaItem ?: return
-        if (statsSession?.mediaId != item.mediaId) {
-            flushListeningStatsAsync()
-            statsSession = buildListeningSession(item, hasBiliOverride)
-        }
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val meta = buildTrackMeta(item, hasBiliOverride)
+        statsAccumulator.update(
+            nowElapsedMs = nowElapsedMs,
+            isPlaying = player.isPlaying,
+            currentMeta = meta,
+            isAudible = isAudible(player)
+        ).forEach(::persistFlushPayload)
+
         if (statsJob?.isActive == true) return
         statsJob = scope.launch {
             while (isActive) {
                 delay(1000L)
                 if (!player.isPlaying) break
-                val s = statsSession ?: player.currentMediaItem?.let {
-                    buildListeningSession(it, hasBiliOverride)
-                }?.also { statsSession = it } ?: continue
-                s.pendingSeconds += 1L
-                s.sessionSeconds += 1L
-                if (!s.playCountRecorded && s.sessionSeconds >= 15L) {
-                    s.playCountRecorded = true
-                    s.pendingNewPlay = true
-                }
-                if (s.pendingSeconds >= 10L) {
-                    flushListeningStatsAsync()
-                }
+                val currentItem = player.currentMediaItem
+                val currentMeta = currentItem?.let { buildTrackMeta(it, hasBiliOverride) }
+                statsAccumulator.update(
+                    nowElapsedMs = SystemClock.elapsedRealtime(),
+                    isPlaying = player.isPlaying,
+                    currentMeta = currentMeta,
+                    isAudible = isAudible(player)
+                ).forEach(::persistFlushPayload)
                 sessionSaveTickCounter += 1
                 if (sessionSaveTickCounter >= 15) {
                     sessionSaveTickCounter = 0
@@ -197,37 +214,30 @@ internal class PlaybackWidgetAndSessionSync(
         }
     }
 
-    fun stopStatsTickerAndFlush() {
+    fun stopStatsTickerAndFlush(player: Player? = null) {
         statsJob?.cancel()
         statsJob = null
-        flushListeningStatsAsync()
+        val audible = player != null && isAudible(player)
+        statsAccumulator.pauseAndFlush(
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+            settleCurrentElapsed = audible && statsAccumulator.isSegmentRunning
+        )?.let(::persistFlushPayload)
     }
 
-    fun flushListeningStatsAsync() {
-        val s = statsSession ?: return
-        val delta = s.pendingSeconds
-        val newPlay = s.pendingNewPlay
-        if (delta <= 0L && !newPlay) return
-        s.pendingSeconds = 0L
-        s.pendingNewPlay = false
+    private fun persistFlushPayload(payload: ListeningFlushPayload) {
         val dateKey = LocalListeningStatsStore.todayDateKey()
         val nowMs = System.currentTimeMillis()
-        val snapshotId = s.mediaId
-        val snapshotTitle = s.title
-        val snapshotArtist = s.artist
-        val snapshotCover = s.coverUrl
-        val snapshotSource = s.sourceType
-        scope.launch(Dispatchers.IO) {
+        statsPersistScope.launch {
             LocalListeningStatsStore.record(
-                context = context,
+                context = appContext,
                 dateKey = dateKey,
-                mediaId = snapshotId,
-                title = snapshotTitle,
-                artist = snapshotArtist,
-                coverUrl = snapshotCover,
-                sourceType = snapshotSource,
-                deltaSec = delta,
-                isNewSession = newPlay,
+                mediaId = payload.mediaId,
+                title = payload.title,
+                artist = payload.artist,
+                coverUrl = payload.coverUrl,
+                sourceType = payload.sourceType,
+                deltaSec = payload.deltaSec,
+                isNewSession = payload.isNewSession,
                 nowMs = nowMs
             )
         }

@@ -474,7 +474,7 @@ class PlaybackService : MediaSessionService() {
         abandonAudioFocus()
         SystemLyricBridge.clearLyric(this)
         unregisterOutputDisconnectGuards()
-        widgetAndSessionSync.flushListeningStatsAsync()
+        widgetAndSessionSync.stopStatsTickerAndFlush(mediaSession?.player)
         lyricCoordinator.cancelAll()
         widgetAndSessionSync.cancelAll()
         commandHelper.cancelAll()
@@ -600,7 +600,7 @@ class PlaybackService : MediaSessionService() {
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && mediaItem?.mediaId != PlaybackSessionStore.pendingRestoredProgress.value?.first) {
                     PlaybackSessionStore.clearPendingRestoredProgress()
                 }
-                widgetAndSessionSync.onMediaItemTransition(mediaItem, ::hasBiliOverride)
+                widgetAndSessionSync.onMediaItemTransition(player, mediaItem, ::hasBiliOverride)
                 commandHelper.syncAudioOffload(player, mediaItem)
                 cacheTrackMeta(mediaItem)
                 widgetAndSessionSync.recordLastPlayedForItem(mediaItem)
@@ -666,7 +666,7 @@ class PlaybackService : MediaSessionService() {
                     lyricCoordinator.startSyncTicker(player)
                 } else {
                     commandHelper.stopScrobbleTicker()
-                    widgetAndSessionSync.stopStatsTickerAndFlush()
+                    widgetAndSessionSync.stopStatsTickerAndFlush(player)
                     lyricCoordinator.stopSyncTickerAndClearSystemLyric()
                     widgetAndSessionSync.savePlaybackSessionAsync(player)
                 }
@@ -674,7 +674,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) { PlaybackSessionStore.clearPendingRestoredProgress(); cacheTrackMeta(player.currentMediaItem) }
-                if (playbackState == Player.STATE_ENDED) { commandHelper.stopScrobbleTicker(); widgetAndSessionSync.stopStatsTickerAndFlush() }
+                if (playbackState == Player.STATE_ENDED) { commandHelper.stopScrobbleTicker(); widgetAndSessionSync.stopStatsTickerAndFlush(player) }
             }
         })
     }
